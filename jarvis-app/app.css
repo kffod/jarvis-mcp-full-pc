@@ -3,7 +3,7 @@
   --text: #e6edf5; --muted: #8a9bb0; --dim: #7d8da3;
   --cyan: #5ee0ff; --blue: #6aa8ff; --amber: #ffb547; --red: #ff5c6c; --green: #4ade80;
   --radius: 14px;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, "Ubuntu", "Cantarell", sans-serif;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -14,6 +14,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* ---------- controls ---------- */
 .titlebar { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 140px 0 16px; -webkit-app-region: drag; }
 .titlebar button, .titlebar .seg { -webkit-app-region: no-drag; }
+.os-darwin .titlebar { padding: 0 16px 0 84px; } /* room for the traffic lights */
 .brand { font-weight: 600; letter-spacing: .32em; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); }
 button { font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; cursor: pointer; }
@@ -139,6 +140,11 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0 10px; }
 .progress.busy i { width: 35%; animation: indet 1.2s ease-in-out infinite; }
 @keyframes indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 pre.log { max-height: 140px; overflow: auto; background: #06090e; border-radius: 8px; padding: 8px; font-size: 11px; color: var(--muted); white-space: pre-wrap; margin: 8px 0 0; }
+.steplist { display: flex; flex-direction: column; gap: 12px; }
+.stepitem .row { display: flex; justify-content: space-between; gap: 8px; }
+.stepitem > .row { margin-bottom: 6px; }
+.stepitem .actions { display: flex; gap: 8px; margin-top: 8px; }
+.results { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
 .footer { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 12px 24px 16px; border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

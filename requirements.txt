@@ -1,13 +1,25 @@
-# Jarvis engine + pc-control MCP server (Python 3.10+ on Windows). install.ps1 does all of this for you.
-# For GPU speed install the CUDA build of torch first, e.g.:
-#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
-mcp>=1.2,<2  # 2.x renamed FastMCP to MCPServer; porting is a welcome contribution
+# Jarvis engine + pc-control MCP server (Python 3.10+ on Windows, macOS 14+ on Apple Silicon, and Linux x64 / arm64).
+# The Jarvis app and install.ps1 / install.sh install all of this for you.
+# Linux also needs: pip install --no-deps pynput==1.8.2
+#   (pynput's evdev dependency has no wheels and a fresh Ubuntu has no compiler; the X11 backend needs only six and
+#   python-xlib below). Optional system packages: libportaudio2 (else arecord records), xclip or wl-clipboard.
+# For GPU speed install the CUDA build of torch first (the app and install.ps1 pick it from the GPU), e.g.:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu132   (NVIDIA driver 580+)
+#   pip install nvidia-cublas-cu12   (faster-whisper's GPU path still loads cuBLAS 12)
+mcp>=2.3,<3  # MCP Python SDK 2.x (MCPServer)
 psutil
 pillow
-pywin32
+pywin32 ; sys_platform == "win32"
+pynput==1.8.2 ; sys_platform == "darwin"
+six ; sys_platform == "linux"
+python-xlib>=0.33 ; sys_platform == "linux"
+jeepney>=0.9 ; sys_platform == "linux"
+sounddevice>=0.5.6 ; sys_platform == "darwin" or sys_platform == "linux"
+mss>=10.2 ; sys_platform == "darwin" or sys_platform == "linux"
+send2trash>=2.2 ; sys_platform == "darwin" or sys_platform == "linux"
 numpy
 soundfile
 requests
 faster-whisper
-coqui-tts
+coqui-tts ; sys_platform != "linux" or platform_machine != "aarch64"  # no Linux arm64 wheels: system voice there
 huggingface_hub

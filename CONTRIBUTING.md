@@ -1,36 +1,102 @@
 # Contributing to Jarvis
 
-Thanks for helping. Bug reports, new tools, new providers, docs and platform ports are all welcome.
+Thanks for helping. Bug reports, new tools, new providers, docs and platform fixes are all welcome.
 
 ## Get set up
+
+You need Git, Python 3.12 (3.10 to 3.13 work too) and, for the app, Node.js 22.12 or newer (24 recommended).
+
+**Windows** (PowerShell). The installer creates the private Python environment (`.venv`), installs the packages and the app runtime:
 
 ```powershell
 git clone https://github.com/<you>/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
-powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch   # private Python env (.venv), packages, app runtime
-cd jarvis-app; npm install; npm start                           # needs Node.js (development only)
+powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch
+cd jarvis-app; npm install; npm start
 ```
 
-Useful engine modes (no app needed):
+**macOS** (Apple Silicon):
+
+```bash
+git clone https://github.com/<you>/jarvis-mcp-full-pc.git
+cd jarvis-mcp-full-pc
+python3.12 -m venv .venv                       # e.g. from python.org or Homebrew
+.venv/bin/python -m pip install torch torchaudio
+.venv/bin/python -m pip install -r requirements.txt
+cd jarvis-app && npm install && npm start
+```
+
+**Linux** (x64 or arm64):
+
+```bash
+sudo apt install python3-venv libportaudio2 git   # Ubuntu / Debian
+git clone https://github.com/<you>/jarvis-mcp-full-pc.git
+cd jarvis-mcp-full-pc
+python3 -m venv .venv
+.venv/bin/python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu   # or cu132 / cu126, see the README
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --no-deps pynput==1.8.2   # its evdev dependency needs a compiler; the X11 part doesn't use it
+cd jarvis-app && npm install && npm start
+```
+
+From a clone, the app uses `../.venv` and the repo's `server.py`, so your edits take effect on the next start. Its setup wizard can register that `server.py` with Claude Desktop and Claude Code.
+
+Useful engine modes (no app needed). On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`:
+
+```bash
+.venv/bin/python jarvis_engine.py --selftest --quick   # fast checks, no GPU, models, display or sound card needed (this is what CI runs)
+.venv/bin/python jarvis_engine.py --selftest           # full: Whisper + voice + local model if installed
+.venv/bin/python jarvis_engine.py --detect             # hardware report as JSON
+```
+
+When run from the app, the engine log is `engine.log` in Jarvis's folder: `%APPDATA%\Jarvis` on Windows, `~/Library/Application Support/Jarvis` on macOS, `~/.config/Jarvis` on Linux.
+
+## Build the installers
+
+Each OS builds its own installer: Windows the `.exe`, a Mac the `.dmg`, Linux the AppImage and `.deb` for its CPU.
+
+```bash
+cd jarvis-app
+npm ci
+npm run fetch-python   # downloads the standalone Python for this OS and CPU, checks its SHA-256, unpacks it to ../python-dist/
+npm run dist:win       # on Windows: dist/Jarvis-Setup-<version>.exe
+npm run dist:mac       # on a Mac:   dist/Jarvis-<version>-mac-arm64.dmg
+npm run dist:linux     # on Linux:   dist/Jarvis-<version>-linux-<arch>.AppImage and dist/jarvis_<version>_<arch>.deb
+```
+
+`python-dist/` and `dist/` are not committed.
+
+To test a build the way CI does, without touching your own settings, run the unpacked app with `--self-install-test`. It copies the bundled Python, installs every package (a few GB), and runs the hardware report and the quick self-test. Always set `JARVIS_USER_DATA` to a scratch folder:
 
 ```powershell
-.venv\Scripts\python jarvis_engine.py --selftest --quick   # fast checks, no GPU or models needed (this is what CI runs)
-.venv\Scripts\python jarvis_engine.py --selftest           # full: Whisper + neural voice + local model if installed
-.venv\Scripts\python jarvis_engine.py --detect             # hardware report as JSON
+# Windows
+$env:JARVIS_USER_DATA = "$env:TEMP\jarvis-test"; $env:JARVIS_TORCH_BUILD = 'cpu'
+Start-Process dist\win-unpacked\Jarvis.exe -ArgumentList '--self-install-test' -Wait
+Get-Content "$env:TEMP\jarvis-test\self-install-test.log" -Tail 5   # ends with SELF-INSTALL TEST OK
 ```
 
-When run from the app, the engine log is `%APPDATA%\Jarvis\engine.log`.
+```bash
+# macOS: dist/mac-arm64/Jarvis.app/Contents/MacOS/Jarvis   Linux: dist/linux-unpacked/jarvis (arm64: dist/linux-arm64-unpacked/jarvis)
+JARVIS_USER_DATA=/tmp/jarvis-test JARVIS_TORCH_BUILD=cpu dist/linux-unpacked/jarvis --self-install-test
+```
+
+The [Installers workflow](.github/workflows/installers.yml) does all of this on GitHub's Windows, macOS and Linux (x64 and arm64) runners for every pull request that touches the app or the engine.
 
 ## Where things live
 
 | File | Change it to |
 |---|---|
-| `server.py` | Add or change PC tools (`@mcp.tool()`). The docstring is what the model reads, so make it clear. Anything destructive must call `_voice_confirm()` first |
-| `jarvis_engine.py` | Ears (VAD, Whisper), brains (`ClaudeBrain`, `LocalBrain`, `ApiBrain`), voices, learning (`Memory`), presets (`PRESETS`), hardware detection |
-| `jarvis-app/main.js` | Electron main process: windows, tray, hotkey, IPC, encrypted keys |
+| `server.py` | Add or change PC tools (`@tool`). The docstring is what the model reads, so make it clear. Anything destructive must call `_voice_confirm()` first. New tools need to work, or say clearly why they can't, on Windows, macOS and Linux |
+| `jarvis_engine.py` | Ears (VAD, Whisper), brains (`ClaudeBrain`, `LocalBrain`, `ApiBrain`), voices, learning (`Memory`), presets (`PRESETS`), hardware detection and the PyTorch choice (`torch_plan`) |
+| `requirements.txt` | Python packages, with platform markers for OS-specific ones |
+| `jarvis-app/main.js` | Electron main process: windows, tray, hotkey, IPC, encrypted keys, first-run runtime copy, setup installs, MCP registration |
 | `jarvis-app/setup.js` | Setup wizard. Add API providers to `PROVIDERS` |
 | `jarvis-app/app.js`, `index.html`, `app.css` | Main window and learning panel |
 | `jarvis-app/overlay.html` | Click-through status overlay |
+| `jarvis-app/package.json` | Version and the installer settings (`build`) |
+| `jarvis-app/scripts/fetch-python.js` | Which standalone Python the installers bundle |
+| `install.ps1`, `install.sh` | One-command installs (Windows from source; macOS and Linux from the release) |
+| `.github/workflows/` | CI (`ci.yml`) and installers + releases (`installers.yml`) |
 
 The app and the engine talk in JSON lines; the protocol is listed at the top of `jarvis_engine.py`.
 
@@ -38,8 +104,8 @@ The app and the engine talk in JSON lines; the protocol is listed at the top of 
 
 1. Open an issue first for anything bigger than a bug fix, so we agree on the approach.
 2. Keep PRs focused: one feature or fix per PR.
-3. Add a check to `selftest()` for new logic (parsers, regexes, brain protocols). Use `quick` mode for anything that doesn't need a GPU.
-4. Run `.venv\Scripts\python jarvis_engine.py --selftest --quick` and try the change in the app.
+3. Add a check to `selftest()` for new logic (parsers, regexes, brain protocols). Use `quick` mode for anything that doesn't need a GPU, and print a "skipped: ..." line instead of failing when a check needs a display or a sound card.
+4. Run the quick self-test and try the change in the app. Say which OS you tried it on.
 5. Explain what you tested in the PR description, including on what hardware for GPU or audio changes.
 
 ### Style
@@ -48,6 +114,11 @@ The app and the engine talk in JSON lines; the protocol is listed at the top of 
 - No new dependency for something a few lines can do.
 - UI text: short, plain words. Say what happened and what to do next.
 - Never log or store API keys. Keys go through `safeStorage` in `main.js`, nothing else.
+
+## Releasing (maintainers)
+
+1. Set the version in `jarvis-app/package.json` and add its section to `CHANGELOG.md`.
+2. Push a tag such as `v1.2.0`. The Installers workflow checks that the tag matches `package.json`, builds and tests every installer, and publishes the release with notes from `CHANGELOG.md` and `SHA256SUMS.txt`.
 
 ## Privacy
 

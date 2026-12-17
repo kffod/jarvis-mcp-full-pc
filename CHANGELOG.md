@@ -4,11 +4,27 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [1.1.0] - 2026-12-18
 
-Driven by real failure logs from the learning panel.
+Jarvis now runs on Windows, macOS and Linux, and installs itself on a brand-new computer.
 
 ### Added
-- **Control apps, not just the shell**: `window` (list, focus, minimize, maximize, restore, close), `press_keys` (shortcuts like Ctrl+S, Page Down, Space for the Camera shutter), `type_text`, and `click` at a point seen in a screenshot. Works on scaled (125%/150%) displays.
+- **Installers with Python inside**: `Jarvis-Setup-1.1.0.exe` (Windows 10/11 x64), `Jarvis-1.1.0-mac-arm64.dmg` (Apple Silicon, macOS 14+), and an AppImage and a `.deb` for Linux x64 and arm64. They bundle a standalone CPython 3.12, so nothing needs to be installed first. Every release has `SHA256SUMS.txt`. The installers are not code-signed yet: see the README's first-start notes.
+- **One command on macOS and Linux**: `curl -fsSL .../install.sh | bash` (or `wget -qO- ... | bash`) downloads the right installer, checks its SHA-256, installs it (the `.deb` with apt when sudo is available, otherwise the AppImage with a menu entry; on a Mac into Applications without the quarantine flag) and starts Jarvis.
+- **Automatic setup**: the wizard's **Download and set up** step installs the Python packages (with the right PyTorch build), the speech and voice models, Ollama when the local model runs on this computer, Claude Code (Anthropic's official installer) when a Claude brain is chosen, ffmpeg and the Visual C++ runtime on Windows, and PortAudio on Linux. Each step shows progress and a clear error.
+- **MCP registration**: setup adds the `pc-control` server to Claude Desktop (other settings kept, old file backed up) and Claude Code (user scope), so both get the same tools.
+- **macOS and Linux support**: the shell is your login shell, deletes go to the Trash, plus clipboard, screenshots, window control, keyboard and mouse, microphone, beeps and the system voice (`say`, `spd-say` or `espeak-ng`) on each OS. `run_command` also asks before `sudo`, `dd`, `mkfs`, `shred`, `reboot`, `killall`, `systemctl` and similar commands. On Linux Wayland, tools that can't work say so instead of failing silently.
+- **Apple Silicon preset**: Whisper on the CPU, the macOS voice, and the local model on the Apple GPU.
+- **Mouse tools**: `mouse_move`, `mouse_click` (left, right, middle, double), `mouse_scroll` and `mouse_drag`, in screenshot pixels with the same `scale` as `screenshot`. Bad arguments return an error sentence. Only brains that can see screenshots get them.
+- **Control apps, not just the shell**: `window` (list, focus, minimize, maximize, restore, close), `press_keys` (shortcuts like Ctrl+S, Page Down, Space for the Camera shutter) and `type_text`. Works on scaled (125%/150%) displays.
 - **Yes / No buttons** in the app for risky actions, next to the spoken answer.
+- Start at login on Linux, and a menu entry for the AppImage.
+- `--self-install-test` for the app: a fresh install without a window (copy Python, install every package, hardware report, quick self-test). The release workflow runs it on every installer.
+
+### Changed
+- **MCP Python SDK 2.x**: `server.py` uses `MCPServer` and needs `mcp>=2.3,<3`. Tool names, parameters and results are unchanged, and tools still run one at a time.
+- **PyTorch build rule**: NVIDIA driver 580 or newer with compute capability 7.5+ (8.0+ on arm64) gets CUDA 13.2 (`cu132`), older x64 cards or drivers get CUDA 12.6 (`cu126`), everything else the CPU build; Macs use PyPI. This replaces the CUDA 12.8 rule, whose PyTorch stopped at 2.11. With `cu132`, `nvidia-cublas-cu12` is also installed, because faster-whisper's CTranslate2 still loads cuBLAS 12.
+- Prompts name the operating system and shell, so the brain writes zsh or bash on a Mac or Linux PC and PowerShell on Windows.
+- CI runs on Windows, macOS and Linux. One workflow builds the installers, tests each one on a clean runner and publishes the release with its checksums.
+- The app pins Electron 39.8.10 and builds with electron-builder 26.18.1.
 
 ### Fixed
 - **Voice confirmations with Claude took 30-45 s and often missed the answer.** Risky tools now ask through Jarvis itself: its own voice, its always-on microphone and the already-loaded speech model, instead of a second recording and a second Whisper model in the tool process. Only speech that starts after the question counts, so Jarvis can't answer itself from the speakers' echo, and the answer no longer starts a new request.

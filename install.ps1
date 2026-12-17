@@ -19,7 +19,7 @@ param(
   [switch]$Cpu,        # install CPU PyTorch even if an NVIDIA GPU is present
   [switch]$WithOllama, # install Ollama (local models on this PC)
   [switch]$NoLaunch,   # don't start the app at the end
-  [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Jarvis') # where to put Jarvis when run from the web
+  [string]$InstallDir = '' # where to put Jarvis when run from the web (default: %LOCALAPPDATA%\Programs\Jarvis-source)
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar makes downloads in Windows PowerShell 5.1 many times slower
@@ -80,6 +80,16 @@ function HaveVcRuntime { (Test-Path "$env:WINDIR\System32\msvcp140.dll") -and (T
 # ---------- get Jarvis itself ----------
 $root = $PSScriptRoot
 if (-not $root -or -not (Test-Path (Join-Path $root 'jarvis_engine.py'))) {
+  if (-not $InstallDir) {
+    # 1.0.x put the source in Programs\Jarvis: keep updating it there. New installs use their own folder, because
+    # the Jarvis-Setup.exe app installs to Programs\Jarvis and its uninstaller deletes that whole folder.
+    $old = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis'
+    $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis-source'
+    if ((Test-Path (Join-Path $old 'jarvis_engine.py')) -and -not (Test-Path (Join-Path $old 'Uninstall Jarvis.exe'))) { $InstallDir = $old }
+  }
+  if (Test-Path (Join-Path $InstallDir 'Uninstall Jarvis.exe')) {
+    throw "$InstallDir holds the Jarvis app from Jarvis-Setup.exe. Pick another folder with -InstallDir."
+  }
   Step "Downloading Jarvis to $InstallDir"
   $ref = 'refs/heads/main'
   try { $ref = 'refs/tags/' + (Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing).tag_name } catch { }
@@ -160,10 +170,19 @@ if (-not (Test-Path $vpy)) { & $py -m venv $venv; Check 'Creating the Python env
 Step 'PyTorch (about 2.5 GB with CUDA; this takes a while)'
 $build = 'cpu'
 if (-not $Cpu -and (Have nvidia-smi)) {
-  $cap = ''
-  try { $cap = "$(& nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>$null | Select-Object -First 1)".Trim() } catch { }
-  # cu128 is the first build with kernels for RTX 50 (Blackwell, compute 10+); cu126 still covers older cards that cu128 dropped
-  $build = if ($cap -match '^(\d+)\.' -and [int]$Matches[1] -ge 10) { 'cu128' } else { 'cu126' }
+  $gpu = ''
+  try { $gpu = "$(& nvidia-smi --query-gpu=compute_cap,driver_version --format=csv,noheader 2>$null | Select-Object -First 1)".Trim() } catch { }
+  # CUDA 13.2 (current PyTorch) needs driver 580+ and a Turing or newer card (compute 7.5+).
+  # cu126 (PyTorch 2.14) still runs older cards and older drivers, but has no kernels for RTX 50 (compute 10+).
+  if ($gpu -match '^(\d+)\.(\d+),\s*(\d+)') {
+    $cc = [int]$Matches[1] * 10 + [int]$Matches[2]
+    $driver = [int]$Matches[3]
+    if ($driver -ge 580 -and $cc -ge 75) { $build = 'cu132' }
+    elseif ($cc -ge 50 -and $cc -lt 100 -and $driver -ge 525) { $build = 'cu126' }
+    elseif ($cc -lt 50) { Write-Host "This NVIDIA GPU (compute $($Matches[1]).$($Matches[2])) is too old for PyTorch's GPU builds; using the CPU build" -ForegroundColor Yellow }
+    else { Write-Host "NVIDIA GPU (compute $($Matches[1]).$($Matches[2]), driver $driver) needs a newer driver for GPU speed: update it to 580 or newer, then run this installer again. Using the CPU build for now." -ForegroundColor Yellow }
+  }
+  else { Write-Host 'Could not read the NVIDIA GPU details (the driver may be too old); using the CPU build' -ForegroundColor Yellow }
 }
 Write-Host "PyTorch build: $build"
 $installed = ''
@@ -177,6 +196,10 @@ if ($installed -and $installed -ne $build) {
 
 Step 'Python packages (speech recognition, neural voice, MCP server)'
 & $vpy -m pip install -r (Join-Path $root 'requirements.txt'); Check 'pip install'
+if ($build -eq 'cu132') {
+  # faster-whisper's CTranslate2 is a CUDA 12 build; CUDA 13 PyTorch doesn't bring the cuBLAS 12 it loads
+  & $vpy -m pip install nvidia-cublas-cu12; Check 'cuBLAS 12 install (GPU speech recognition)'
+}
 
 # ---------- desktop app ----------
 Step 'Desktop app (Electron)'

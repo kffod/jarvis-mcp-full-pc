@@ -1,9 +1,13 @@
 // The only bridge between the pages and the app: a fixed set of channels, no direct Node access in the UI.
 const { contextBridge, ipcRenderer } = require('electron');
 
-const INVOKE = new Set(['state', 'detect', 'get-setup', 'save-setup', 'install', 'list-models']);
+const INVOKE = new Set(['state', 'detect', 'get-setup', 'save-setup', 'install', 'list-models', 'register-mcp', 'claude-sign-in']);
+
+// CSS needs the OS: the macOS traffic lights sit on the left of the title bar, Windows/Linux buttons on the right
+window.addEventListener('DOMContentLoaded', () => document.body.classList.add(`os-${process.platform}`));
 
 contextBridge.exposeInMainWorld('jarvis', {
+  platform: process.platform,
   on: cb => ipcRenderer.on('engine', (_, ev) => cb(ev)),
   send: cmd => ipcRenderer.send('cmd', cmd),
   invoke: (channel, ...args) => (INVOKE.has(channel) ? ipcRenderer.invoke(channel, ...args) : Promise.reject(new Error('blocked'))),

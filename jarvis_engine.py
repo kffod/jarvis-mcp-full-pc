@@ -4,7 +4,8 @@ with JSON lines: events out on stdout, commands in on stdin.
 Ears: always-on mic -> Silero VAD -> Whisper. Wake word "Jarvis"; follow-ups for a few seconds after a reply.
 Brains: "claude" (one long-running `claude` CLI process: subscription, or API key via ANTHROPIC_API_KEY)
         "local"  (Ollama, same tools called in-process). If one fails, the other takes over.
-Voice: XTTS-v2 (neural, GPU) or the Windows system voice (no GPU), sentence by sentence while the brain still writes.
+Voice: XTTS-v2 (neural, GPU) or the system voice (no GPU: Windows SAPI, macOS say, Linux spd-say), sentence by sentence
+       while the brain still writes.
 Learning: every turn is logged; failures are flagged; corrections and "remember that ..." become lessons that are
           added to later prompts; export writes fine-tuning data (SFT + preference pairs) for the local model.
 
@@ -51,9 +52,14 @@ PRESETS = {
     "performance": ("Performance: 8 GB+ GPU", {
         "gpu_index": 0, "stt_model": "medium", "stt_device": "cuda", "tts_engine": "xtts", "tts_device": "cuda",
         "local_model": "qwen2.5:7b", "local_ctx": 8192, "local_gpu_layers": None, "local_keep_alive_min": 30}),
+    # no CUDA on a Mac: Whisper on the CPU, system voice (XTTS on a CPU is too slow); Ollama uses Metal by itself
+    "apple": ("Apple Silicon: Mac with M-series chip", {
+        "gpu_index": None, "stt_model": "small", "stt_device": "cpu", "tts_engine": "system", "tts_device": "cpu",
+        "local_model": "qwen2.5:3b", "local_ctx": 4096, "local_gpu_layers": None, "local_keep_alive_min": 30}),
 }
+_DEFAULT_PRESET = "apple" if sys.platform == "darwin" else "balanced"  # a Mac has no CUDA for the balanced preset
 DEFAULTS = {
-    "preset": "balanced", **PRESETS["balanced"][1],
+    "preset": _DEFAULT_PRESET, **PRESETS[_DEFAULT_PRESET][1],
     "brain": "claude", "claude_auth": "subscription", "claude_model": "sonnet", "local_enabled": True,
     "ollama_host": "http://localhost:11434",  # or another machine, e.g. a DGX Spark: http://spark.local:11434
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
@@ -76,25 +82,291 @@ os.environ["PC_WHISPER_DEVICE"] = CFG["stt_device"]
 if CFG["claude_auth"] != "api_key":
     os.environ.pop("ANTHROPIC_API_KEY", None)  # a stray key would silently switch the CLI to API billing
 
-import asyncio
-import collections
+# ---------------- hardware report: runs on a bare Python, before any package is installed ----------------
+# (the packaged app ships Python without packages; the setup wizard needs this report to choose what to install)
 import glob
 import importlib.util
-import logging
-import queue
+import platform
 import re
 import shutil
 import subprocess
+import urllib.request
+
+OLLAMA = CFG["ollama_host"].rstrip("/") if "://" in CFG["ollama_host"] else "http://" + CFG["ollama_host"].rstrip("/")
+OLLAMA_IS_REMOTE = not re.search(r"//(localhost|127\.0\.0\.1|\[::1\])(:|/|$)", OLLAMA)
+XTTS_GLOB = os.path.expanduser("~/.cache/huggingface/hub/models--tts-hub--XTTS-v2/snapshots/*/")
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 0 off Windows
+
+
+def required_modules(system: str = sys.platform, machine: str = platform.machine()) -> dict:
+    """import name -> pip package, matching requirements.txt's platform markers (pynput on Linux is installed
+    separately with --no-deps, but it is still needed)."""
+    mods = {"mcp": "mcp", "psutil": "psutil", "PIL": "pillow", "numpy": "numpy", "soundfile": "soundfile",
+            "requests": "requests", "faster_whisper": "faster-whisper", "TTS": "coqui-tts", "torch": "torch"}
+    if system.startswith("linux") and machine.lower() in ("aarch64", "arm64"):
+        del mods["TTS"]  # coqui-tts can't install there without a compiler: the system voice is used instead
+    if system == "win32":
+        return {**mods, "win32com": "pywin32"}
+    if system.startswith("linux"):
+        mods.update({"six": "six", "Xlib": "python-xlib", "jeepney": "jeepney"})
+    return {**mods, "pynput": "pynput", "sounddevice": "sounddevice", "mss": "mss", "send2trash": "send2trash"}
+
+
+REQUIRED_MODULES = required_modules()
+
+
+def _ram_gb() -> float:
+    try:
+        import psutil
+        return round(psutil.virtual_memory().total / 2 ** 30, 1)
+    except ImportError:
+        pass
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class Mem(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                           [(n, ctypes.c_ulonglong) for n in ("total", "avail", "tpage", "apage", "tvirt", "avirt", "aext")]
+            m = Mem()
+            m.length = ctypes.sizeof(Mem)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return round(m.total / 2 ** 30, 1)
+        return round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30, 1)
+    except (OSError, ValueError, AttributeError):
+        return 0.0
+
+
+def _nvidia_gpus() -> list:
+    gpus = []
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total,memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW).stdout
+        mb = lambda v: int(v) if v.isdigit() else 0  # "[N/A]" on unified-memory systems such as DGX Spark
+        for line in out.strip().splitlines():
+            try:
+                i, name, total, free = [x.strip() for x in line.split(",")]
+                gpus.append({"index": int(i), "name": name, "vram_mb": mb(total), "free_mb": mb(free), "compute_cap": None})
+            except ValueError:
+                continue
+        # separate query: drivers older than ~R510 don't know compute_cap and would fail the whole query above
+        caps = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap,driver_version", "--format=csv,noheader"],
+                              capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW).stdout.splitlines()
+        for g, line in zip(gpus, caps):
+            cap, _, driver = (x.strip() for x in line.partition(","))
+            if re.fullmatch(r"\d+\.\d+", cap):
+                g["compute_cap"] = cap
+            if re.fullmatch(r"\d+(\.\d+)*", driver):
+                g["driver"] = driver
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return gpus
+
+
+def _mics() -> list:
+    if sys.platform == "win32":
+        if not shutil.which("ffmpeg"):
+            return []
+        return re.findall(r'"([^"]+)" \(audio\)', subprocess.run(
+            ["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+            capture_output=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW).stderr)
+    try:
+        import sounddevice
+        names = [d["name"] for d in sounddevice.query_devices() if d["max_input_channels"] > 0]
+        # Linux: raw ALSA devices (hw:0,0) come first and are often busy or unusable; the sound server's come last
+        first = ("default", "pipewire", "pulse")
+        return sorted(names, key=lambda n: (n not in first, "(hw:" in n)) if sys.platform.startswith("linux") else names
+    except Exception:  # not installed yet, or no PortAudio library
+        return []
+
+
+def parse_say_voices(out: str) -> list:
+    """`say -v ?` lines: "Samantha            en_US    # Hello! ..." (names can have spaces: "Eddy (English (US))")."""
+    return [m.group(1) for m in re.finditer(r"^(.+?)\s+[a-z]{2,3}[_-]\w+\s+#", out, re.M)]
+
+
+def parse_spd_voices(out: str) -> list:
+    """`spd-say -L` prints right-aligned NAME LANGUAGE VARIANT columns; names can have spaces, the other two can't."""
+    rows = (re.match(r"^\s*(.+?)\s+(\S+)\s+(\S+)\s*$", line) for line in out.splitlines())
+    return [m.group(1) for m in rows if m and m.group(1) != "NAME"]
+
+
+def parse_espeak_voices(out: str) -> list:
+    """`espeak-ng --voices`: "Pty Language Age/Gender VoiceName File ..." rows; -v takes the language code."""
+    return [line.split()[1] for line in out.splitlines()[1:] if len(line.split()) > 2]
+
+
+def linux_tts_tool(which=shutil.which) -> str | None:
+    """spd-say comes with every Ubuntu desktop; the espeak-ng command usually does not."""
+    return next((t for t in ("spd-say", "espeak-ng") if which(t)), None)
+
+
+def _system_voices() -> list:
+    """Voice names the system voice accepts as CFG["voice"] on this OS."""
+    try:
+        if sys.platform == "win32":
+            import win32com.client
+            return [v.GetDescription() for v in win32com.client.Dispatch("SAPI.SpVoice").GetVoices()]
+        if sys.platform == "darwin":
+            cmd, parse = ["say", "-v", "?"], parse_say_voices
+        else:
+            tool = linux_tts_tool()
+            if not tool:
+                return []
+            cmd, parse = ([tool, "-L"], parse_spd_voices) if tool == "spd-say" else ([tool, "--voices"], parse_espeak_voices)
+        return parse(subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=8).stdout)
+    except Exception:
+        pass
+    return []
+
+
+TORCH_INDEX = "https://download.pytorch.org/whl/"
+
+
+def _torch_installed() -> str | None:
+    """The installed PyTorch build ("cu126", "cpu", ...) read from torch/version.py: importing torch takes seconds."""
+    spec = importlib.util.find_spec("torch")
+    if not spec or not spec.submodule_search_locations:
+        return None
+    try:
+        text = (Path(list(spec.submodule_search_locations)[0]) / "version.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^cuda(?:\s*:[^=\n]*)?\s*=\s*['\"]([\d.]+)['\"]", text, re.M)
+    return "cu" + m.group(1).replace(".", "") if m else "cpu"
+
+
+def torch_plan(gpus: list, system: str = sys.platform, machine: str = platform.machine(), installed="?") -> dict:
+    """Which PyTorch build to install. PyTorch is on CUDA 13 now: cu132 needs NVIDIA driver 580+ and Turing or newer
+    (Ampere+ on arm64, incl. DGX Spark). Older x86 cards or drivers: cu126 (no Blackwell kernels: RTX 50 with an old
+    driver gets cu128). No NVIDIA GPU: CPU. macOS: the PyPI build (Metal). A CUDA build that already works is kept."""
+    if installed == "?":
+        installed = _torch_installed()
+    build = os.environ.get("JARVIS_TORCH_BUILD", "")
+    arm = machine.lower() in ("aarch64", "arm64")
+    if system == "darwin":
+        build = "pypi"
+    elif build not in ("cu126", "cu128", "cu132", "cpu"):
+        gpu = next((g for g in gpus if g["index"] == (CFG["gpu_index"] or 0)), gpus[0] if gpus else None)
+        cap = gpu and gpu.get("compute_cap")
+        cc = int(cap.split(".")[0]) * 10 + int(cap.split(".")[1]) if cap else None
+        driver = int(str(gpu.get("driver") or "0").split(".")[0]) if gpu else 0
+        if not gpu:
+            build = "cpu"
+        elif cc is None:  # driver too old to report it: an older card
+            build = "cpu" if arm else "cu126"
+        elif driver >= 580 and cc >= (80 if arm else 75):
+            build = "cu132"
+        elif cc >= 100:
+            build = "cu128"  # Blackwell on a pre-580 driver; updating the driver gets the newer PyTorch
+        else:
+            build = "cpu" if arm else "cu126"
+        works = installed in ("cu126", "cu128", "cu130", "cu132") and not (cc and cc >= 100 and installed == "cu126")
+        if build != "cpu" and works:
+            build = installed
+    return {"build": build, "index_url": None if build == "pypi" else TORCH_INDEX + build, "installed": installed}
+
+
+def _claude_desktop_configs() -> list:
+    """Claude Desktop config files to register the MCP server in (the folders exist once Claude Desktop has run)."""
+    if sys.platform == "win32":
+        dirs = [Path(os.path.expandvars(r"%APPDATA%\Claude"))] + \
+               [Path(p) for p in glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\Packages\*Claude*\LocalCache\Roaming\Claude"))]
+    elif sys.platform == "darwin":
+        dirs = [Path.home() / "Library/Application Support/Claude"]
+    else:
+        dirs = [Path.home() / ".config/Claude"]
+    return [str(d / "claude_desktop_config.json") for d in dirs if d.is_dir()]
+
+
+def _needs() -> list:
+    """System pieces (outside Python) this machine is missing, with what the app does about them."""
+    needs = []
+    if sys.platform == "win32":
+        if not shutil.which("ffmpeg"):
+            needs.append({"id": "ffmpeg", "text": "ffmpeg (microphone capture)", "auto": True})
+        sys32 = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32"
+        if not ((sys32 / "msvcp140.dll").exists() and (sys32 / "vcruntime140_1.dll").exists()):
+            needs.append({"id": "vcredist", "text": "Microsoft Visual C++ runtime (PyTorch needs it)", "auto": True})
+    elif sys.platform.startswith("linux"):
+        import ctypes.util
+        if not ctypes.util.find_library("portaudio"):
+            needs.append({"id": "portaudio", "text": "PortAudio (microphone): sudo apt install libportaudio2", "auto": True})
+    return needs
+
+
+def ollama_places(system: str = sys.platform) -> list:
+    """Where Ollama's installers put the CLI when it is not on PATH (apps started from the Dock or a launcher get a
+    short PATH). Linux's official script puts it in /usr/local/bin."""
+    if system == "win32":
+        return [os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")]
+    if system == "darwin":
+        return ["/Applications/Ollama.app/Contents/Resources/ollama",
+                os.path.expanduser("~/Applications/Ollama.app/Contents/Resources/ollama"), "/usr/local/bin/ollama"]
+    return ["/usr/local/bin/ollama", "/usr/bin/ollama"]
+
+
+def recommend(gpus: list, system: str = sys.platform, machine: str = platform.machine()) -> str:
+    if system == "darwin" and machine.lower() in ("arm64", "aarch64"):
+        return "apple"
+    vram = max((g["vram_mb"] for g in gpus), default=0)
+    if gpus and not vram:  # unified memory (DGX Spark): the GPU shares system RAM
+        vram = int(_ram_gb() * 1024 * 0.5)
+    return "light" if vram < 3500 else "balanced" if vram < 7500 else "performance"
+
+
+def detect() -> dict:
+    """What this PC has, so the installer can pick a preset and show sensible choices. Standard library only."""
+    gpus = _nvidia_gpus()
+    hub = Path(os.path.expanduser("~/.cache/huggingface/hub"))
+    ollama_exe = shutil.which("ollama") or next((p for p in ollama_places() if os.path.isfile(p)), None)
+    try:
+        with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=2) as r:
+            ollama_models = [m["name"] for m in json.load(r).get("models", [])]
+        ollama_running = True
+    except (OSError, ValueError):
+        ollama_models, ollama_running = [], False
+    recommended = recommend(gpus)
+    return {
+        "platform": sys.platform, "arch": platform.machine().lower(), "python": sys.version.split()[0],
+        "gpus": gpus, "torch": torch_plan(gpus), "ram_gb": _ram_gb(), "cpu_cores": os.cpu_count(),
+        "mics": _mics(), "ffmpeg": bool(shutil.which("ffmpeg")),
+        "whisper_cached": sorted(p.name.rsplit("-", 1)[-1] for p in hub.glob("models--Systran--faster-whisper-*")),
+        "xtts_cached": bool(glob.glob(XTTS_GLOB)),
+        "xtts_voices": ["Damien Black", "Viktor Menelaos", "Torcull Diarmuid", "Royston Min", "Craig Gutsy",
+                        "Andrew Chipper", "Claribel Dervla", "Ana Florence", "Sofia Hellen", "Gracie Wise"],
+        "system_voices": _system_voices(),
+        "ollama": {"installed": bool(ollama_exe) or OLLAMA_IS_REMOTE, "running": ollama_running, "models": ollama_models,
+                   "host": OLLAMA, "remote": OLLAMA_IS_REMOTE},
+        "claude_cli": bool(shutil.which("claude")), "claude_desktop": _claude_desktop_configs(), "needs": _needs(),
+        "python_missing": [pkg for mod, pkg in REQUIRED_MODULES.items() if importlib.util.find_spec(mod) is None],
+        "presets": {k: {"label": label, **values} for k, (label, values) in PRESETS.items()},
+        "recommended": recommended, "defaults": DEFAULTS, "config": CFG, "config_path": str(CONFIG_PATH),
+    }
+
+
+if __name__ == "__main__" and "--detect" in sys.argv:
+    PROTO.write(json.dumps({"type": "detect", **detect()}, ensure_ascii=False) + "\n")
+    PROTO.flush()
+    sys.exit(0)
+
+
+import asyncio
+import collections
+import logging
+import queue
 import tempfile
 import threading
 import time
 import uuid
-import winsound
 
 import numpy as np
 import psutil
 import requests
 import soundfile
+
+if sys.platform == "win32":
+    import winsound
 
 sys.path.insert(0, str(HERE))
 import server  # tools, mic, Whisper loader (with the CUDA DLL fix), status file
@@ -103,9 +375,6 @@ logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %
 log = logging.getLogger("jarvis")
 
 SR, FRAME = 16000, 512  # Silero VAD works on 512-sample frames at 16 kHz (32 ms)
-OLLAMA = CFG["ollama_host"].rstrip("/") if "://" in CFG["ollama_host"] else "http://" + CFG["ollama_host"].rstrip("/")
-OLLAMA_IS_REMOTE = not re.search(r"//(localhost|127\.0\.0\.1|\[::1\])(:|/|$)", OLLAMA)
-XTTS_GLOB = os.path.expanduser("~/.cache/huggingface/hub/models--tts-hub--XTTS-v2/snapshots/*/")
 FOLLOW_UP_SECONDS = CFG["follow_up_seconds"]
 SESSION_MINUTES = 10  # after this much quiet, start a fresh conversation (keeps context small, fast and cheap)
 END_SILENCE_FRAMES = 25  # ~0.8 s of silence ends an utterance
@@ -118,22 +387,42 @@ REFUSAL = re.compile(r"\b(i can'?t|i cannot|i'?m (?:not able|unable)|i am (?:not
 TOOL_FAIL = re.compile(r"^(Error|NOT DONE|Unknown tool|Not found|Failed|Timed out)", re.I)
 SPOKEN_STYLE = ("Everything you write is spoken aloud by a text-to-speech voice, so answer in one to three short sentences "
                 "of plain spoken English: no markdown, no lists, no code, no URLs. Write numbers the way they are said.")
-CLAUDE_PROMPT = (
-    "You are Jarvis, a calm, quick-witted voice assistant running on the user's Windows PC. You control the PC through "
-    f"the pc-control tools. {SPOKEN_STYLE} Before a slow tool call, say a few words like 'On it.' Never call the speak "
-    "or ask_user tools; just write your reply. Risky actions already ask the user for a yes or no inside the tool. "
-    "To work inside apps use window (list, focus, minimize, maximize, close), press_keys, type_text, and click "
-    "(take a screenshot first to see where). If a request is unclear, ask one short question. "
-    "Follow any notes the user taught you earlier.")
-LOCAL_PROMPT = (
-    "You are Jarvis, a helpful voice assistant on the user's Windows PC. You can control the PC with the tools. "
-    "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
-    "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
-    "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
-    f"and run_command (PowerShell) for anything else. {SPOKEN_STYLE}")
-# The local model gets the same tools minus voice (the engine speaks) and the ones that need eyes (screenshot, click)
+
+
+def os_words(system: str = sys.platform) -> tuple:
+    """(what to call this computer, the shell run_command uses) for the brains' prompts."""
+    if system == "darwin":
+        return "Mac", "zsh"
+    if system.startswith("linux"):
+        return "Linux PC", "bash"
+    return "Windows PC", "PowerShell"
+
+
+def prompts(system: str = sys.platform) -> tuple:
+    """(Claude's system prompt, the local / API models' system prompt) naming the real OS and shell."""
+    pc, shell = os_words(system)
+    it = pc.split()[-1]  # "PC" or "Mac"
+    claude = (
+        f"You are Jarvis, a calm, quick-witted voice assistant running on the user's {pc}. You control the {it} through "
+        f"the pc-control tools. {SPOKEN_STYLE} Before a slow tool call, say a few words like 'On it.' Never call the speak "
+        "or ask_user tools; just write your reply. Risky actions already ask the user for a yes or no inside the tool. "
+        "To work inside apps use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
+        "tools mouse_click, mouse_move, mouse_scroll and mouse_drag "
+        "(take a screenshot first to see where). If a request is unclear, ask one short question. "
+        "Follow any notes the user taught you earlier.")
+    local = (
+        f"You are Jarvis, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
+        "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
+        "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
+        "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
+        f"and run_command ({shell}) for anything else. {SPOKEN_STYLE}")
+    return claude, local
+
+
+CLAUDE_PROMPT, LOCAL_PROMPT = prompts()
+# The local model gets the same tools minus voice (the engine speaks) and the ones that need eyes (screenshot, mouse)
 LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools())
-               if t.name not in ("speak", "ask_user", "screenshot", "click")}
+               if t.name not in ("speak", "ask_user", "screenshot", "mouse_move", "mouse_click", "mouse_scroll", "mouse_drag")}
 CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
 CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
 
@@ -368,6 +657,22 @@ def transcribe(audio: np.ndarray) -> str:
     return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
 
 
+MAC_MIC_DENIED = ("Jarvis can't hear the microphone. Allow Jarvis in System Settings > Privacy & Security > Microphone, "
+                  "then restart Jarvis.")
+
+
+class SilentMic:
+    """macOS gives an app without microphone permission a stream of exact zeros instead of an error."""
+
+    def __init__(self, seconds: float = 2.0):
+        self.limit, self.zero_frames = int(seconds * SR / FRAME), 0
+
+    def feed(self, raw: bytes) -> bool:
+        """True while every frame for more than `seconds` has been all zeros."""
+        self.zero_frames = 0 if any(raw) else self.zero_frames + 1
+        return self.zero_frames > self.limit
+
+
 class Listener(threading.Thread):
     """Reads the mic continuously; puts each complete utterance on self.utterances as (start time, float32 audio)."""
 
@@ -389,25 +694,38 @@ class Listener(threading.Thread):
             except Exception:
                 log.exception("mic capture failed")
                 self.failed = True
-                self.engine.status("error", f"Microphone problem ({server.MIC}). Retrying...")
+                self.engine.status("error", f"Microphone problem ({getattr(server, 'MIC', '') or 'default microphone'}). Retrying...")
                 time.sleep(3)
 
-    def _capture(self):
+    @staticmethod
+    def _open_mic():
+        """(read one frame -> int16 bytes, close). Windows: ffmpeg DirectShow; macOS / Linux: the server's mic stream."""
+        if sys.platform != "win32":
+            mic = server.open_mic(SR)
+            return (lambda: mic.read(FRAME)), mic.close
         ff = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "dshow", "-audio_buffer_size", "50",
              "-i", f"audio={server.MIC}", "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW)
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+        return (lambda: ff.stdout.read(FRAME * 2)), ff.kill
+
+    def _capture(self):
+        read, close = self._open_mic()
+        silent = SilentMic() if sys.platform == "darwin" else None
         try:
             h = c = np.zeros((1, 1, 128), dtype=np.float32)
             context = np.zeros(64, dtype=np.float32)
             preroll = collections.deque(maxlen=10)  # ~0.3 s kept before speech starts so the first syllable isn't cut
             speech, silence, voiced, n = [], 0, 0, 0
             while not self.engine.muted:
-                raw = ff.stdout.read(FRAME * 2)
+                raw = read()
                 if len(raw) < FRAME * 2:
-                    raise RuntimeError("ffmpeg mic stream ended")
-                if self.failed:
+                    raise RuntimeError("mic stream ended")
+                denied = silent is not None and silent.feed(raw)
+                if denied and not self.failed:
+                    self.failed = True
+                    self.engine.status("error", MAC_MIC_DENIED)
+                elif self.failed and not denied:
                     self.failed = False
                     self.engine.go_idle()
                 frame = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
@@ -432,10 +750,73 @@ class Listener(threading.Thread):
                     preroll.append(frame)
             emit("level", v=0)
         finally:
-            ff.kill()
+            close()
 
 
 # ---------------- voice ----------------
+
+_aplay = None  # Linux without PortAudio: the aplay process playing now
+
+
+def _feed(proc, data: bytes):
+    try:
+        proc.stdin.write(data)
+        proc.stdin.close()
+    except OSError:  # killed by an interrupt
+        pass
+
+
+def play_audio(clip, rate: int):
+    """Start playing and return at once. Windows: a WAV file through winsound (as always); macOS / Linux: the float32
+    array through sounddevice, or aplay when Linux has no PortAudio."""
+    global _aplay
+    if sys.platform == "win32":
+        winsound.PlaySound(str(clip), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        return
+    wav = np.asarray(clip, dtype=np.float32)
+    try:
+        import sounddevice
+        sounddevice.play(wav, rate)
+        return
+    except Exception as e:  # OSError: no libportaudio2; PortAudioError: no output device
+        if not (sys.platform.startswith("linux") and shutil.which("aplay")):
+            log.error("can't play audio: %s", e)
+            return
+    try:
+        _aplay = subprocess.Popen(["aplay", "-q", "-t", "raw", "-f", "FLOAT_LE", "-r", str(rate), "-c", "1"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        log.error("can't play audio: %s", e)
+        return
+    threading.Thread(target=_feed, args=(_aplay, wav.tobytes()), daemon=True).start()  # the pipe blocks while it plays
+
+
+def stop_audio():
+    if sys.platform == "win32":
+        winsound.PlaySound(None, 0)
+        return
+    if "sounddevice" in sys.modules:  # only if it ever loaded
+        try:
+            sys.modules["sounddevice"].stop()
+        except Exception:
+            pass
+    if _aplay is not None and _aplay.poll() is None:
+        _aplay.kill()
+
+
+def beep_wave(freq: int = 880, ms: int = 70, rate: int = 24000) -> np.ndarray:
+    """A short sine with 5 ms fades in and out, so it doesn't click."""
+    t = np.arange(int(rate * ms / 1000)) / rate
+    env = np.minimum(1.0, np.minimum(t, t[-1] - t) / 0.005)
+    return (0.3 * np.sin(2 * np.pi * freq * t) * env).astype(np.float32)
+
+
+def beep():
+    if sys.platform == "win32":
+        winsound.Beep(880, 70)
+    else:
+        play_audio(beep_wave(), 24000)
+
 
 class _Voice:
     """Sentence queue with interrupt: a generation counter drops everything queued before the interrupt."""
@@ -493,7 +874,7 @@ class XttsVoice(_Voice):
 
     def interrupt(self):
         super().interrupt()
-        winsound.PlaySound(None, 0)
+        stop_audio()
 
     def synth(self, text: str) -> np.ndarray:
         return np.asarray(self.model.inference(text, "en", self.latents, self.embedding)["wav"])
@@ -506,32 +887,81 @@ class XttsVoice(_Voice):
                 continue
             try:
                 wav = self.synth(text)
-                path = Path(tempfile.gettempdir()) / f"jarvis_{time.time_ns()}.wav"
-                soundfile.write(str(path), wav, 24000)
-                self.play_q.put((gen, text, path, len(wav) / 24000))
+                clip = wav  # macOS / Linux play the array itself
+                if sys.platform == "win32":  # winsound plays files only
+                    clip = Path(tempfile.gettempdir()) / f"jarvis_{time.time_ns()}.wav"
+                    soundfile.write(str(clip), wav, 24000)
+                self.play_q.put((gen, text, clip, len(wav) / 24000))
             except Exception:
                 log.exception("tts failed for %r", text)
                 self._done()
 
     def _play_loop(self):
         while True:
-            gen, text, path, seconds = self.play_q.get()
+            gen, text, clip, seconds = self.play_q.get()
             if gen == self.gen:
                 self.on_play(text)
-                winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+                play_audio(clip, 24000)
                 end = time.time() + seconds + 0.05
                 while time.time() < end and gen == self.gen:
                     time.sleep(0.03)
-            path.unlink(missing_ok=True)
+            if isinstance(clip, Path):
+                clip.unlink(missing_ok=True)
             self._done()
 
 
+def pick_voice(wanted: str, voices: list) -> str:
+    """The system voice named like CFG["voice"] (exact name first, then a partial match); "" = the OS default."""
+    w = wanted.strip().lower()
+    return next((v for v in voices if v.lower() == w), None) or next((v for v in voices if w and w in v.lower()), "")
+
+
+def tts_command(text: str, voice: str, system: str = sys.platform, which=shutil.which):
+    """(argv, bytes for stdin or None) that speaks text with the macOS / Linux system voice; None if there is none."""
+    if system == "darwin":
+        return ["say"] + (["-v", voice] if voice else []) + ["-f", "-"], text.encode("utf-8")
+    tool = linux_tts_tool(which)
+    if tool == "spd-say":  # -w: return when spoken, so an interrupt can cut it off
+        return ["spd-say", "-w", "-N", "jarvis"] + (["-y", voice] if voice else []) + ["--", text], None
+    if tool == "espeak-ng":
+        return ["espeak-ng", "--stdin"] + (["-v", voice] if voice else []), text.encode("utf-8")
+    return None
+
+
 class SystemVoice(_Voice):
-    """Windows SAPI voice: no GPU, starts instantly, sounds robotic."""
+    """The OS's own voice: no GPU, starts instantly, sounds robotic. Windows SAPI, macOS say, Linux spd-say
+    (speech-dispatcher, on every Ubuntu desktop) or espeak-ng."""
 
     def __init__(self, on_play):
         super().__init__(on_play)
-        threading.Thread(target=self._loop, daemon=True).start()
+        threading.Thread(target=self._loop if sys.platform == "win32" else self._cmd_loop, daemon=True).start()
+
+    def _cmd_loop(self):
+        voice = pick_voice(CFG["voice"], _system_voices())
+        if sys.platform != "darwin" and not linux_tts_tool():
+            log.error("no system voice: install speech-dispatcher (sudo apt install speech-dispatcher) or use the neural voice")
+        while True:
+            gen, text = self.text_q.get()
+            if gen == self.gen and (cmd := tts_command(text, voice)):
+                self.on_play(text)
+                try:
+                    self._speak(*cmd, gen)
+                except (OSError, subprocess.SubprocessError):
+                    log.exception("system voice failed for %r", text)
+            self._done()
+
+    def _speak(self, argv: list, data, gen: int):
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE if data else subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if data:
+            _feed(p, data)
+        while p.poll() is None:
+            if gen != self.gen:
+                p.terminate()
+                if argv[0] == "spd-say":  # stopping spd-say alone leaves speech-dispatcher talking
+                    subprocess.run(["spd-say", "-C"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                break
+            time.sleep(0.05)
 
     def _loop(self):
         import pythoncom
@@ -576,7 +1006,7 @@ class ClaudeBrain:
                 cmd = claude_cmd() + (["--resume", self.session_id] if self.session_id else [])
                 self.proc = subprocess.Popen(cmd, cwd=HERE, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=open(DATA_DIR / "claude_stderr.log", "ab"), text=True,
-                                             encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
+                                             encoding="utf-8", creationflags=_NO_WINDOW)
             return self.proc
 
     def _kill(self):
@@ -661,6 +1091,12 @@ def trim_history(history: list, keep: int = 24) -> list:
     return h
 
 
+def ollama_options(cfg: dict) -> dict:
+    """num_gpu only when the config sets a layer count: left out, Ollama offloads what fits (CUDA, or Metal on a Mac)."""
+    gpu = {} if cfg["local_gpu_layers"] is None else {"num_gpu": int(cfg["local_gpu_layers"])}
+    return {"num_ctx": int(cfg["local_ctx"]), "temperature": 0.3, **gpu}
+
+
 class LocalBrain:
     """Ollama chat with tool calling (on this PC or another machine); tools run in this process."""
 
@@ -670,9 +1106,8 @@ class LocalBrain:
         self.resp = None
         self.cancelled = False
         self.tools = [{"type": "function", "function": {"name": t.name, "description": t.description or "",
-                                                        "parameters": t.inputSchema}} for t in LOCAL_TOOLS.values()]
-        gpu = {} if CFG["local_gpu_layers"] is None else {"num_gpu": int(CFG["local_gpu_layers"])}
-        self.options = {"num_ctx": int(CFG["local_ctx"]), "temperature": 0.3, **gpu}
+                                                        "parameters": t.input_schema}} for t in LOCAL_TOOLS.values()]
+        self.options = ollama_options(CFG)
         self.keep_alive = f"{int(CFG['local_keep_alive_min'])}m"
 
     @staticmethod
@@ -771,7 +1206,7 @@ class ApiBrain:
         self.cancelled = False
         self.use_tools = True
         self.tools = [{"type": "function", "function": {"name": t.name, "description": t.description or "",
-                                                        "parameters": t.inputSchema}} for t in LOCAL_TOOLS.values()]
+                                                        "parameters": t.input_schema}} for t in LOCAL_TOOLS.values()]
 
     @staticmethod
     def available() -> bool:
@@ -921,7 +1356,7 @@ class Engine:
             server._get_whisper()
             self.status("loading", "Loading voice...")
             on_play = lambda text: self.status("speaking", text)
-            if CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB):
+            if CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB) and importlib.util.find_spec("TTS"):
                 self.speaker = XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
             else:
                 self.speaker = SystemVoice(on_play)
@@ -1050,7 +1485,7 @@ class Engine:
             else:
                 continue  # background talk without the wake word
             if not re.search(r"\w{2,}", command):  # just "Jarvis"
-                winsound.Beep(880, 70)
+                beep()
                 self.speaker.say("Yes?")
                 self.wake()
                 continue
@@ -1167,7 +1602,7 @@ class Engine:
         if self.busy:
             self.interrupt()
         elif self.ready.is_set() and not self.muted:
-            winsound.Beep(880, 70)
+            beep()
             self.wake()
 
     def set_brain(self, name: str):
@@ -1228,57 +1663,6 @@ def read_commands(engine: Engine):
 
 # ---------------- install helpers ----------------
 
-REQUIRED_MODULES = {"mcp": "mcp", "psutil": "psutil", "PIL": "pillow", "win32com": "pywin32", "numpy": "numpy",
-                    "soundfile": "soundfile", "requests": "requests", "faster_whisper": "faster-whisper",
-                    "TTS": "coqui-tts", "torch": "torch"}
-
-
-def detect() -> dict:
-    """What this PC has, so the installer can pick a preset and show sensible choices."""
-    gpus = []
-    try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total,memory.free", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=10).stdout
-        for line in out.strip().splitlines():
-            i, name, total, free = [x.strip() for x in line.split(",")]
-            gpus.append({"index": int(i), "name": name, "vram_mb": int(total), "free_mb": int(free)})
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
-    mics = re.findall(r'"([^"]+)" \(audio\)', subprocess.run(
-        ["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-        capture_output=True, encoding="utf-8", errors="replace").stderr) if shutil.which("ffmpeg") else []
-    hub = Path(os.path.expanduser("~/.cache/huggingface/hub"))
-    ollama_exe = shutil.which("ollama") or next(iter(glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"))), None)
-    try:
-        ollama_models = [m["name"] for m in requests.get(f"{OLLAMA}/api/tags", timeout=2).json().get("models", [])]
-        ollama_running = True
-    except (requests.RequestException, ValueError):
-        ollama_models, ollama_running = [], False
-    system_voices = []
-    try:
-        import win32com.client
-        system_voices = [v.GetDescription() for v in win32com.client.Dispatch("SAPI.SpVoice").GetVoices()]
-    except Exception:
-        pass
-    vram = max((g["vram_mb"] for g in gpus), default=0)
-    recommended = "light" if vram < 3500 else "balanced" if vram < 7500 else "performance"
-    return {
-        "gpus": gpus, "ram_gb": round(psutil.virtual_memory().total / 2 ** 30, 1), "cpu_cores": psutil.cpu_count(),
-        "mics": mics, "ffmpeg": bool(shutil.which("ffmpeg")),
-        "whisper_cached": sorted(p.name.rsplit("-", 1)[-1] for p in hub.glob("models--Systran--faster-whisper-*")),
-        "xtts_cached": bool(glob.glob(XTTS_GLOB)),
-        "xtts_voices": ["Damien Black", "Viktor Menelaos", "Torcull Diarmuid", "Royston Min", "Craig Gutsy",
-                        "Andrew Chipper", "Claribel Dervla", "Ana Florence", "Sofia Hellen", "Gracie Wise"],
-        "system_voices": system_voices,
-        "ollama": {"installed": bool(ollama_exe) or OLLAMA_IS_REMOTE, "running": ollama_running, "models": ollama_models,
-                   "host": OLLAMA, "remote": OLLAMA_IS_REMOTE},
-        "claude_cli": bool(shutil.which("claude")),
-        "python_missing": [pkg for mod, pkg in REQUIRED_MODULES.items() if importlib.util.find_spec(mod) is None],
-        "presets": {k: {"label": label, **values} for k, (label, values) in PRESETS.items()},
-        "recommended": recommended, "defaults": DEFAULTS, "config": CFG, "config_path": str(CONFIG_PATH),
-    }
-
-
 def prepare():
     """Download whatever the saved config needs, reporting progress for the installer screen."""
     try:
@@ -1286,7 +1670,7 @@ def prepare():
         from faster_whisper.utils import download_model
         download_model(CFG["stt_model"])
         emit("progress", step="stt", text="Speech recognition ready", pct=100)
-        if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB):
+        if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB) and importlib.util.find_spec("TTS"):
             emit("progress", step="tts", text="Neural voice (XTTS-v2, about 1.8 GB)...", pct=None)
             from huggingface_hub import snapshot_download
             snapshot_download("tts-hub/XTTS-v2")
@@ -1345,7 +1729,15 @@ def selftest(quick=False):
                        ("Format-Volume -DriveLetter E", True), ("Uninstall-Package Zoom", True),
                        ("Get-AppxPackage *zune* | Remove-AppxPackage", True), ("reg add HKCU\\x /v y /d 1", True),
                        ("New-ItemProperty -Path HKCU:\\x -Name y -Value 1", True), ("Clear-Disk -Number 1", True)]:
-        assert bool(server._RISKY.search(cmd)) == risky, cmd
+        assert bool(server._RISKY_WIN.search(cmd)) == risky, cmd
+    for cmd, risky in [("rm -rf build", True), ("sudo apt update", True), ("git clean -fd", True), ("git clean -n", False),
+                       ("git push origin main --force", True), ("git push origin main", False), ("killall Finder", True),
+                       ("osascript -e 'tell app \"System Events\" to shut down'", True), ("brew uninstall wget", True),
+                       ("find . -name '*.tmp' -delete", True), ("dd if=/dev/zero of=/dev/sdb", True),
+                       ("ls -la ~/Documents", False), ("date +%d/%m/%Y", False), ("git status", False),
+                       ("grep -rn TODO src", False), ("open -a Safari", False)]:
+        assert bool(server._RISKY_UNIX.search(cmd)) == risky, cmd
+    assert server._RISKY is (server._RISKY_WIN if sys.platform == "win32" else server._RISKY_UNIX)
     print("  wake / wrong / remember / sentence splitting / risky-command check ok", file=sys.stderr)
 
     print("learning: log, lessons, export", file=sys.stderr)
@@ -1425,12 +1817,35 @@ def selftest(quick=False):
     assert [t["result"] for t in turn.tools] == ["first", "second"] and unwrap_result("plain") == "plain"
     assert "call_id" not in json.dumps(turn.record("claude", "ok")["tools"])
 
+    print("keys: SendKeys syntax parsed into single key presses (used on macOS and Linux)", file=sys.stderr)
+    K = server._parse_keys
+    assert K("^c") == [(("ctrl",), "c")] and K("%{F4}") == [(("alt",), "f4")] and K("+{TAB}") == [(("shift",), "tab")]
+    assert K("~") == [((), "enter")] and K("{LEFT 3}") == [((), "left")] * 3 and K("^+s") == [(("ctrl", "shift"), "s")]
+    assert K("^(ac)") == [(("ctrl",), "a"), (("ctrl",), "c")] and K("{+}{{}{}}{~}") == [((), "+"), ((), "{"), ((), "}"), ((), "~")]
+    assert K("a b") == [((), "a"), ((), " "), ((), "b")] and K("{PGDN}{BS}{Enter}") == [((), "page_down"), ((), "backspace"), ((), "enter")]
+    assert K("x" + server._literal_keys("50% (a) {b} ~^\n")) == [((), ch) for ch in "x50% (a) {b} ~^"] + [((), "enter")]
+    for bad in ["{ENTER", "^(a", "a)", "{NOPE}", "{LEFT 0}", "^"]:
+        try:
+            K(bad)
+            raise AssertionError(f"accepted {bad!r}")
+        except ValueError:
+            pass
+
     print("app control: window list, key escaping, click checks, local tools", file=sys.stderr)
-    assert server.window("list").startswith("Open windows")
+    if sys.platform == "win32":
+        assert server.window("list").startswith("Open windows")
+    elif sys.platform == "darwin":
+        print("  skipped: window list (needs the Accessibility permission, which a test runner doesn't have)", file=sys.stderr)
+    elif not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        print("  skipped: window list (no display)", file=sys.stderr)
+    else:  # Xwayland / X11: depends on the window manager, so only check that it answers
+        print(f"  window list: {server.window('list').splitlines()[0][:120]!r}", file=sys.stderr)
     assert server.window("explode") .startswith("Unknown action")
     assert server._literal_keys("a+b {x} 50%\nok") == "a{+}b {{}x{}} 50{%}{ENTER}ok"
-    assert server.click(10, 10, scale=0).startswith("Error") and server.click(10, 10, button="middle").startswith("Error")
-    assert {"window", "press_keys", "type_text"} <= set(LOCAL_TOOLS) and "click" not in LOCAL_TOOLS
+    assert server.mouse_click(10, 10, scale=0).startswith("Error") and server.mouse_click(10, 10, button="side").startswith("Error")
+    assert server.mouse_scroll("sideways").startswith("Error") and server.mouse_scroll("down", 0).startswith("Error")
+    assert server.mouse_drag(1, 1, 2, 2, scale=9).startswith("Error") and server.mouse_move(1, 1, scale=-1).startswith("Error")
+    assert {"window", "press_keys", "type_text"} <= set(LOCAL_TOOLS) and not {t for t in LOCAL_TOOLS if t.startswith("mouse")}
 
     print("confirmations: risky tools ask through Jarvis; answer by voice, typing or the app's buttons", file=sys.stderr)
     assert server.parse_yes_no("Yes, go ahead") is True and server.parse_yes_no("no, don't") is False
@@ -1505,6 +1920,77 @@ def selftest(quick=False):
     print("  echo ignored; spoken, typed and clicked answers; silence and interrupts count as no; file and in-process paths",
           file=sys.stderr)
 
+    print("install: PyTorch build per GPU generation", file=sys.stderr)
+    g = lambda cap: [{"index": 0, "name": "x", "vram_mb": 8000, "free_mb": 8000, "compute_cap": cap}]
+    saved_env = os.environ.pop("JARVIS_TORCH_BUILD", None)
+    g = lambda cap, drv="590.10": [{"index": 0, "name": "x", "vram_mb": 8000, "free_mb": 8000, "compute_cap": cap, "driver": drv}]
+    for gpus, system, machine, have, want in [
+            (g("12.0"), "win32", "AMD64", None, "cu132"), (g("8.6"), "win32", "AMD64", None, "cu132"),
+            (g("7.5"), "linux", "x86_64", None, "cu132"), (g("6.1"), "win32", "AMD64", None, "cu126"),
+            (g("8.6", "560.94"), "win32", "AMD64", None, "cu126"), (g("12.0", "570.1"), "linux", "x86_64", None, "cu128"),
+            (g(None, None), "linux", "x86_64", None, "cu126"), (g("12.1"), "linux", "aarch64", None, "cu132"),
+            (g("7.5"), "linux", "aarch64", None, "cpu"), ([], "win32", "AMD64", None, "cpu"), ([], "linux", "x86_64", None, "cpu"),
+            (g("8.6"), "darwin", "arm64", None, "pypi"),
+            (g("8.6"), "win32", "AMD64", "cu126", "cu126"),  # a working CUDA build is kept
+            (g("12.0"), "win32", "AMD64", "cu126", "cu132"),  # but cu126 has no Blackwell kernels
+            (g("8.6"), "win32", "AMD64", "cpu", "cu132"), ([], "win32", "AMD64", "cu126", "cpu")]:
+        plan = torch_plan(gpus, system, machine, have)
+        assert plan["build"] == want and (plan["index_url"] is None) == (want == "pypi"), (gpus, system, machine, have, plan)
+    os.environ["JARVIS_TORCH_BUILD"] = "cpu"
+    assert torch_plan(g("12.0"), "win32", "AMD64", None)["build"] == "cpu"
+    os.environ.pop("JARVIS_TORCH_BUILD")
+    if saved_env is not None:
+        os.environ["JARVIS_TORCH_BUILD"] = saved_env
+    assert "TTS" not in required_modules("linux", "aarch64") and "TTS" in required_modules("linux", "x86_64")
+    print(f"  driver 580+ -> cu132, older -> cu126, none -> cpu, Mac -> pypi; installed here: {_torch_installed()}", file=sys.stderr)
+
+    print("platforms: presets, packages, prompts, Ollama, system voices, mic permission, beep", file=sys.stderr)
+    apple = PRESETS["apple"][1]
+    assert apple["gpu_index"] is None and (apple["stt_model"], apple["stt_device"], apple["tts_engine"]) == ("small", "cpu", "system")
+    assert "num_gpu" not in ollama_options(apple) and ollama_options(PRESETS["light"][1])["num_gpu"] == 0  # Metal stays on
+    assert recommend([], "darwin", "arm64") == "apple" and recommend([], "darwin", "x86_64") == "light"
+    assert recommend([], "linux", "aarch64") == "light" and recommend(g("8.6"), "win32", "AMD64") == "performance"
+    assert DEFAULTS["preset"] == ("apple" if sys.platform == "darwin" else "balanced")
+    win, mac, lin = (set(required_modules(s).values()) for s in ("win32", "darwin", "linux"))
+    extra = {"pynput", "sounddevice", "mss", "send2trash"}
+    assert "pywin32" in win and not win & (extra | {"six", "python-xlib", "jeepney"})
+    assert extra <= mac and not mac & {"pywin32", "six", "python-xlib", "jeepney"}
+    assert extra | {"six", "python-xlib", "jeepney"} <= lin and "pywin32" not in lin
+    for system, pc, shell in [("win32", "Windows PC", "PowerShell"), ("darwin", "Mac", "zsh"), ("linux", "Linux PC", "bash")]:
+        claude, local = prompts(system)
+        assert f"user's {pc}." in claude and f"user's {pc}." in local and f"run_command ({shell})" in local, system
+        assert system == "win32" or not re.search(r"Windows|PowerShell", claude + local), system
+    assert "/Applications/Ollama.app/Contents/Resources/ollama" in ollama_places("darwin")
+    assert "/usr/local/bin/ollama" in ollama_places("linux") and ollama_places("win32")[0].endswith("ollama.exe")
+    assert parse_say_voices("Albert              en_US    # Hello! My name is Albert.\n"
+                            "Eddy (English (US)) en_US    # Hello! My name is Eddy.\n") == ["Albert", "Eddy (English (US))"]
+    spd = "".join("%25s%25s%25s\n" % row for row in [("NAME", "LANGUAGE", "VARIANT"), ("Afrikaans", "af", "none"),
+                                                       ("English (America)+Annie", "en-US", "Annie")])
+    assert parse_spd_voices(spd) == ["Afrikaans", "English (America)+Annie"], parse_spd_voices(spd)
+    assert parse_espeak_voices("Pty Language       Age/Gender VoiceName          File                 Other Languages\n"
+                               " 5  af              --/M      Afrikaans          gmw/af\n"
+                               " 2  en-us           --/M      English_(America)  gmw/en-US            (en 3)\n") == ["af", "en-us"]
+    assert pick_voice("samantha", ["Samantha (Enhanced)", "Samantha"]) == "Samantha" and pick_voice("Damien Black", ["Samantha"]) == ""
+    assert pick_voice("eddy", ["Albert", "Eddy (English (US))"]) == "Eddy (English (US))"
+    has = lambda *tools: lambda t: f"/usr/bin/{t}" if t in tools else None
+    assert tts_command("Hi", "Samantha", "darwin") == (["say", "-v", "Samantha", "-f", "-"], b"Hi")
+    assert tts_command("-Hi", "", "linux", has("spd-say", "espeak-ng")) == (["spd-say", "-w", "-N", "jarvis", "--", "-Hi"], None)
+    assert tts_command("Hi", "en-us", "linux", has("espeak-ng")) == (["espeak-ng", "--stdin", "-v", "en-us"], b"Hi")
+    assert tts_command("Hi", "", "linux", has()) is None
+    mic, zero, sound = SilentMic(), bytes(FRAME * 2), np.full(FRAME, 300, np.int16).tobytes()
+    assert not any(mic.feed(zero) for _ in range(int(1.9 * SR / FRAME)))  # a quiet start is not a missing permission
+    assert any(mic.feed(zero) for _ in range(int(0.3 * SR / FRAME))) and not mic.feed(sound)
+    assert "System Settings > Privacy & Security > Microphone" in MAC_MIC_DENIED
+    b = beep_wave()
+    assert b.dtype == np.float32 and len(b) == 1680 and abs(b[0]) < 1e-3 and abs(b[-1]) < 1e-3 and 0.25 < np.abs(b).max() <= 0.3
+    if sys.platform != "win32":
+        try:
+            import sounddevice
+            print(f"  audio: PortAudio {sounddevice.get_portaudio_version()[1]}", file=sys.stderr)
+        except Exception as e:  # CI runners: no libportaudio2 or no sound card
+            print(f"  skipped: audio devices ({e})", file=sys.stderr)
+    print("  apple preset keeps Metal; per-OS packages, prompts, voices; silent-mic detector; beep fades", file=sys.stderr)
+
     print("fallback: a brain that isn't set up is skipped, not the end of the chain", file=sys.stderr)
     import types
 
@@ -1555,9 +2041,7 @@ def selftest(quick=False):
 
 if __name__ == "__main__":
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if "--detect" in sys.argv:
-        emit("detect", **detect())
-    elif "--prepare" in sys.argv:
+    if "--prepare" in sys.argv:
         prepare()
     elif "--selftest" in sys.argv:
         selftest(quick="--quick" in sys.argv)

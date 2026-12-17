@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "productName": "Jarvis",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Hands-free voice assistant that controls your PC with Claude, any OpenAI-compatible API or a local model",
   "author": "kffod",
   "license": "MIT",
@@ -13,12 +13,118 @@
   "main": "main.js",
   "private": true,
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "fetch-python": "node scripts/fetch-python.js",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "devDependencies": {
-    "electron": "^39.0.0"
+    "electron": "39.8.10",
+    "electron-builder": "26.18.1"
   },
   "allowScripts": {
-    "electron@39.8.10": true
+    "electron@39.8.10": true,
+    "electron-winstaller": false
+  },
+  "build": {
+    "appId": "io.github.kffod.jarvis",
+    "productName": "Jarvis",
+    "copyright": "Copyright (c) 2026 kffod",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "**/*",
+      "!build${/*}",
+      "!scripts${/*}"
+    ],
+    "beforePack": "scripts/before-pack.js",
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "extraResources": [
+      { "from": "../server.py", "to": "engine/server.py" },
+      { "from": "../jarvis_engine.py", "to": "engine/jarvis_engine.py" },
+      { "from": "../requirements.txt", "to": "engine/requirements.txt" },
+      { "from": "../python-dist/${os}-${arch}", "to": "python" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "license": "../LICENSE",
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Jarvis",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "uninstallDisplayName": "Jarvis",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
+    },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64"] }],
+      "icon": "icon.png",
+      "category": "public.app-category.productivity",
+      "minimumSystemVersion": "14.0",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Jarvis listens to your voice commands.",
+        "NSAppleEventsUsageDescription": "Jarvis controls other apps when you ask it to.",
+        "NSScreenCaptureUsageDescription": "Jarvis takes screenshots when you ask it to look at the screen.",
+        "NSDesktopFolderUsageDescription": "Jarvis reads and writes files on your Desktop when you ask it to.",
+        "NSDocumentsFolderUsageDescription": "Jarvis reads and writes files in Documents when you ask it to.",
+        "NSDownloadsFolderUsageDescription": "Jarvis reads and writes files in Downloads when you ask it to."
+      }
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "writeUpdateInfo": false
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "icon": "icon.png",
+      "category": "Utility",
+      "executableName": "jarvis",
+      "synopsis": "Hands-free voice assistant",
+      "maintainer": "kffod <kffod@users.noreply.github.com>"
+    },
+    "appImage": {
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "${name}_${version}_${arch}.${ext}",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libportaudio2"
+      ],
+      "recommends": [
+        "libayatana-appindicator3-1",
+        "xdotool",
+        "wmctrl",
+        "xclip",
+        "wl-clipboard",
+        "espeak-ng"
+      ]
+    }
   }
 }

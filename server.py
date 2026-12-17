@@ -1,37 +1,114 @@
 """PC Control MCP server: gives Claude Desktop access to files, shell, apps, windows, keyboard, mouse, screen,
 clipboard and processes."""
 import ctypes
+import functools
 import io
 import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
 
 import psutil
-from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from PIL import ImageGrab
 
-mcp = FastMCP("pc-control")
+mcp = MCPServer("pc-control", version="1.1.0")  # without version= mcp 2.x reports an empty version
+_one_tool_at_a_time = threading.Lock()  # mcp 2.x runs plain def tools in parallel threads; two yes/no questions must not overlap
+
+IS_WIN, IS_MAC, IS_LINUX = sys.platform == "win32", sys.platform == "darwin", sys.platform.startswith("linux")
+# GNOME Wayland: X11 tools (XTest, EWMH) reach only Xwayland apps; tools say so instead of pretending
+WAYLAND = IS_LINUX and os.environ.get("XDG_SESSION_TYPE") == "wayland"
+_WAYLAND_NOTE = (" (Wayland session: this reaches only X11 / Xwayland apps, not native Wayland windows.)"
+                 if WAYLAND else "")
+
+
+class _Unavailable(Exception):
+    """An expected failure on macOS / Linux (no permission, no display, missing helper): its message is the sentence the
+    tool answers with."""
+
+
+def _per_os(win: str, mac: str, linux: str) -> str:
+    return win if IS_WIN else mac if IS_MAC else linux
+
+
+def _doc(text: str):
+    """Set a tool's description (it differs per OS) before @tool reads it."""
+    def set_doc(fn):
+        fn.__doc__ = text
+        return fn
+    return set_doc
+
+
+def tool(fn):
+    """@mcp.tool() with mcp 1.x behaviour: tools run one at a time, and a failure reaches the model as
+    "Error executing tool <name>: <message>" (2.x would drop the message). Returns fn (plus the _Unavailable
+    handling), so the engine can still call server.<tool>(...) directly."""
+    @functools.wraps(fn)
+    def safe(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except _Unavailable as e:
+            return str(e)
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _one_tool_at_a_time:
+            try:
+                return safe(*args, **kwargs)
+            except ToolError:
+                raise
+            except Exception as e:
+                raise ToolError(str(e)) from e
+    mcp.tool()(run)
+    return safe
+
 MAX_READ = 200_000  # chars; keeps huge files from flooding the context
-try:  # real pixels everywhere, so click() lands where screenshot() shows things on 125% / 150% scaled displays
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)
-except (AttributeError, OSError):
-    pass
+if IS_WIN:
+    try:  # real pixels everywhere, so click() lands where screenshot() shows things on 125% / 150% scaled displays
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        pass
+
+
+def _mac_permission(what: str, pane: str) -> str:
+    return (f"Error: macOS has not allowed Jarvis to {what}. Open System Settings > Privacy & Security > {pane}, "
+            "turn on Jarvis (or the app that started this server, such as Claude or Terminal), then try again.")
 
 
 _YES = {"yes", "yeah", "yep", "yup", "sure", "okay", "ok", "confirm", "confirmed", "go", "proceed", "haan"}
 _NO = {"no", "nope", "don't", "dont", "stop", "cancel", "not", "nahi", "mat"}
 # shortcut: keyword match only, a disguised destructive command slips through; upgrade to an allowlist if that matters
-# (?<![-\w]) / (?![-\w]): whole command words only, so parameters like -Format or cmdlets like Format-Table don't match
-_RISKY = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|format-volume|clear-disk|initialize-disk|"
+# (?<![-\w]) / (?![-\w]): whole command words only, so parameters like -Format or cmdlets like Format-Table don't match.
+# One pattern per OS: PowerShell / cmd words on Windows (unchanged from 1.0), shell commands on macOS / Linux.
+_RISKY_WIN = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|format-volume|clear-disk|initialize-disk|"
                     r"remove-partition|stop-process|kill|taskkill|shutdown|restart-computer|stop-computer|uninstall|"
                     r"uninstall-\w+|remove-appxpackage|clear-content|set-itemproperty|new-itemproperty|"
                     r"remove-itemproperty|reg\s+(?:add|delete|import)|diskpart)(?![-\w])", re.I)
+_RISKY_UNIX = re.compile(r"(?<![-\w.])(sudo|doas|su|pkexec|rm|rmdir|unlink|shred|srm|trash|mkfs(?:\.\w+)?|fdisk|sfdisk|parted|"
+                    r"wipefs|shutdown|reboot|halt|poweroff|kill|pkill|killall|xkill|crontab\s+-r|"
+                    # dd / truncate only with their operands: 'dd/MM/yyyy' and [Math]::Truncate() are not commands
+                    r"dd(?=\s+(?:if|of|bs|count|seek|skip|conv|status)=)|truncate(?=\s+-)|"
+                    r"systemctl\s+(?:stop|disable|mask|kill|poweroff|reboot|halt|suspend|hibernate)|"
+                    r"launchctl\s+(?:unload|bootout|remove|kill|disable)|"
+                    r"diskutil\s+(?:erase\w*|partition\w*|zero\w*|unmount\w*|eject)|tmutil\s+delete\w*|defaults\s+delete|"
+                    r"csrutil|nvram|spctl|(?:apt|apt-get|dnf|yum|pacman|zypper|snap|flatpak|brew|pip3?|pipx|npm|pnpm|yarn)"
+                    r"\s+(?:remove|purge|uninstall|erase|autoremove|-R\w*)|"
+                    r"git\s+clean\b[^|;&]*\s(?:-\w*f\w*|--force)|git\s+reset\s+--hard|"
+                    r"git\s+push\b[^|;&]*\s(?:-f\w*|--force(?:-with-lease)?|\+\S+)|"
+                    r"osascript\b[^|;&]*\b(?:shut\s*down|restart|log\s*out)|gnome-session-quit|"
+                    r"loginctl\s+(?:poweroff|reboot|halt|suspend|hibernate|terminate-\w+|kill-\w+)|find\b[^|;&]*\s-(?:delete|exec\s+rm)|"
+                    r"chmod\s+-R|chown\s+-R|chflags|mv\s+[^|;&]*\s/dev/null)(?![-\w])"
+                    r"|>\s*/dev/(?:sd|nvme|disk)|:\(\)\s*\{", re.I)
+_RISKY = _RISKY_WIN if IS_WIN else _RISKY_UNIX
 
 
 # Who asks "Should I ...?": when the Jarvis engine runs these tools it asks itself, with its own voice and always-on
@@ -87,12 +164,45 @@ def _declined(action: str) -> str:
     return f"NOT DONE: the user did not confirm {action} (no clear yes). Do not retry unless they ask again."
 
 
-@mcp.tool()
+# zsh / bash rather than $SHELL: the model writes POSIX syntax (fish would break it); -l: the login PATH (Homebrew)
+_UNIX_SHELL = ["/bin/zsh", "-lc"] if IS_MAC else ["/bin/bash" if os.path.exists("/bin/bash") else "/bin/sh", "-lc"]
+
+
+def _run_unix(command: str, cwd: str, timeout: int) -> str:
+    # no stdin: sudo and other prompts fail at once instead of hanging; own session: a timeout kills the whole tree
+    # output goes to a file and we wait for the shell itself: an app started with "&" keeps running and the call
+    # returns as soon as the shell exits (pipes would stay open as long as that app runs)
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen(_UNIX_SHELL + [command], cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
+            return f"Timed out after {timeout}s"
+        out.seek(0)
+        return f"exit={p.returncode}\n{out.read().decode('utf-8', 'replace')}"[-MAX_READ:]
+
+
+@tool
+@_doc(_per_os(
+    win="Run a PowerShell command and return stdout/stderr. Commands that delete, kill, uninstall or shut down\n"
+        "are confirmed with the user by voice automatically.",
+    mac="Run a shell command with zsh on this Mac (/bin/zsh -l, so Homebrew tools are found) and return stdout/stderr.\n"
+        "There is no terminal: sudo and other password prompts fail. Commands that delete, kill, uninstall or shut\n"
+        "down are confirmed with the user by voice automatically.",
+    linux="Run a shell command with bash on this Linux PC (/bin/bash -l) and return stdout/stderr. There is no\n"
+          "terminal: sudo and other password prompts fail. Commands that delete, kill, uninstall or shut down are\n"
+          "confirmed with the user by voice automatically."))
 def run_command(command: str, cwd: str = "", timeout: int = 60) -> str:
-    """Run a PowerShell command and return stdout/stderr. Commands that delete, kill, uninstall or shut down
-    are confirmed with the user by voice automatically."""
     if _RISKY.search(command) and not _voice_confirm(f"run this command: {command[:150]}"):
         return _declined(f"running: {command}")
+    if not IS_WIN:
+        return _run_unix(command, cwd, timeout)
     try:
         r = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
@@ -103,7 +213,7 @@ def run_command(command: str, cwd: str = "", timeout: int = 60) -> str:
     return f"exit={r.returncode}\n{r.stdout}{r.stderr}"[-MAX_READ:]
 
 
-@mcp.tool()
+@tool
 def list_dir(path: str = "~") -> str:
     """List files and folders in a directory (size in bytes, D = directory)."""
     p = Path(path).expanduser()
@@ -116,14 +226,14 @@ def list_dir(path: str = "~") -> str:
     return f"{p.resolve()}\n" + "\n".join(lines)
 
 
-@mcp.tool()
+@tool
 def read_file(path: str) -> str:
     """Read a text file."""
     text = Path(path).expanduser().read_text(encoding="utf-8", errors="replace")
     return text if len(text) <= MAX_READ else text[:MAX_READ] + f"\n...[truncated, {len(text)} chars total]"
 
 
-@mcp.tool()
+@tool
 def write_file(path: str, content: str, append: bool = False) -> str:
     """Write text to a file. Overwriting an existing file is confirmed with the user by voice automatically."""
     p = Path(path).expanduser()
@@ -135,14 +245,30 @@ def write_file(path: str, content: str, append: bool = False) -> str:
     return f"Wrote {len(content)} chars to {p}"
 
 
-@mcp.tool()
+def _trash(p: Path) -> str:
+    try:
+        from send2trash import send2trash  # macOS: NSFileManager; Linux: the freedesktop Trash
+    except ImportError:
+        return "Error: send2trash is not installed (pip install send2trash)."
+    try:
+        send2trash(str(p))
+    except OSError as e:
+        return f"Failed: {e}"
+    return f"Moved to Trash: {p}"
+
+
+@tool
+@_doc(_per_os(win="Send a file or folder to the Recycle Bin. Confirmed with the user by voice automatically.",
+              mac="Send a file or folder to the Trash. Confirmed with the user by voice automatically.",
+              linux="Send a file or folder to the Trash. Confirmed with the user by voice automatically."))
 def delete_path(path: str) -> str:
-    """Send a file or folder to the Recycle Bin. Confirmed with the user by voice automatically."""
     p = Path(path).expanduser().resolve()
     if not p.exists():
         return f"Not found: {p}"
     if not _voice_confirm(f"delete {p.name}"):
         return _declined(f"deleting {p}")
+    if not IS_WIN:
+        return _trash(p)
     # Recycle Bin instead of permanent delete, so mistakes are recoverable
     kind = "DeleteDirectory" if p.is_dir() else "DeleteFile"
     ps = (f"Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::{kind}("
@@ -151,7 +277,7 @@ def delete_path(path: str) -> str:
     return f"Moved to Recycle Bin: {p}" if r.returncode == 0 else f"Failed: {r.stderr}"
 
 
-@mcp.tool()
+@tool
 def move_path(src: str, dst: str) -> str:
     """Move or rename a file or folder. Refuses to overwrite an existing destination."""
     s, d = Path(src).expanduser(), Path(dst).expanduser()
@@ -160,9 +286,67 @@ def move_path(src: str, dst: str) -> str:
     return f"Moved to {shutil.move(str(s), str(d))}"
 
 
-@mcp.tool()
+_URL = re.compile(r"^[a-z][\w+.-]*:", re.I)
+
+
+def _desktop_file(name: str):
+    """Linux: an app name or desktop id -> its .desktop file (XDG data dirs, snap and flatpak exports), else None."""
+    dirs = [os.environ.get("XDG_DATA_HOME", "~/.local/share"),
+            *os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"),
+            "/var/lib/snapd/desktop", "/var/lib/flatpak/exports/share", "~/.local/share/flatpak/exports/share"]
+    want, partial = name.lower().removesuffix(".desktop"), []
+    for d in dirs:
+        for f in Path(os.path.expanduser(d), "applications").glob("*.desktop"):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "NoDisplay=true" in text:
+                continue
+            m = re.search(r"^Name=(.+)$", text, re.M)
+            label = (m.group(1) if m else "").strip().lower()
+            if want in (f.stem.lower(), label):
+                return f
+            if want in f.stem.lower() or want in label:
+                partial.append(f)
+    return partial[0] if partial else None
+
+
+def _open_command(target: str) -> list:
+    """macOS / Linux: the command that opens a file, folder, URL or app; [] if nothing has that name."""
+    t = os.path.expanduser(target)
+    if IS_MAC:
+        return ["open", t] if _URL.match(t) or os.path.exists(t) else ["open", "-a", t]  # 'Safari', 'TextEdit'
+    if _URL.match(t) or os.path.exists(t):
+        return ["xdg-open", t]
+    if desktop := _desktop_file(t):
+        return ["gio", "launch", str(desktop)]
+    return [t] if shutil.which(t) else []
+
+
+def _open_unix(target: str) -> str:
+    cmd = _open_command(target)
+    if not cmd:
+        return f"Error: no file, URL or installed app called {target!r}."
+    if IS_MAC:  # open reports a missing app straight away
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        return f"Opened {target}" if r.returncode == 0 else f"Error: {r.stderr.strip() or 'open failed'}"
+    try:  # own session: the app outlives this server
+        subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except OSError as e:
+        return f"Error: could not run {cmd[0]}: {e}"
+    return f"Opened {target}"
+
+
+@tool
+@_doc(_per_os(
+    win="Open a file, folder, URL or app (e.g. 'notepad', 'C:/x.pdf', 'https://...') with its default handler.",
+    mac="Open a file, folder, URL or app (e.g. 'Safari', '~/Documents/x.pdf', 'https://...') with its default handler.",
+    linux="Open a file, folder, URL or app (e.g. 'firefox', '~/x.pdf', 'https://...') with its default handler."))
 def open_item(target: str) -> str:
-    """Open a file, folder, URL or app (e.g. 'notepad', 'C:/x.pdf', 'https://...') with its default handler."""
+    if not IS_WIN:
+        return _open_unix(target)
     try:
         os.startfile(target)
     except OSError:
@@ -170,10 +354,142 @@ def open_item(target: str) -> str:
     return f"Opened {target}"
 
 
-@mcp.tool()
-def screenshot(scale: float = 0.5) -> Image:
-    """Take a screenshot of all monitors. scale shrinks it (0.5 = half size) to save tokens."""
-    img = ImageGrab.grab(all_screens=True)
+# macOS / Linux: one coordinate model for screenshot and the mouse tools:
+#   pointer = origin + screenshot pixel / scale / px_per_unit
+# macOS (mss) and X11 images are in pointer units (points / root pixels), px_per_unit 1; macOS's screencapture
+# fallback is in Retina pixels, px_per_unit 2. Set by the last screenshot; measured from the monitors until then.
+_geometry = None  # (origin x, origin y, px_per_unit)
+
+
+def _to_screen(x: int, y: int, scale: float, origin_x: float, origin_y: float, px_per_unit: float) -> tuple:
+    return round(origin_x + x / scale / px_per_unit), round(origin_y + y / scale / px_per_unit)
+
+
+def _need_display(what: str):
+    """Raise _Unavailable when this macOS / Linux session cannot see or control the desktop."""
+    if IS_MAC:
+        try:
+            from ApplicationServices import AXIsProcessTrusted
+        except ImportError:
+            raise _Unavailable("Error: pynput (with pyobjc) is not installed: pip install pynput==1.8.2") from None
+        if not AXIsProcessTrusted():  # without it macOS silently drops injected input and hides other apps' windows
+            raise _Unavailable(_mac_permission(what, "Accessibility"))
+    elif not os.environ.get("DISPLAY"):
+        raise _Unavailable(
+            f"Error: this Wayland session has no X11 (Xwayland) display, so Jarvis cannot {what}. Log in with an X11 "
+            "session (e.g. 'Ubuntu on Xorg') for mouse, keyboard and window control." if WAYLAND else
+            f"Error: there is no graphical display here (DISPLAY is not set), so Jarvis cannot {what}.")
+
+
+def _monitors_origin() -> tuple:
+    if WAYLAND:  # no screenshot yet: assume an unscaled display
+        return 0, 0, 1.0
+    import mss
+    with mss.MSS() as sct:
+        mon = sct.monitors[0]  # all monitors together
+    return mon["left"], mon["top"], 1.0
+
+
+def _mac_screen_recording():
+    import Quartz
+    if not Quartz.CGPreflightScreenCaptureAccess():  # without it macOS returns only the wallpaper and menu bar
+        Quartz.CGRequestScreenCaptureAccess()  # macOS shows its prompt the first time
+        raise _Unavailable(_mac_permission(
+            "see the screen", "Screen Recording (Screen & System Audio Recording on macOS 15 and later)")
+            + " macOS may ask to quit and reopen the app first.")
+
+
+def _mac_screencapture() -> tuple:
+    """Main display only, in Retina pixels; for when Apple's deprecated call that mss uses stops working."""
+    from PIL import Image as PILImage
+    from Quartz import CGDisplayBounds, CGMainDisplayID
+    fd, path = tempfile.mkstemp(".png")
+    os.close(fd)
+    try:
+        subprocess.run(["screencapture", "-x", "-m", "-t", "png", path], check=True, timeout=20)
+        img = PILImage.open(path)
+        img.load()
+    finally:
+        os.unlink(path)
+    b = CGDisplayBounds(CGMainDisplayID())
+    return img, b.origin.x, b.origin.y, img.width / b.size.width
+
+
+def _portal_screenshot() -> tuple:
+    """Wayland: the xdg-desktop-portal Screenshot call (X11 capture there sees only Xwayland windows or black)."""
+    import secrets
+    from urllib.parse import unquote, urlparse
+
+    from PIL import Image as PILImage
+    try:
+        from jeepney import DBusAddress, MatchRule, message_bus, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+    except ImportError:
+        raise _Unavailable("Error: jeepney is not installed (pip install jeepney), so no screenshot on Wayland.") from None
+    try:
+        with open_dbus_connection(bus="SESSION") as conn:
+            token = "jarvis" + secrets.token_hex(4)
+            sender = conn.unique_name[1:].replace(".", "_")
+            rule = MatchRule(type="signal", interface="org.freedesktop.portal.Request", member="Response",
+                             path=f"/org/freedesktop/portal/desktop/request/{sender}/{token}")
+            conn.send_and_get_reply(message_bus.AddMatch(rule))
+            with conn.filter(rule) as answers:
+                portal = DBusAddress("/org/freedesktop/portal/desktop", bus_name="org.freedesktop.portal.Desktop",
+                                     interface="org.freedesktop.portal.Screenshot")
+                conn.send_and_get_reply(new_method_call(portal, "Screenshot", "sa{sv}", (
+                    "", {"handle_token": ("s", token), "interactive": ("b", False)})))
+                code, results = conn.recv_until_filtered(answers, timeout=30).body  # GNOME may ask the user once
+    except (OSError, KeyError, TimeoutError) as e:
+        raise _Unavailable(f"Error: the Wayland screenshot service (xdg-desktop-portal) did not answer: {e}") from None
+    if code != 0:
+        raise _Unavailable("Error: the screenshot was refused or cancelled in the desktop's permission dialog.")
+    path = unquote(urlparse(results["uri"][1]).path)
+    try:
+        img = PILImage.open(path)
+        img.load()
+    finally:
+        os.unlink(path)  # the portal saves into ~/Pictures; this was only for the model
+    return img, 0, 0, _xwayland_px_per_unit(img.width)
+
+
+def _xwayland_px_per_unit(image_width: int) -> float:
+    """The portal image is in physical pixels; XTest moves the pointer in Xwayland's root-window pixels, which are
+    logical (half as many on a 200% display)."""
+    try:
+        d = _x11()
+    except (ImportError, _Unavailable):  # no Xwayland: the mouse cannot move anyway, the screenshot still works
+        return 1.0
+    try:
+        return image_width / d.screen().width_in_pixels
+    finally:
+        d.close()
+
+
+def _grab_unix() -> tuple:
+    """All monitors on macOS / Linux: (PIL image, origin x, origin y, px_per_unit)."""
+    if WAYLAND:
+        return _portal_screenshot()
+    if IS_MAC:
+        _mac_screen_recording()
+    elif not os.environ.get("DISPLAY"):
+        raise _Unavailable("Error: there is no graphical display here (DISPLAY is not set) to take a screenshot of.")
+    from PIL import Image as PILImage
+    try:
+        import mss
+    except ImportError:
+        raise _Unavailable("Error: mss is not installed (pip install mss).") from None
+    try:
+        with mss.MSS() as sct:
+            mon = sct.monitors[0]
+            shot = sct.grab(mon)
+    except Exception:
+        if not IS_MAC:
+            raise
+        return _mac_screencapture()
+    return PILImage.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX"), mon["left"], mon["top"], 1.0
+
+
+def _jpeg(img, scale: float) -> Image:
     if scale != 1:
         img = img.resize((int(img.width * scale), int(img.height * scale)))
     buf = io.BytesIO()
@@ -181,21 +497,67 @@ def screenshot(scale: float = 0.5) -> Image:
     return Image(data=buf.getvalue(), format="jpeg")
 
 
-@mcp.tool()
+@tool
+def screenshot(scale: float = 0.5) -> Image:
+    """Take a screenshot of all monitors. scale shrinks it (0.5 = half size) to save tokens."""
+    global _geometry
+    if IS_WIN:
+        return _jpeg(ImageGrab.grab(all_screens=True), scale)
+    img, *geometry = _grab_unix()
+    _geometry = tuple(geometry)
+    return _jpeg(img, scale)
+
+
+def _clipboard_commands(which=shutil.which):
+    """macOS / Linux: (read command, write command), or None when no clipboard tool is installed."""
+    if IS_MAC:
+        return ["pbpaste"], ["pbcopy"]
+    if WAYLAND and which("wl-paste") and which("wl-copy"):
+        return ["wl-paste", "--no-newline"], ["wl-copy"]
+    if which("xclip"):  # on GNOME Wayland too: mutter syncs the Xwayland and Wayland clipboards
+        return ["xclip", "-selection", "clipboard", "-o"], ["xclip", "-selection", "clipboard", "-i"]
+    if which("xsel"):
+        return ["xsel", "--clipboard", "--output"], ["xsel", "--clipboard", "--input"]
+    return None
+
+
+def _clipboard_command(write: bool) -> list:
+    cmds = _clipboard_commands()
+    if not cmds:
+        raise _Unavailable("Error: no clipboard tool is installed. Install wl-clipboard (sudo apt install wl-clipboard)."
+                           if WAYLAND else "Error: no clipboard tool is installed. Install xclip (sudo apt install xclip).")
+    return cmds[write]
+
+
+def _utf8_env() -> dict:
+    return {**os.environ, "LANG": "en_US.UTF-8"}  # pbcopy / pbpaste pick their text encoding from the locale
+
+
+@tool
 def get_clipboard() -> str:
     """Get the clipboard text."""
+    if not IS_WIN:
+        r = subprocess.run(_clipboard_command(write=False), capture_output=True, env=_utf8_env(), timeout=10)
+        if r.returncode:
+            return f"Error: could not read the clipboard: {r.stderr.decode('utf-8', 'replace').strip()}"
+        return r.stdout.decode("utf-8", "replace")
     return subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
                           capture_output=True, text=True).stdout
 
 
-@mcp.tool()
+@tool
 def set_clipboard(text: str) -> str:
     """Put text on the clipboard."""
+    if not IS_WIN:
+        # wl-copy / xclip leave a helper behind that serves the text; waiting on its pipes would hang
+        r = subprocess.run(_clipboard_command(write=True), input=text.encode("utf-8"), env=_utf8_env(), timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return "Clipboard set" if r.returncode == 0 else f"Error: the clipboard tool failed (exit {r.returncode})"
     subprocess.run(["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"], input=text, text=True)
     return "Clipboard set"
 
 
-@mcp.tool()
+@tool
 def list_processes(name_filter: str = "", top: int = 30) -> str:
     """List running processes sorted by memory use, optionally filtered by name."""
     procs = []
@@ -206,7 +568,7 @@ def list_processes(name_filter: str = "", top: int = 30) -> str:
     return "\n".join(f"{pid:>7} {rss // 2**20:>7} MB  {name}" for rss, pid, name in procs[:top])
 
 
-@mcp.tool()
+@tool
 def kill_process(pid: int) -> str:
     """Terminate a process by PID. Confirmed with the user by voice automatically."""
     p = psutil.Process(pid)
@@ -312,13 +674,192 @@ def _send_keys(keys: str):
 _WINDOW_ACTIONS = {"focus": "Focused", "minimize": "Minimized", "maximize": "Maximized", "restore": "Restored",
                    "close": "Asked to close"}
 
+# macOS / Linux windows are rows: {"title", "app", "front": the active window, "ax" (macOS) or "id" (X11)}, front to back
 
-@mcp.tool()
+
+def _ax(element, attribute):
+    from ApplicationServices import AXUIElementCopyAttributeValue
+    err, value = AXUIElementCopyAttributeValue(element, attribute, None)
+    return None if err else value
+
+
+def _mac_windows() -> list:
+    """Through the Accessibility API (no Automation prompt). NSWorkspace's app list is not used: without a main run
+    loop it never updates, while the Quartz window list is read fresh every time."""
+    import Quartz
+    from ApplicationServices import (AXUIElementCreateApplication, AXUIElementCreateSystemWide, AXUIElementGetPid,
+                                     kAXFocusedApplicationAttribute, kAXTitleAttribute, kAXWindowsAttribute)
+    infos = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []
+    apps = {}  # pid -> app name, front to back
+    for info in infos:
+        if info.get(Quartz.kCGWindowLayer) == 0:  # normal app windows; menu bar, Dock and overlays sit on other layers
+            apps.setdefault(int(info[Quartz.kCGWindowOwnerPID]), str(info.get(Quartz.kCGWindowOwnerName) or "?"))
+    focused = _ax(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute)
+    front = AXUIElementGetPid(focused, None)[1] if focused is not None else -1
+    rows = []
+    for pid, app in apps.items():
+        for n, w in enumerate(_ax(AXUIElementCreateApplication(pid), kAXWindowsAttribute) or []):
+            rows.append({"title": str(_ax(w, kAXTitleAttribute) or ""), "app": app, "pid": pid,
+                         "front": pid == front and n == 0, "ax": w})
+    return sorted(rows, key=lambda r: not r["front"])
+
+
+def _mac_window_do(row: dict, action: str):
+    from AppKit import NSRunningApplication
+    from ApplicationServices import (AXUIElementCreateApplication, AXUIElementPerformAction,
+                                     AXUIElementSetAttributeValue, kAXCloseButtonAttribute, kAXMainAttribute,
+                                     kAXMinimizedAttribute, kAXPressAction, kAXRaiseAction, kAXZoomButtonAttribute)
+    w = row["ax"]
+    if action in ("focus", "restore"):
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, False)
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(row["pid"])
+        if app is not None and app.bundleIdentifier():  # activateWithOptions_ is unreliable from the background on 14+
+            subprocess.run(["open", "-b", app.bundleIdentifier()], capture_output=True, timeout=10)
+        else:
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(row["pid"]), "AXFrontmost", True)
+        AXUIElementSetAttributeValue(w, kAXMainAttribute, True)
+        AXUIElementPerformAction(w, kAXRaiseAction)
+    elif action == "minimize":
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, True)
+    else:  # the green (zoom) or red (close) title-bar button, like a click; close may ask to save
+        button = _ax(w, kAXZoomButtonAttribute if action == "maximize" else kAXCloseButtonAttribute)
+        if button is None:
+            raise _Unavailable(f"Error: '{row['title'] or row['app']}' has no {action} button.")
+        AXUIElementPerformAction(button, kAXPressAction)
+
+
+def _x11():
+    from Xlib import display
+    from Xlib.error import DisplayError
+    try:
+        return display.Display()
+    except DisplayError as e:
+        raise _Unavailable(f"Error: cannot connect to the X11 display: {e}") from None
+
+
+def _x11_windows() -> list:
+    """EWMH through python-xlib (no wmctrl / xdotool needed). On Wayland only Xwayland windows exist here."""
+    from Xlib import X
+    d = _x11()
+    try:
+        root, atom = d.screen().root, d.intern_atom
+
+        def prop(w, name, kind=X.AnyPropertyType):
+            try:
+                p = w.get_full_property(atom(name), kind)
+            except Exception:  # the window just closed
+                return None
+            return p.value if p else None
+
+        skip = {atom("_NET_WM_WINDOW_TYPE_DOCK"), atom("_NET_WM_WINDOW_TYPE_DESKTOP")}
+        active = (prop(root, "_NET_ACTIVE_WINDOW") or [0])[0]
+        rows = []
+        for wid in reversed(list(prop(root, "_NET_CLIENT_LIST_STACKING") or [])):  # bottom to top -> front to back
+            w = d.create_resource_object("window", wid)
+            if set(prop(w, "_NET_WM_WINDOW_TYPE") or []) & skip:
+                continue
+            name = prop(w, "_NET_WM_NAME", atom("UTF8_STRING")) or prop(w, "WM_NAME") or b""
+            pid = (prop(w, "_NET_WM_PID") or [0])[0]
+            try:
+                app = psutil.Process(pid).name() if pid else "?"
+            except psutil.Error:
+                app = "?"
+            rows.append({"title": name.decode("utf-8", "replace") if isinstance(name, bytes) else str(name),
+                         "app": app, "front": wid == active, "id": wid})
+        return rows
+    finally:
+        d.close()
+
+
+def _x11_window_do(row: dict, action: str):
+    from Xlib import X, protocol
+    d = _x11()
+    try:
+        root, atom = d.screen().root, d.intern_atom
+
+        def send(message, data):
+            ev = protocol.event.ClientMessage(window=d.create_resource_object("window", row["id"]),
+                                              client_type=atom(message), data=(32, (list(data) + [0] * 5)[:5]))
+            root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+
+        vert, horz = atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ")
+        if action in ("focus", "restore"):
+            if action == "restore":
+                send("_NET_WM_STATE", [0, vert, horz, 2])  # 0 = remove
+            send("_NET_ACTIVE_WINDOW", [2, X.CurrentTime])  # source 2 = pager: no focus-stealing block; de-iconifies
+        elif action == "minimize":
+            send("WM_CHANGE_STATE", [3])  # IconicState, what XIconifyWindow sends
+        elif action == "maximize":
+            send("_NET_WM_STATE", [1, vert, horz, 2])  # 1 = add
+        else:
+            send("_NET_CLOSE_WINDOW", [X.CurrentTime, 2])  # like clicking X; the app may ask to save
+        d.flush()
+    finally:
+        d.close()
+
+
+def _row_is_jarvis(row: dict) -> bool:
+    return row["title"].strip().lower() in _JARVIS_TITLES and row["app"].lower() in ("electron", "jarvis")
+
+
+def _pick_window(rows: list, title: str, wayland: bool = False):
+    """Same rule as _find_window on Windows: title or app name contains `title`; empty = the active window, skipping
+    Jarvis's own. On Wayland an empty title needs an active Xwayland window: the next one may not be what the user sees."""
+    t = title.strip().lower()
+    if t:
+        return next((r for r in rows if t in r["title"].lower()), None) or \
+            next((r for r in rows if t in r["app"].lower()), None)
+    active = next((r for r in rows if r["front"] and not _row_is_jarvis(r)), None)
+    return active or (None if wayland else next((r for r in rows if not _row_is_jarvis(r)), None))
+
+
+def _unix_windows() -> list:
+    _need_display("see and control windows")
+    return _mac_windows() if IS_MAC else _x11_windows()
+
+
+def _not_found(title: str) -> str:
+    if WAYLAND:
+        return (f"Not found: no X11 (Xwayland) window matches '{title}'. On Wayland only X11 apps can be controlled; "
+                "native Wayland windows (most GNOME apps) cannot. Use window('list') to see the X11 ones.")
+    return f"Not found: no open window matches '{title}'. Use window('list') to see them."
+
+
+def _unix_target(window_title: str):
+    """(row, label) of the window to act on, focused; (None, error text) if there is none."""
+    _need_display("control the keyboard")
+    row = _pick_window(_unix_windows(), window_title, WAYLAND)
+    if not row:
+        return None, _not_found(window_title)
+    (_mac_window_do if IS_MAC else _x11_window_do)(row, "focus")
+    time.sleep(0.25)  # let it take focus before keys arrive
+    return row, row["title"] or row["app"]
+
+
+def _window_unix(action: str, title: str) -> str:
+    if action != "list" and action not in _WINDOW_ACTIONS:
+        return f"Unknown action '{action}'. Use list, focus, minimize, maximize, restore or close."
+    rows = _unix_windows()
+    if action == "list":
+        listing = "\n".join(f"{'*' if r['front'] else ' '} {r['title']}  ({r['app']})" for r in rows[:40])
+        note = ("\n(Wayland session: only X11 / Xwayland apps are listed and can be controlled; native Wayland "
+                "windows cannot.)" if WAYLAND else "")
+        return "Open windows, front to back (* = active):\n" + listing + note
+    row = _pick_window(rows, title, WAYLAND)
+    if not row:
+        return _not_found(title)
+    (_mac_window_do if IS_MAC else _x11_window_do)(row, action)
+    return f"{_WINDOW_ACTIONS[action]}: {row['title'] or row['app']}"
+
+
+@tool
 def window(action: str = "list", title: str = "") -> str:
     """See and control open windows. action: list, focus, minimize, maximize, restore or close.
     title: part of the window title or app name, e.g. 'notepad', 'chrome', 'camera', 'jarvis'. Empty means the window
     the user is working in (Jarvis's own window is skipped; pass 'jarvis' for it). close works like clicking X, so the
     app may ask to save."""
+    if not IS_WIN:
+        return _window_unix(action.strip().lower(), title)
     import win32con
     import win32gui
     action = action.strip().lower()
@@ -342,13 +883,32 @@ def window(action: str = "list", title: str = "") -> str:
     return f"{_WINDOW_ACTIONS[action]}: {name}"
 
 
-@mcp.tool()
+_KEYS_LIST = "{ENTER} {TAB} {ESC} {BACKSPACE} {DEL} {UP} {DOWN} {LEFT} {RIGHT} {HOME} {END} {PGUP} {PGDN}"
+
+
+@tool
+@_doc(_per_os(
+    win="Press keys or a keyboard shortcut in a window (focused first). window_title: part of its title or app name;\n"
+        "empty = the window the user is working in. Keys use SendKeys syntax: ^ = Ctrl, % = Alt, + = Shift, {ENTER} {TAB}\n"
+        "{ESC} {BACKSPACE} {DEL} {UP} {DOWN} {LEFT} {RIGHT} {HOME} {END} {PGUP} {PGDN} {F1}..{F12}, {DOWN 3} repeats.\n"
+        "Examples: '^s' save, '^t' new tab, '^l' address bar, '{PGDN}' scroll down a page, ' ' (space) takes the photo\n"
+        "in the Windows Camera app.",
+    mac="Press keys or a keyboard shortcut in a window (focused first). window_title: part of its title or app name;\n"
+        "empty = the window the user is working in. Keys use SendKeys syntax. On this Mac ^ = Command (so '^c' copies,\n"
+        "'^s' saves, '^t' opens a tab, '^l' goes to the address bar), % = Option, + = Shift, {WIN} = Command, and\n"
+        "{CTRL} = the real Control key (e.g. '{CTRL}c' stops a Terminal command). Windows shortcuts are translated:\n"
+        "^{TAB} still switches tabs, ^{LEFT} / ^{RIGHT} jump a word, {HOME} / {END} go to the start / end of the line,\n"
+        "^{HOME} / ^{END} of the document, %{F4} closes the window, ^y redoes. Keys: " + _KEYS_LIST + " {SPACE}\n"
+        "{F1}..{F20}, {DOWN 3} repeats. A Mac has no Insert, Print Screen, Pause, Num Lock, Scroll Lock or Menu key.",
+    linux="Press keys or a keyboard shortcut in a window (focused first). window_title: part of its title or app name;\n"
+          "empty = the window the user is working in. Keys use SendKeys syntax: ^ = Ctrl, % = Alt, + = Shift,\n"
+          "{WIN} = the Super key ('{WIN}' alone opens Activities on GNOME). Keys: " + _KEYS_LIST + " {SPACE}\n"
+          "{F1}..{F20}, {DOWN 3} repeats. Examples: '^s' save, '^t' new tab, '^l' address bar, '{PGDN}' scroll down a\n"
+          "page, '^+t' reopen a closed tab." + ("\nThis is a Wayland session: only X11 (Xwayland) apps receive keys."
+                                                if WAYLAND else "")))
 def press_keys(keys: str, window_title: str = "") -> str:
-    """Press keys or a keyboard shortcut in a window (focused first). window_title: part of its title or app name;
-    empty = the window the user is working in. Keys use SendKeys syntax: ^ = Ctrl, % = Alt, + = Shift, {ENTER} {TAB}
-    {ESC} {BACKSPACE} {DEL} {UP} {DOWN} {LEFT} {RIGHT} {HOME} {END} {PGUP} {PGDN} {F1}..{F12}, {DOWN 3} repeats.
-    Examples: '^s' save, '^t' new tab, '^l' address bar, '{PGDN}' scroll down a page, ' ' (space) takes the photo
-    in the Windows Camera app."""
+    if not IS_WIN:
+        return _press_keys_unix(keys, window_title)
     h, name = _target(window_title)
     if not h:
         return name
@@ -359,15 +919,188 @@ def press_keys(keys: str, window_title: str = "") -> str:
 _SENDKEYS_SPECIAL = re.compile(r"([+^%~(){}\[\]])")
 
 
+# SendKeys key names -> one name per key (pynput Key names), for platforms that press keys one by one (macOS, Linux).
+# pynput has no Help key on any OS and F21-F24 only on Windows.
+_KEY_NAMES = {"BACKSPACE": "backspace", "BS": "backspace", "BKSP": "backspace", "BREAK": "pause", "CAPSLOCK": "caps_lock",
+              "DELETE": "delete", "DEL": "delete", "DOWN": "down", "END": "end", "ENTER": "enter", "ESC": "esc",
+              "HELP": "help", "HOME": "home", "INSERT": "insert", "INS": "insert", "LEFT": "left", "NUMLOCK": "num_lock",
+              "PGDN": "page_down", "PGUP": "page_up", "PRTSC": "print_screen", "RIGHT": "right", "SCROLLLOCK": "scroll_lock",
+              "TAB": "tab", "UP": "up", "SPACE": "space", "ADD": "+", "SUBTRACT": "-", "MULTIPLY": "*", "DIVIDE": "/",
+              **{f"F{i}": f"f{i}" for i in range(1, 25 if IS_WIN else 21)}}
+if not IS_WIN:
+    del _KEY_NAMES["HELP"]
+_MODS = {"+": "shift", "^": "ctrl", "%": "alt"}
+# {CTRL}c, {WIN}r: modifiers named in braces, held for the next key like ^ % +, or tapped alone ({WIN}).
+# "ctrl_real" is the physical Control key, which ^ is not on a Mac (see _chords_for_os).
+_MOD_WORDS = {"CTRL": "ctrl_real", "CONTROL": "ctrl_real", "WIN": "cmd", "CMD": "cmd", "COMMAND": "cmd", "SUPER": "cmd"}
+_MOD_TAPS = {word: "ctrl" if mod == "ctrl_real" else mod for word, mod in _MOD_WORDS.items()}
+
+
+def _parse_keys(keys: str) -> list:
+    """SendKeys syntax -> [(modifiers, key), ...] pressed one after another. A key is one character or a name from
+    _KEY_NAMES. ^c -> [(("ctrl",), "c")]; %{F4}; +{TAB}; {LEFT 3} repeats; ^(ac) holds Ctrl for a and c; ~ is Enter;
+    {CTRL}c -> [(("ctrl_real",), "c")]; {WIN}r -> [(("cmd",), "r")]; {WIN} alone -> [((), "cmd")].
+    Raises ValueError with a message the model can act on."""
+    out, i, mods, group = [], 0, set(), None
+
+    def emit(key):
+        held = mods | (group or set())
+        out.append((tuple(sorted(held)), key))
+
+    while i < len(keys):
+        c = keys[i]
+        if c in _MODS:
+            mods.add(_MODS[c])
+            i += 1
+            continue
+        if c == "(":
+            if group is not None:
+                raise ValueError("nested ( ) groups are not supported")
+            group, mods = set(mods), set()
+            i += 1
+            continue
+        if c == ")":
+            if group is None:
+                raise ValueError("')' without '('; write {)} for the character")
+            group = None
+        elif c == "{":
+            # {}} and {{} are the brace characters; otherwise {NAME} or {NAME n}
+            end = keys.find("}", i + 2) if keys[i + 1:i + 2] == "}" else keys.find("}", i + 1)
+            if end < 0:
+                raise ValueError(f"missing '}}' after {keys[i:i + 12]!r}")
+            body = keys[i + 1:end]
+            if body.upper() in _MOD_WORDS and end + 1 < len(keys):
+                mods.add(_MOD_WORDS[body.upper()])
+                i = end + 1
+                continue
+            name, _, count = body.partition(" ")
+            if not count.strip():
+                count = "1"
+            if not count.strip().isdigit() or not 1 <= int(count) <= 100:
+                raise ValueError(f"bad repeat count in {{{body}}}")
+            key = name if len(name) == 1 else _KEY_NAMES.get(name.upper()) or _MOD_TAPS.get(name.upper())
+            if not key:
+                raise ValueError(f"unknown key {{{name}}}; use names like {{ENTER}} {{TAB}} {{ESC}} {{F5}} {{PGDN}}")
+            for _ in range(int(count)):
+                emit(key)
+            i = end
+        elif c == "~":
+            emit("enter")
+        else:
+            emit(" " if c == " " else c)
+        mods = set()
+        i += 1
+    if group is not None:
+        raise ValueError("'(' without ')'")
+    if mods:
+        raise ValueError("a modifier (+ ^ %) at the end has no key to go with")
+    return out
+
+
 def _literal_keys(text: str) -> str:
     """Plain text -> SendKeys keys that type it literally (+ ^ % ~ ( ) { } [ ] are commands otherwise)."""
     return _SENDKEYS_SPECIAL.sub(r"{\1}", text).replace("\r\n", "\n").replace("\n", "{ENTER}").replace("\t", "{TAB}")
 
 
-@mcp.tool()
+# The model writes Windows shortcuts. On a Mac these mean something else, so press what the Windows shortcut means there
+_MAC_SAME_MEANING = {
+    (("ctrl",), "left"): (("alt",), "left"), (("ctrl",), "right"): (("alt",), "right"),  # word jump
+    (("ctrl", "shift"), "left"): (("alt", "shift"), "left"), (("ctrl", "shift"), "right"): (("alt", "shift"), "right"),
+    (("ctrl",), "backspace"): (("alt",), "backspace"), (("ctrl",), "delete"): (("alt",), "delete"),
+    (("ctrl",), "home"): (("cmd",), "up"), (("ctrl",), "end"): (("cmd",), "down"),  # document start / end
+    ((), "home"): (("cmd",), "left"), ((), "end"): (("cmd",), "right"),  # line start / end
+    (("shift",), "home"): (("cmd", "shift"), "left"), (("shift",), "end"): (("cmd", "shift"), "right"),
+    (("alt",), "f4"): (("cmd",), "w"),  # close the window
+    (("ctrl",), "y"): (("cmd", "shift"), "z"),  # redo
+}
+_MISSING_KEYS = {"darwin": {"insert", "menu", "num_lock", "pause", "print_screen", "scroll_lock"}}  # not in pynput there
+_OS_NAMES = {"darwin": "macOS", "linux": "Linux"}
+
+
+def _chords_for_os(chords: list, platform: str = sys.platform) -> list:
+    """_parse_keys chords -> what to press on macOS / Linux. On a Mac ^ ("ctrl") becomes Command, except where the
+    Windows shortcut means something else there (_MAC_SAME_MEANING) and for ^{TAB} (Command+Tab would switch apps);
+    {CTRL} ("ctrl_real") is always the real Control key. Raises ValueError for a key this OS does not have."""
+    out = []
+    for mods, key in chords:
+        if mods and len(key) == 1:
+            key = key.lower()  # ^S means Ctrl+S, not Ctrl+Shift+S
+        if platform == "darwin":
+            plain = tuple(m for m in mods if m != "ctrl_real")
+            if "ctrl_real" not in mods and (plain, key) in _MAC_SAME_MEANING:
+                mods, key = _MAC_SAME_MEANING[(plain, key)]
+            elif key != "tab":
+                mods = tuple("cmd" if m == "ctrl" else m for m in mods)
+        if key in _MISSING_KEYS.get(platform, ()):
+            raise ValueError(f"the {key.replace('_', ' ')} key is not available on {_OS_NAMES.get(platform, platform)}")
+        out.append((tuple(dict.fromkeys("ctrl" if m == "ctrl_real" else m for m in mods)), key))
+    return out
+
+
+_controllers = {}  # pynput Controllers by "mouse" / "keyboard"
+
+
+def _controller(kind: str):
+    """The pynput Controller, created on first use: never at import (CI has no display) and, on macOS, not before the
+    Accessibility check. Checks every time that the desktop can still be controlled."""
+    _need_display("control the mouse and keyboard")
+    if kind not in _controllers:
+        try:
+            if kind == "mouse":
+                from pynput.mouse import Controller
+            else:
+                from pynput.keyboard import Controller
+        except ImportError as e:
+            if getattr(e, "name", "") == "pynput":
+                raise _Unavailable("Error: pynput is not installed: pip install pynput==1.8.2"
+                                   + (" --no-deps" if IS_LINUX else "")) from None
+            raise _Unavailable(f"Error: mouse and keyboard control cannot start here: {e}") from None
+        if IS_MAC and kind == "keyboard" and threading.current_thread() is not threading.main_thread():
+            # its keyboard-layout (TIS) calls must run on the main thread on macOS 14+, or the process aborts
+            raise _Unavailable("Error: the keyboard could not be prepared; restart Jarvis (or Claude) and try again")
+        _controllers[kind] = Controller()
+    return _controllers[kind]
+
+
+if IS_MAC:  # import runs on the main thread: make the keyboard Controller now (needs no permission)
+    try:
+        from pynput.keyboard import Controller as _KeyboardController
+        _controllers["keyboard"] = _KeyboardController()
+    except Exception:
+        pass  # pynput missing (CI) or no window server: press_keys explains when it is used
+
+
+def _press_keys_unix(keys: str, window_title: str) -> str:
+    try:
+        chords = _chords_for_os(_parse_keys(keys))
+    except ValueError as e:
+        return f"Error: {e}"
+    row, name = _unix_target(window_title)
+    if not row:
+        return name
+    kb = _controller("keyboard")
+    from pynput.keyboard import Key
+    for mods, key in chords:
+        with kb.pressed(*(getattr(Key, m) for m in mods)):
+            kb.tap(key if len(key) == 1 else getattr(Key, key))
+        time.sleep(0.02)
+    return f"Pressed {keys!r} in {name}{_WAYLAND_NOTE}"
+
+
+def _type_text_unix(text: str, window_title: str) -> str:
+    row, name = _unix_target(window_title)
+    if not row:
+        return name
+    _controller("keyboard").type(text.replace("\r\n", "\n"))  # Unicode-safe; \n presses Enter, \t Tab
+    return f"Typed {len(text)} characters into {name}{_WAYLAND_NOTE}"
+
+
+@tool
 def type_text(text: str, window_title: str = "") -> str:
     """Type text as if on the keyboard into a window (focused first). window_title: part of its title or app name;
     empty = the window the user is working in. New lines press Enter."""
+    if not IS_WIN:
+        return _type_text_unix(text, window_title)
     h, name = _target(window_title)
     if not h:
         return name
@@ -375,26 +1108,162 @@ def type_text(text: str, window_title: str = "") -> str:
     return f"Typed {len(text)} characters into {name}"
 
 
-@mcp.tool()
-def click(x: int, y: int, scale: float = 0.5, button: str = "left", double: bool = False) -> str:
-    """Click a point on the screen. Take a screenshot first and pass the pixel position you see in it, with the scale
-    you took it at (screenshot's default is 0.5). button: left or right."""
-    import win32api
-    import win32con
+_BUTTONS = ("left", "right", "middle")
+
+
+def _bad_mouse_args(scale: float, button: str = "left") -> str:
     if not 0 < scale <= 4:
         return "Error: scale must be the screenshot's scale, e.g. 0.5"
-    flags = {"left": (win32con.MOUSEEVENTF_LEFTDOWN, win32con.MOUSEEVENTF_LEFTUP),
-             "right": (win32con.MOUSEEVENTF_RIGHTDOWN, win32con.MOUSEEVENTF_RIGHTUP)}.get(button.lower())
-    if not flags:
-        return "Error: button must be left or right"
+    if button.lower() not in _BUTTONS:
+        return "Error: button must be left, right or middle"
+    return ""
+
+
+def _screen_point(x: int, y: int, scale: float) -> tuple:
+    """A pixel read off a screenshot taken at `scale` -> screen coordinates for the pointer."""
+    if not IS_WIN:
+        _controller("mouse")  # the permission / display check comes first, with its clear message
+        return _to_screen(x, y, scale, *(_geometry or _monitors_origin()))
+    import win32api
+    import win32con
     # screenshot() covers all monitors; its top-left is the virtual screen's origin (negative if a monitor is left of the main one)
-    sx = win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN) + round(x / scale)
-    sy = win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN) + round(y / scale)
-    win32api.SetCursorPos((sx, sy))
-    for _ in range(2 if double else 1):
-        win32api.mouse_event(flags[0], 0, 0)
-        win32api.mouse_event(flags[1], 0, 0)
-    return f"{'Double-clicked' if double else 'Clicked'} {button} at screen ({sx}, {sy})"
+    return (win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN) + round(x / scale),
+            win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN) + round(y / scale))
+
+
+def _pointer_to(sx: int, sy: int):
+    if not IS_WIN:
+        _controller("mouse").position = (sx, sy)  # macOS: sends *Dragged events while a button is held
+        return
+    import win32api
+    import win32con
+    # an injected move, like a real mouse: apps see it (hover, tooltips, drags); SetCursorPos alone sends them nothing
+    vx, vy = win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN), win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN)
+    vw, vh = win32api.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN), win32api.GetSystemMetrics(win32con.SM_CYVIRTUALSCREEN)
+    win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE | 0x4000,  # 0x4000: VIRTUALDESK
+                         round((sx - vx) * 65535 / max(vw - 1, 1)), round((sy - vy) * 65535 / max(vh - 1, 1)))
+    win32api.SetCursorPos((sx, sy))  # exact pixel; the 0-65535 scale can round by one
+
+
+def _press(button: str, down: bool):
+    if not IS_WIN:
+        from pynput.mouse import Button
+        m = _controller("mouse")
+        (m.press if down else m.release)(getattr(Button, button))
+        return
+    import win32api
+    import win32con
+    flag = {("left", True): win32con.MOUSEEVENTF_LEFTDOWN, ("left", False): win32con.MOUSEEVENTF_LEFTUP,
+            ("right", True): win32con.MOUSEEVENTF_RIGHTDOWN, ("right", False): win32con.MOUSEEVENTF_RIGHTUP,
+            ("middle", True): win32con.MOUSEEVENTF_MIDDLEDOWN, ("middle", False): win32con.MOUSEEVENTF_MIDDLEUP}
+    win32api.mouse_event(flag[(button, down)], 0, 0)
+
+
+_WHEEL = {"up": (0, 1), "down": (0, -1), "left": (-1, 0), "right": (1, 0)}  # pynput (dx, dy): positive = right / up
+
+
+def _mac_scroll_lines(direction: str) -> tuple:
+    """(vertical, horizontal) lines for one notch on macOS. pynput's Mac unit is 10 pixels, far less than a wheel
+    notch, so post line units: 3 lines is about one notch elsewhere. Positive = up / left in Quartz."""
+    dx, dy = _WHEEL[direction]
+    return 3 * dy, -3 * dx
+
+
+def _wheel_notch(direction: str):
+    if IS_MAC:
+        import Quartz
+        _controller("mouse")
+        ev = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, *_mac_scroll_lines(direction))
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+        return
+    if not IS_WIN:
+        _controller("mouse").scroll(*_WHEEL[direction])  # X11: one click of button 4/5 (6/7 sideways)
+        return
+    import win32api
+    import win32con
+    # one notch is 120; positive is up (vertical) or right (horizontal)
+    if direction in ("up", "down"):
+        win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, 120 if direction == "up" else -120)
+    else:
+        win32api.mouse_event(0x1000, 0, 0, 120 if direction == "right" else -120)  # MOUSEEVENTF_HWHEEL
+
+
+def _click_unix(button: str, count: int):
+    from pynput.mouse import Button
+    time.sleep(0.03)  # let the app see the pointer arrive first
+    _controller("mouse").click(getattr(Button, button), count)  # count 2 = a real double click (macOS click state)
+
+
+@tool
+def mouse_move(x: int, y: int, scale: float = 0.5) -> str:
+    """Move the mouse pointer to a point on the screen (to hover, open a tooltip or a menu). Take a screenshot first and
+    pass the pixel position you see in it, with the scale you took it at (screenshot's default is 0.5)."""
+    if err := _bad_mouse_args(scale):
+        return err
+    sx, sy = _screen_point(x, y, scale)
+    _pointer_to(sx, sy)
+    return f"Moved the pointer to screen ({sx}, {sy}){_WAYLAND_NOTE}"
+
+
+@tool
+def mouse_click(x: int, y: int, scale: float = 0.5, button: str = "left", double: bool = False) -> str:
+    """Click a point on the screen. Take a screenshot first and pass the pixel position you see in it, with the scale
+    you took it at (screenshot's default is 0.5). button: left, right (context menu) or middle. double: double-click."""
+    if err := _bad_mouse_args(scale, button):
+        return err
+    button = button.lower()
+    sx, sy = _screen_point(x, y, scale)
+    _pointer_to(sx, sy)
+    if not IS_WIN:
+        _click_unix(button, 2 if double else 1)
+    else:
+        for _ in range(2 if double else 1):
+            _press(button, True)
+            _press(button, False)
+    return f"{'Double-clicked' if double else 'Clicked'} {button} at screen ({sx}, {sy}){_WAYLAND_NOTE}"
+
+
+@tool
+def mouse_scroll(direction: str = "down", amount: int = 3, x: int = -1, y: int = -1, scale: float = 0.5) -> str:
+    """Scroll with the mouse wheel. direction: up, down, left or right. amount: wheel notches (3 is about a third of a
+    page). x, y: where to scroll, as pixels on a screenshot taken at `scale`; leave them -1 to scroll where the pointer is."""
+    direction = direction.lower()
+    if direction not in ("up", "down", "left", "right"):
+        return "Error: direction must be up, down, left or right"
+    if not 1 <= amount <= 50:
+        return "Error: amount must be between 1 and 50 notches"
+    if err := _bad_mouse_args(scale):
+        return err
+    where = "where the pointer is"
+    if x >= 0 and y >= 0:
+        sx, sy = _screen_point(x, y, scale)
+        _pointer_to(sx, sy)
+        where = f"at screen ({sx}, {sy})"
+    for _ in range(amount):
+        _wheel_notch(direction)
+        time.sleep(0.02)  # separate notches; some apps merge a burst into one step
+    return f"Scrolled {direction} {amount} notches {where}{_WAYLAND_NOTE}"
+
+
+@tool
+def mouse_drag(x1: int, y1: int, x2: int, y2: int, scale: float = 0.5, button: str = "left") -> str:
+    """Drag with the mouse: press at (x1, y1), move to (x2, y2), release. Use it to move files or windows, select
+    text or move sliders. Points are pixels on a screenshot taken at `scale` (screenshot's default is 0.5)."""
+    if err := _bad_mouse_args(scale, button):
+        return err
+    button = button.lower()
+    (ax, ay), (bx, by) = _screen_point(x1, y1, scale), _screen_point(x2, y2, scale)
+    _pointer_to(ax, ay)
+    _press(button, True)
+    try:
+        steps = 12  # apps only see a drag if the pointer moves in between
+        for i in range(1, steps + 1):
+            time.sleep(0.015)
+            _pointer_to(round(ax + (bx - ax) * i / steps), round(ay + (by - ay) * i / steps))
+        time.sleep(0.05)
+    finally:
+        _press(button, False)  # never leave a button held down
+    return f"Dragged {button} from screen ({ax}, {ay}) to ({bx}, {by}){_WAYLAND_NOTE}"
 
 
 def _first_mic() -> str:
@@ -407,8 +1276,68 @@ def _first_mic() -> str:
     return next(iter(re.findall(r'"([^"]+)" \(audio\)', out)), "")
 
 
-# Names from: ffmpeg -list_devices true -f dshow -i dummy
-MIC = os.environ.get("PC_MIC") or _first_mic()
+# Windows: names from ffmpeg -list_devices true -f dshow -i dummy. macOS / Linux: a sounddevice input name (or part of
+# one); "" = the system's default input.
+MIC = os.environ.get("PC_MIC") or (_first_mic() if IS_WIN else "")
+
+
+class _Mic:
+    """See open_mic."""
+
+    def __init__(self, stream=None, proc=None):
+        self.stream, self.proc = stream, proc
+
+    def read(self, frames: int) -> bytes:
+        if self.stream is not None:
+            return bytes(self.stream.read(frames)[0])  # blocks until `frames` samples are in
+        raw = self.proc.stdout.read(frames * 2)
+        if len(raw) < frames * 2:
+            raise RuntimeError("arecord stopped recording (no microphone? see: arecord -l)")
+        return raw
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.close()
+        if self.proc is not None:
+            self.proc.kill()
+            self.proc.wait()
+
+
+def _mic_device(sd):
+    """MIC -> a sounddevice input index (exact name first, then part of a name); None = the default input."""
+    if not MIC:
+        return None
+    inputs = [(i, d["name"]) for i, d in enumerate(sd.query_devices()) if d["max_input_channels"] > 0]
+    found = [i for i, n in inputs if n == MIC] or [i for i, n in inputs if MIC.lower() in n.lower()]
+    if not found:
+        raise RuntimeError(f"No microphone named {MIC!r}. Available: {', '.join(n for _, n in inputs)}")
+    return found[0]
+
+
+def open_mic(rate: int = 16000):
+    """macOS / Linux: open the microphone (PC_MIC, else the default input). Used by ask_user and by the Jarvis engine's
+    wake-word loop. Returns an object with:
+      read(frames) -> bytes: exactly frames * 2 bytes, 16-bit signed little-endian mono PCM at `rate`; blocks until
+                              they are recorded; raises RuntimeError if the recording stops.
+      close(): stop recording.
+    Uses sounddevice (PortAudio); on Linux without libportaudio2 it falls back to ALSA's arecord. Raises RuntimeError
+    with a fix when neither works. On macOS a microphone that is not allowed yields silence, not an error.
+    (Windows records with ffmpeg / DirectShow instead.)"""
+    try:
+        import sounddevice as sd
+    except ImportError:
+        raise RuntimeError("sounddevice is not installed (pip install sounddevice)") from None
+    except OSError:  # Linux without libportaudio2
+        if not IS_LINUX or not shutil.which("arecord"):
+            raise RuntimeError("No audio input library: sudo apt install libportaudio2") from None
+        proc = subprocess.Popen(["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", "1"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return _Mic(proc=proc)
+    stream = sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", device=_mic_device(sd))
+    stream.start()
+    return _Mic(stream=stream)
+
+
 WHISPER_MODEL = os.environ.get("PC_WHISPER_MODEL", "small")  # tiny / base / small / medium / large-v3; downloaded on first use
 _whisper = None
 
@@ -428,17 +1357,51 @@ def _get_whisper(cpu: bool = False):
         if cpu or _whisper is None:
             _whisper = _whisper_model("cpu")
         return _whisper
+    if _whisper is None and IS_MAC:  # no CUDA on a Mac; CTranslate2 runs Whisper on the CPU there
+        _whisper = _whisper_model("cpu")
     if _whisper is None:
-        # CUDA runtime DLLs (cublas/cudnn) come bundled with the installed torch; ctranslate2 needs them on the path
+        # ctranslate2 loads cuBLAS 12 by name: torch cu126 ships it in torch/lib, with CUDA 13 torch it comes from the
+        # nvidia-cublas-cu12 package (nvidia/cublas/bin)
         import importlib.util
-        if (spec := importlib.util.find_spec("torch")) and (lib := Path(spec.origin).parent / "lib").exists():
-            os.add_dll_directory(str(lib))
-            os.environ["PATH"] = f"{lib}{os.pathsep}{os.environ['PATH']}"
+        if IS_WIN:
+            torch, nv = importlib.util.find_spec("torch"), importlib.util.find_spec("nvidia")
+            dirs = ([Path(torch.origin).parent / "lib"] if torch and torch.origin else []) + \
+                [Path(r, "cublas", "bin") for r in (nv.submodule_search_locations if nv else [])]
+            for lib in (d for d in dirs if d.exists()):
+                os.add_dll_directory(str(lib))
+                os.environ["PATH"] = f"{lib}{os.pathsep}{os.environ['PATH']}"
         try:  # lazy: loading takes seconds, only pay it on first listen
+            if IS_LINUX:
+                _preload_cuda_libs()
             _whisper = _whisper_model("cuda")
         except Exception:
             _whisper = _whisper_model("cpu")
     return _whisper
+
+
+def _preload_cuda_libs():
+    """Linux: a CUDA torch brings cuBLAS / cuDNN as nvidia-* pip packages, which the loader does not search (and
+    LD_LIBRARY_PATH is only read at start). Load them globally by hand so ctranslate2 finds them. Raises if they don't
+    load; the caller then uses the CPU."""
+    import ctypes
+    import importlib.util
+    spec = importlib.util.find_spec("nvidia")
+    libs = [lib for root in (spec.submodule_search_locations if spec else [])
+            for pkg in ("cuda_runtime", "cublas", "cudnn") for lib in sorted(Path(root, pkg, "lib").glob("lib*.so*"))]
+    if not libs:
+        raise OSError("no nvidia-* CUDA libraries installed")
+    for _ in range(len(libs)):  # load order matters (cudnn's parts need each other); retry the ones that failed
+        failed = []
+        for lib in libs:
+            try:
+                ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                failed.append(lib)
+        if not failed or len(failed) == len(libs):
+            break
+        libs = failed
+    if failed:
+        raise OSError(f"could not load {failed[0].name}")
 
 
 STATUS_FILE = Path(tempfile.gettempdir()) / "pc_control_status.txt"  # read by the Jarvis engine for voice prompts
@@ -455,8 +1418,50 @@ def _status(kind: str, text: str = ""):
 STOP_FILE = Path(tempfile.gettempdir()) / "pc_control_stop_speaking"  # created by the hotkey to interrupt Claude
 
 
+def _voice_command(text: str, which=shutil.which) -> tuple:
+    """macOS / Linux system voice: (argv, text to write to its stdin or None); (None, None) if there is none."""
+    if IS_MAC:
+        return ["say", "-f", "-"], text
+    if which("spd-say"):  # speech-dispatcher: on every Ubuntu desktop
+        return ["spd-say", "-w", "-N", "jarvis", "--", text], None
+    if which("espeak-ng"):
+        return ["espeak-ng", "--stdin"], text
+    return None, None
+
+
+def _say_unix(text: str) -> str:
+    argv, stdin_text = _voice_command(text)
+    if not argv:
+        return "Error: no system voice. Install speech-dispatcher (sudo apt install speech-dispatcher) or espeak-ng."
+    STOP_FILE.unlink(missing_ok=True)
+    _status("speaking", text)
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if stdin_text is not None:
+            try:
+                p.stdin.write(stdin_text.encode("utf-8"))
+                p.stdin.close()
+            except BrokenPipeError:
+                pass
+        while p.poll() is None:
+            if STOP_FILE.exists():
+                p.terminate()
+                if argv[0] == "spd-say":  # speech-dispatcher keeps talking after spd-say is gone
+                    subprocess.run(["spd-say", "-C"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                STOP_FILE.unlink(missing_ok=True)
+                break
+            time.sleep(0.1)
+    finally:
+        _status("idle")
+    return ""
+
+
 def _say(text: str):
-    """Speak with the in-process Windows SAPI voice (no PowerShell start-up delay); the hotkey can cut it off."""
+    """Speak with the in-process Windows SAPI voice (no PowerShell start-up delay); the hotkey can cut it off.
+    macOS / Linux: say / spd-say, same stop rule; returns an error sentence if there is no voice."""
+    if not IS_WIN:
+        return _say_unix(text)
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()  # tools run on worker threads; COM must be initialised per thread
@@ -483,8 +1488,25 @@ def _listen(seconds: int) -> str:
     return heard
 
 
+def _record_unix(seconds: int, wav: Path):
+    import numpy as np
+    import soundfile
+    mic = open_mic()
+    try:
+        raw = b"".join(mic.read(1600) for _ in range(seconds * 10))  # 0.1 s at a time
+    finally:
+        mic.close()
+    samples = np.frombuffer(raw, dtype=np.int16)
+    if IS_MAC and not samples.any():  # a real microphone never gives exact silence; a blocked one does
+        raise RuntimeError(_mac_permission("use the microphone", "Microphone").removeprefix("Error: "))
+    soundfile.write(str(wav), samples, 16000, subtype="PCM_16")
+
+
 def _record_and_transcribe(seconds: int) -> str:
     wav = Path(tempfile.gettempdir()) / "pc_control_mic.wav"
+    if not IS_WIN:
+        _record_unix(seconds, wav)
+        return transcribe(wav)
     r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "dshow", "-i", f"audio={MIC}",
                         "-t", str(seconds), "-ar", "16000", "-ac", "1", str(wav)],
                        capture_output=True, text=True, timeout=seconds + 30)
@@ -503,14 +1525,13 @@ def transcribe(wav: Path) -> str:
         return " ".join(s.text.strip() for s in _get_whisper(cpu=True).transcribe(audio, vad_filter=True)[0]).strip()
 
 
-@mcp.tool()
+@tool
 def speak(text: str) -> str:
     """Say text out loud through the PC speakers. Use it to talk to the user by voice."""
-    _say(text)
-    return "Spoken"
+    return _say(text) or "Spoken"
 
 
-@mcp.tool()
+@tool
 def ask_user(question: str, listen_seconds: int = 8) -> str:
     """Ask the user a question out loud, then listen on the microphone and return what they said.
     Use it when you need a decision or missing details, or to confirm a risky action by voice."""
@@ -519,7 +1540,7 @@ def ask_user(question: str, listen_seconds: int = 8) -> str:
     return f"User said: {answer}" if answer else "No answer heard (silence or mic problem). Ask again or continue in text."
 
 
-@mcp.tool()
+@tool
 def system_info() -> str:
     """CPU, memory, disk and battery status."""
     vm = psutil.virtual_memory()
@@ -527,6 +1548,8 @@ def system_info() -> str:
              f"CPU {psutil.cpu_percent(interval=0.5)}% of {psutil.cpu_count()} cores",
              f"RAM {vm.used // 2**30}/{vm.total // 2**30} GB ({vm.percent}%)"]
     for d in psutil.disk_partitions():
+        if d.fstype == "squashfs" or d.mountpoint.startswith(("/System/Volumes/", "/snap/")):
+            continue  # Linux snap images and macOS's system sub-volumes: dozens of lines, none of them user space
         try:
             u = psutil.disk_usage(d.mountpoint)
             lines.append(f"Disk {d.mountpoint} {u.used // 2**30}/{u.total // 2**30} GB ({u.percent}%)")

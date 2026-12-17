@@ -14,14 +14,22 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 - Prompt injection that makes Jarvis act on instructions hidden in files, web pages or clipboard content
 - API keys leaking from encrypted storage, logs, config files or process arguments
 - The Electron app: escaping the preload bridge, loading remote content, IPC abuse
+- The installers and install scripts (`install.ps1`, `install.sh`, the setup wizard's downloads): anything that could make them run or install something other than what they say
 - Anything that sends the conversation log or the lessons file off the machine, other than a prompt (with the lessons that apply to it) going to a brain you set up
 
 ## Known limits
 
 - The risky-command check is keyword-based. A disguised command (aliases, encoded commands, scripts written to disk and then run) can slip past it. Hardening ideas are welcome.
-- The keyboard and mouse tools (`press_keys`, `type_text`, `click`) can do anything you could do at the keyboard, and what they type is not checked for risky commands.
+- The keyboard and mouse tools (`press_keys`, `type_text`, `mouse_click`, `mouse_drag` and the others) can do anything you could do at the keyboard and mouse, and what they type is not checked for risky commands.
 - Whoever can speak to your microphone can talk to Jarvis. Mute it (tray or title bar) when you don't want that.
 - The brain that answers sees your prompt, the lessons that apply to it and tool results. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service. For anything that must stay on your PC, set up only the local model.
+
+## Installers and downloads
+
+- Every release has a `SHA256SUMS.txt` with the SHA-256 of each installer. `install.sh` checks the file it downloads against it before installing; you can check a manual download with `sha256sum` (Linux), `shasum -a 256` (macOS) or `Get-FileHash` (Windows PowerShell).
+- The installers are built from this repository by GitHub Actions ([installers.yml](.github/workflows/installers.yml)), with no secrets involved.
+- They are **not code-signed** yet: Windows SmartScreen warns about them, and the Mac app is only ad-hoc signed and not notarized. So the operating system can't tell you who made them. Download them only from this repository's Releases page and check the checksum.
+- The bundled Python is python-build-standalone, verified against its published SHA-256 when the installer is built. The setup wizard downloads Python packages from PyPI and download.pytorch.org, and Ollama, Claude Code, ffmpeg and the Visual C++ runtime from their official sites.
 
 ## Supported versions
 

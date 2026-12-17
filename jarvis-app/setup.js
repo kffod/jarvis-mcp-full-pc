@@ -1,19 +1,23 @@
-// Setup wizard: detects the hardware, offers presets, lets the user pick GPU / models / memory limits / Claude access,
-// then downloads what the choices need. Writes %APPDATA%\Jarvis\config.json (the API key is stored separately, encrypted).
+// Setup wizard: detects the hardware, installs the system parts and Python packages Jarvis needs, offers presets,
+// lets the user pick GPU / models / memory limits / Claude access, then sets up everything the choices need.
+// Writes config.json in the Jarvis user folder (API keys are stored separately, encrypted).
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const opt = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
-const STEPS = ['Your PC', 'Performance', 'Brain', 'Voice & mic', 'Install'];
+const PLATFORM = window.jarvis.platform;
+const SYS_VOICE = { win32: 'Windows voice', darwin: 'macOS voice' }[PLATFORM] || 'System voice';
+const STEPS = ['Your computer', 'Performance', 'Brain', 'Voice & mic', 'Install'];
 const PRESET_TEXT = {
-  light: 'Speech recognition and voice run on the processor. Robotic Windows voice, small 1.5B local model. Works on any PC.',
+  light: `Speech recognition and voice run on the processor. ${SYS_VOICE}, small 1.5B local model. Works on any computer.`,
   balanced: 'Accurate speech recognition and the natural neural voice on the graphics card, 3B local model. Best for 4 to 6 GB cards.',
   performance: 'Most accurate speech recognition and a smarter 7B local model. Needs 8 GB or more of video memory.',
+  apple: 'Made for M-series Macs: accurate speech recognition, the macOS voice, and a 3B local model on the Mac\'s graphics chip.',
 };
 const STT_GB = { tiny: 0.3, base: 0.4, small: 0.7, medium: 1.7, 'large-v3': 3.3 };
 // q4 local models need ~0.62 GB per billion parameters plus runtime overhead; context adds a little
 const localGb = () => (parseFloat((cfg.local_model.match(/(\d+(?:\.\d+)?)b/i) || [])[1] || 3) * 0.62 + 0.4 + cfg.local_ctx / 8192 * 0.5);
 
-let hw = null, cfg = null, step = 0, hasKeys = {}, newKeys = {}, prepared = false;
+let hw = null, cfg = null, step = 0, shownStep = -1, hasKeys = {}, newKeys = {}, prepared = false, info = {};
 const isLocalHost = h => /\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(h || 'http://localhost');
 // OpenAI-compatible endpoints: cloud APIs, or a model server on your own hardware (DGX Spark, GPU box)
 const PROVIDERS = [
@@ -25,14 +29,23 @@ const PROVIDERS = [
   ['LM Studio', 'http://localhost:1234/v1'], ['llama.cpp server', 'http://localhost:8080/v1'],
   ['Ollama (OpenAI mode)', 'http://localhost:11434/v1'], ['Other OpenAI-compatible endpoint', ''],
 ];
-const opts = { desktopShortcut: true, startWithWindows: false };
+const opts = { desktopShortcut: false, startAtLogin: false };
+const mcpOpts = { desktop: true, code: true };
+// Windows: the Setup.exe makes the shortcut; a source install has none. Linux: an app-menu entry (the .deb has its own).
+const showShortcut = () => (PLATFORM === 'win32' && !info.packaged) || PLATFORM === 'linux';
+// The neural voice (coqui-tts) has no Linux arm64 build that installs without a compiler
+const noXtts = () => hw.platform === 'linux' && /arm64|aarch64/.test(hw.arch);
 
 // ---------- helpers ----------
+function presetKeys() {
+  return (PLATFORM === 'darwin' ? ['apple', 'light'] : ['light', 'balanced', 'performance']).filter(k => hw.presets[k]);
+}
 function applyPreset(name) {
   const { label, ...values } = hw.presets[name];
   const gpu = cfg.gpu_index;
   Object.assign(cfg, values, { preset: name });
   if (values.gpu_index !== null && hw.gpus.length) cfg.gpu_index = hw.gpus.some(g => g.index === gpu) ? gpu : hw.gpus[0].index;
+  if (noXtts()) cfg.tts_engine = 'system';
   fixVoice();
 }
 function fixVoice() {
@@ -61,31 +74,196 @@ function renderMeter() {
     <span class="small ${over ? 'warn' : 'muted'}">${v.used.toFixed(1)} of ${v.total.toFixed(0)} GB: ${v.parts.map(([n, gb]) => `${n} ${gb.toFixed(1)}`).join(', ') || 'nothing on the GPU'}.
     ${over ? 'More than the card has: Ollama will run part of the local model on the processor, so local answers get slower. Pick a smaller local model or move something to the CPU to avoid that.' : ''}</span>`;
 }
+function notice(text) {
+  $('notice').textContent = text;
+  $('notice').style.display = text ? 'block' : 'none';
+}
+// Install output goes into the task's log box (kept in the task, so a re-render doesn't lose it)
+function appendLog(task, text) {
+  task.log = (task.log + text).slice(-20000);
+  const el = $(task.logId);
+  if (el) { el.hidden = false; el.textContent = task.log; el.scrollTop = el.scrollHeight; }
+}
+async function runInstall(what, task) {
+  task.log = '';
+  window.jarvis.onInstallOutput(t => appendLog(task, t));
+  return window.jarvis.invoke('install', what);
+}
+const detect = async () => { hw = await window.jarvis.invoke('detect'); return hw && !hw.error; };
+
+// ---------- first page: system parts and Python packages, installed automatically ----------
+const PRE = { running: false, current: '', error: '', log: '', logId: 'preLog', started: false };
+const preLabel = id => id === 'python' ? 'Python packages (1 to 3 GB: this can take 10 to 30 minutes)'
+  : (hw.needs.find(n => n.id === id) || {}).text || id;
+const prereqs = () => [...hw.needs.filter(n => n.auto).map(n => n.id), ...(hw.python_missing.length || info.stale ? ['python'] : [])];
+
+async function getReady() {
+  if (PRE.running) return;
+  Object.assign(PRE, { running: true, started: true, error: '', log: '' });
+  render();
+  if (!(await detect())) { Object.assign(PRE, { running: false, error: hw?.error || 'The hardware check failed.' }); render(); return; }
+  for (const what of prereqs()) {
+    PRE.current = what;
+    render();
+    const code = await runInstall(what, PRE);
+    if (code !== 0) {
+      Object.assign(PRE, { running: false, error: `Installing ${preLabel(what)} failed (exit code ${code}). The details are in the box below.` });
+      render();
+      return;
+    }
+  }
+  info = await window.jarvis.invoke('get-setup');
+  const ok = await detect();
+  const left = ok ? prereqs() : [];
+  PRE.running = false;
+  if (!ok) PRE.error = hw?.error || 'The hardware check failed.';
+  else if (left.length) PRE.error = `Installed, but still missing: ${left.map(preLabel).join(', ')}. Restart the computer and press Try again.`;
+  render();
+}
+function prereqCard() {
+  if (!PRE.running && !PRE.error && !prereqs().length) {
+    return PRE.started ? '<p class="small ok">Everything Jarvis needs on this computer is installed.</p>' : '';
+  }
+  const title = PRE.running ? `Installing ${preLabel(PRE.current)}…` : PRE.error ? 'Something could not be installed' : 'Getting this computer ready…';
+  return `<div class="card"><b>${esc(title)}</b>
+    ${PRE.running ? '<div class="progress busy"><i></i></div>' : ''}
+    ${PRE.error ? `<p class="small err">${esc(PRE.error)}</p><button type="button" id="preRetry">Try again</button>` : ''}
+    <pre class="log" id="preLog"${PRE.log ? '' : ' hidden'}>${esc(PRE.log)}</pre></div>`;
+}
+
+// ---------- last page: one automatic sequence ----------
+let seq = null; // { tasks, running, started, claudeInstalled, signIn }
+const STATUS = { waiting: ['muted', 'Waiting'], running: ['muted', 'Working…'], done: ['ok', 'Done'], failed: ['err', 'Failed'], skipped: ['muted', 'Skipped'] };
+const showDesktopMcp = () => hw.claude_desktop.length > 0;
+const showCodeMcp = () => hw.claude_cli || seq.tasks.some(t => t.id === 'claude');
+function planTasks() {
+  const tasks = [];
+  if (cfg.local_enabled && isLocalHost(cfg.ollama_host) && !hw.ollama.installed) tasks.push({ id: 'ollama', label: 'Ollama (runs the local model)' });
+  if (cfg.brain === 'claude' && !hw.claude_cli) tasks.push({ id: 'claude', label: 'Claude Code (lets Jarvis use Claude)' });
+  tasks.push({ id: 'models', label: 'Speech recognition, voice and local model' });
+  if (hw.claude_desktop.length || hw.claude_cli || tasks.some(t => t.id === 'claude')) tasks.push({ id: 'mcp', label: 'Let Claude control this computer (pc-control)' });
+  return tasks.map(t => ({ ...t, status: 'waiting', error: '', log: '', logId: `log_${t.id}`, progress: {} }));
+}
+const RUNNERS = {
+  ollama: async task => {
+    const code = await runInstall('ollama', task);
+    if (code !== 0) return `The Ollama installer failed (exit code ${code}). The details are below.`;
+    if (!(await detect())) return hw?.error || 'The hardware check failed.';
+    return hw.ollama.installed ? '' : 'The installer finished, but Jarvis cannot find Ollama yet. Restart the computer and press Try again.';
+  },
+  claude: async task => {
+    const code = await runInstall('claude', task);
+    if (code !== 0) return `The Claude Code installer failed (exit code ${code}). The details are below.`;
+    if (!(await detect())) return hw?.error || 'The hardware check failed.';
+    if (!hw.claude_cli) return 'The installer finished, but Jarvis cannot find the claude command yet. Restart Jarvis and press Try again.';
+    seq.claudeInstalled = true;
+    return '';
+  },
+  models: task => new Promise(resolve => {
+    let finished = false;
+    task.progress = {};
+    window.jarvis.prepare(ev => {
+      if (ev.type === 'progress') {
+        task.progress[ev.step] = ev;
+        const bar = $(`p_${ev.step}`);
+        if (!bar) return;
+        bar.className = ev.pct == null ? 'progress busy' : 'progress';
+        bar.firstElementChild.style.width = `${ev.pct ?? 0}%`;
+        $(`t_${ev.step}`).textContent = ev.text;
+      } else if (ev.type === 'done') {
+        finished = true;
+        resolve(ev.ok ? '' : ev.error || 'Setup failed.');
+      } else if (ev.type === 'exit' && !finished) {
+        resolve(`Setup stopped unexpectedly (code ${ev.code}). The engine log is ${info.log}`);
+      }
+    });
+  }),
+  mcp: async task => {
+    const desktopFiles = mcpOpts.desktop && showDesktopMcp() ? hw.claude_desktop : [];
+    const code = mcpOpts.code && hw.claude_cli; // not when the Claude Code step was skipped
+    if (!desktopFiles.length && !code) { task.skip = true; return ''; }
+    task.results = await window.jarvis.invoke('register-mcp', { desktopFiles, code });
+    const bad = task.results.filter(r => !r.ok);
+    return bad.length ? bad.map(r => r.text).join(' ') : '';
+  },
+};
+async function runTasks(from = 0) {
+  if (!(await save())) return;
+  Object.assign(seq, { running: true, started: true });
+  for (let i = from; i < seq.tasks.length; i++) {
+    const task = seq.tasks[i];
+    if (task.status === 'done' || task.status === 'skipped') continue;
+    Object.assign(task, { status: 'running', error: '', skip: false });
+    render();
+    let error;
+    try { error = await RUNNERS[task.id](task); } catch (err) { error = err.message; }
+    task.status = error ? 'failed' : task.skip ? 'skipped' : 'done';
+    task.error = error;
+    if (error) { seq.running = false; render(); return; }
+  }
+  seq.running = false;
+  prepared = true;
+  render();
+}
+function taskHtml(task, i) {
+  const [cls, text] = STATUS[task.status];
+  const row = (k, label) => {
+    const p = task.progress[k];
+    return `<div><div class="row"><span>${label}</span><span class="small muted" id="t_${k}">${esc(p ? p.text : 'Waiting')}</span></div>
+      <div class="progress${task.status === 'running' && (!p || p.pct == null) ? ' busy' : ''}" id="p_${k}"><i style="width:${p?.pct ?? 0}%"></i></div></div>`;
+  };
+  let body = '';
+  if (task.id === 'models') {
+    body = row('stt', `Speech recognition (${esc(cfg.stt_model)})`) +
+      row('tts', cfg.tts_engine === 'xtts' ? 'Neural voice (XTTS-v2)' : SYS_VOICE) +
+      row('local', cfg.local_enabled ? `Local model (${esc(cfg.local_model)}${isLocalHost(cfg.ollama_host) ? '' : ' on ' + esc(cfg.ollama_host)})` : 'Local model (turned off)');
+  }
+  if (task.id === 'mcp') {
+    const lock = seq.running || task.status === 'done' ? ' disabled' : '';
+    body = (showDesktopMcp() ? `<label class="check"><input type="checkbox" id="mcpDesktop"${mcpOpts.desktop ? ' checked' : ''}${lock}> Add pc-control to Claude Desktop</label>` : '') +
+      (showCodeMcp() ? `<label class="check"><input type="checkbox" id="mcpCode"${mcpOpts.code ? ' checked' : ''}${lock}> Add pc-control to Claude Code</label>` : '') +
+      (task.results ? `<ul class="results">${task.results.map(r => `<li class="${r.ok ? 'ok' : 'err'}">${esc(r.text)}</li>`).join('')}</ul>` : '');
+  }
+  return `<div class="stepitem">
+    <div class="row"><b>${esc(task.label)}</b><span class="small ${cls}">${text}</span></div>
+    ${body}
+    ${task.error ? `<p class="small err">${esc(task.error)}</p>
+      <div class="actions"><button type="button" data-retry="${i}">Try again</button><button type="button" class="ghost" data-skip="${i}">Skip</button></div>` : ''}
+    <pre class="log" id="${task.logId}"${task.log ? '' : ' hidden'}>${esc(task.log)}</pre></div>`;
+}
+function signInCard() {
+  if (cfg.brain !== 'claude' || cfg.claude_auth !== 'subscription' || !hw.claude_cli) return '';
+  if (!seq.claudeInstalled && info.claudeSignedIn) return '';
+  return `<div class="card"><b>Sign in to Claude</b>
+    <p class="small muted">Claude Code needs a one-time sign-in with your Claude account. A terminal window opens; follow the steps there, then come back.</p>
+    <button type="button" id="signIn">Sign in to Claude</button> <span class="small" id="signInMsg">${esc(seq.signIn || '')}</span></div>`;
+}
 
 // ---------- pages ----------
 const pages = [
   () => {
     const m = hw.python_missing;
-    const gpus = hw.gpus.length ? hw.gpus.map(g => `${esc(g.name)} (${(g.vram_mb / 1024).toFixed(0)} GB, ${(g.free_mb / 1024).toFixed(1)} GB free)`).join('<br>') : '<span class="warn">No NVIDIA graphics card found: Jarvis will run on the processor</span>';
+    const gpus = hw.gpus.length ? hw.gpus.map(g => `${esc(g.name)} (${(g.vram_mb / 1024).toFixed(0)} GB, ${(g.free_mb / 1024).toFixed(1)} GB free)`).join('<br>')
+      : PLATFORM === 'darwin' ? 'Apple graphics (the local model uses it)' : '<span class="warn">No NVIDIA graphics card found: Jarvis will run on the processor</span>';
     const ol = hw.ollama;
     return `<h1>Welcome to Jarvis</h1>
-      <p class="lead">Jarvis listens for its name, controls this PC and answers out loud. Here is what this PC has; the next steps pick settings that fit it.</p>
+      <p class="lead">Jarvis listens for its name, controls this computer and answers out loud. Here is what this computer has; the next steps pick settings that fit it.</p>
       <div class="card"><dl class="hw">
         <dt>Graphics</dt><dd>${gpus}</dd>
         <dt>Memory</dt><dd>${hw.ram_gb} GB RAM, ${hw.cpu_cores} CPU threads</dd>
         <dt>Microphones</dt><dd>${hw.mics.length ? `${hw.mics.length} found` : '<span class="err">None found</span>'}</dd>
-        <dt>Claude</dt><dd>${hw.claude_cli ? '<span class="ok">Claude Code found</span>' : '<span class="warn">Claude Code not installed: Claude needs it (or use only the local model)</span>'}</dd>
-        <dt>Local models</dt><dd>${ol.installed ? (ol.running ? `<span class="ok">Ollama running</span> ${ol.models.length ? '· ' + esc(ol.models.join(', ')) : ''}` : '<span class="warn">Ollama installed but not running</span>') : '<span class="warn">Ollama not installed (you can install it on the last step)</span>'}</dd>
-        <dt>Audio tools</dt><dd>${hw.ffmpeg ? '<span class="ok">ffmpeg found</span>' : '<span class="err">ffmpeg missing: run the install command again (it adds ffmpeg, with or without winget), then restart setup</span>'}</dd>
-        <dt>Python</dt><dd>${m.length ? `<span class="warn">Missing: ${esc(m.join(', '))}</span>` : '<span class="ok">All packages installed</span>'}</dd>
+        <dt>Claude</dt><dd>${hw.claude_cli ? '<span class="ok">Claude Code found</span>' : '<span class="muted">Claude Code not installed yet: setup installs it if you choose Claude</span>'}</dd>
+        <dt>Local models</dt><dd>${ol.installed ? (ol.running ? `<span class="ok">Ollama running</span> ${ol.models.length ? '· ' + esc(ol.models.join(', ')) : ''}` : '<span class="warn">Ollama installed but not running</span>') : '<span class="muted">Ollama not installed yet: setup installs it if you use the local model</span>'}</dd>
+        <dt>System</dt><dd>${hw.needs.length ? hw.needs.map(n => `<span class="warn">Missing: ${esc(n.text)}</span>`).join('<br>') : '<span class="ok">Everything needed is installed</span>'}</dd>
+        <dt>Python</dt><dd>${m.length ? `<span class="warn">Missing: ${esc(m.join(', '))}</span>` : info.stale ? '<span class="warn">Updates needed for this version</span>' : '<span class="ok">All packages installed</span>'}</dd>
       </dl></div>
-      ${m.length ? '<button type="button" id="pyInstall">Install missing Python packages</button><pre class="log" id="pyLog" hidden></pre>' : ''}
-      <p class="muted">Recommended for this PC: <b>${esc(hw.presets[hw.recommended].label)}</b></p>`;
+      ${prereqCard()}
+      <p class="muted">Recommended for this computer: <b>${esc(hw.presets[hw.recommended].label)}</b></p>`;
   },
   () => `<h1>Performance</h1>
       <p class="lead">Pick a preset. Fine-tune it under Advanced, or change it any time from Settings.</p>
-      ${['light', 'balanced', 'performance'].map(k => `<button type="button" class="preset${cfg.preset === k ? ' on' : ''}" data-preset="${k}">
-        <b>${esc(hw.presets[k].label)}</b>${k === hw.recommended ? '<span class="badge">Recommended</span>' : ''}<small>${PRESET_TEXT[k]}</small></button>`).join('')}
+      ${presetKeys().map(k => `<button type="button" class="preset${cfg.preset === k ? ' on' : ''}" data-preset="${k}">
+        <b>${esc(hw.presets[k].label)}</b>${k === hw.recommended ? '<span class="badge">Recommended</span>' : ''}<small>${esc(PRESET_TEXT[k] || '')}</small></button>`).join('')}
       <div class="card">
         <label class="field">Graphics card to use
           <select id="gpu">${hw.gpus.map(g => opt(g.index, `${g.name} (${(g.vram_mb / 1024).toFixed(0)} GB)`, cfg.gpu_index === g.index)).join('')}${opt('', 'None: run everything on the processor', cfg.gpu_index == null)}</select>
@@ -96,7 +274,7 @@ const pages = [
         <div class="card grid2">
           <label class="field">Speech recognition model<select data-k="stt_model">${[['tiny', 'Tiny (fastest)'], ['base', 'Base'], ['small', 'Small (good)'], ['medium', 'Medium (accurate)'], ['large-v3', 'Large v3 (best, heavy)']].map(([v, l]) => opt(v, l, cfg.stt_model === v)).join('')}</select></label>
           <label class="field">Speech recognition runs on<select data-k="stt_device">${opt('cuda', 'Graphics card', cfg.stt_device === 'cuda')}${opt('cpu', 'Processor', cfg.stt_device === 'cpu')}</select></label>
-          <label class="field">Voice<select data-k="tts_engine">${opt('xtts', 'Neural voice (natural, GPU)', cfg.tts_engine === 'xtts')}${opt('system', 'Windows voice (instant, robotic)', cfg.tts_engine === 'system')}</select></label>
+          <label class="field">Voice<select data-k="tts_engine">${noXtts() ? '' : opt('xtts', 'Neural voice (natural, GPU)', cfg.tts_engine === 'xtts')}${opt('system', `${SYS_VOICE} (instant, built in)`, cfg.tts_engine === 'system')}</select></label>
           <label class="field">Neural voice runs on<select data-k="tts_device">${opt('cuda', 'Graphics card', cfg.tts_device === 'cuda')}${opt('cpu', 'Processor (very slow)', cfg.tts_device === 'cpu')}</select></label>
           <label class="field">Local model (Ollama name)<input data-k="local_model" list="models" value="${esc(cfg.local_model)}">
             <datalist id="models">${['qwen2.5:1.5b', 'qwen2.5:3b', 'qwen2.5:7b', 'qwen2.5:14b', 'qwen2.5:32b', 'llama3.2:3b', 'llama3.3:70b'].map(m => `<option value="${m}">`).join('')}</datalist></label>
@@ -119,21 +297,21 @@ const pages = [
       </div>
 
       <h3>Claude</h3>
-      ${hw.claude_cli ? '' : '<p class="small warn">Claude Code is not installed on this PC. Both options below need it (npm install -g @anthropic-ai/claude-code).</p>'}
+      ${hw.claude_cli ? '' : '<p class="small muted">Claude Code is not installed yet. Both options below use it: with Claude as the default brain, setup installs it on the last step.</p>'}
       <label class="radio${cfg.claude_auth === 'subscription' ? ' on' : ''}"><input type="radio" name="auth" value="subscription"${cfg.claude_auth === 'subscription' ? ' checked' : ''}>
-        <span><b>Claude subscription</b><small>Uses the Claude Code sign-in on this PC. Usage counts toward your plan.</small></span></label>
+        <span><b>Claude subscription</b><small>Uses the Claude Code sign-in on this computer. Usage counts toward your plan.</small></span></label>
       <label class="radio${cfg.claude_auth === 'api_key' ? ' on' : ''}"><input type="radio" name="auth" value="api_key"${cfg.claude_auth === 'api_key' ? ' checked' : ''}>
-        <span><b>Anthropic API key</b><small>Pay per request with your own key. Stored encrypted on this PC, never in the config file.</small></span></label>
+        <span><b>Anthropic API key</b><small>Pay per request with your own key. Stored encrypted on this computer, never in the config file.</small></span></label>
       ${cfg.claude_auth === 'api_key' ? `<div style="margin:0 0 10px">${keyBox('anthropic', 'Anthropic API key', 'Key from console.anthropic.com')}</div>` : ''}
       <label class="field" style="margin-bottom:18px">Claude model<select id="claudeModel">${[['sonnet', 'Sonnet: balanced (recommended)'], ['haiku', 'Haiku: fastest and cheapest'], ['opus', 'Opus: smartest, slower']].map(([v, l]) => opt(v, l, cfg.claude_model === v)).join('')}</select></label>
 
       <h3>Local model (Ollama)</h3>
       <label class="check"><input type="checkbox" id="localOn"${cfg.local_enabled ? ' checked' : ''}> Use a local model (${esc(cfg.local_model)}): private, works offline, backs the others up</label>
       ${cfg.local_enabled ? `<div class="grid2" style="margin:8px 0 6px">
-        <label class="field">Runs on<select id="olWhere">${opt('pc', 'This PC', !remote)}${opt('remote', 'Another machine (DGX Spark, GPU server...)', remote)}</select></label>
+        <label class="field">Runs on<select id="olWhere">${opt('pc', 'This computer', !remote)}${opt('remote', 'Another machine (DGX Spark, GPU server...)', remote)}</select></label>
         <label class="field">Ollama address<input id="olHost" value="${esc(cfg.ollama_host)}" placeholder="http://spark.local:11434"${remote ? '' : ' disabled'}></label>
       </div>
-      ${remote ? '<p class="small muted" style="margin:0 0 18px">On that machine, start Ollama with OLLAMA_HOST=0.0.0.0 so this PC can reach it. The model is downloaded there, and its memory settings apply there. A 128 GB DGX Spark can run 70B-class models.</p>' : '<div style="margin-bottom:18px"></div>'}` : '<div style="margin-bottom:18px"></div>'}
+      ${remote ? '<p class="small muted" style="margin:0 0 18px">On that machine, start Ollama with OLLAMA_HOST=0.0.0.0 so this computer can reach it. The model is downloaded there, and its memory settings apply there. A 128 GB DGX Spark can run 70B-class models.</p>' : '<div style="margin-bottom:18px"></div>'}` : '<div style="margin-bottom:18px"></div>'}
 
       <h3>Any API or model server</h3>
       <p class="small muted" style="margin:0 0 10px">Any OpenAI-compatible endpoint: cloud providers, or models you host yourself (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio) on a DGX Spark or GPU server.</p>
@@ -152,28 +330,26 @@ const pages = [
       <p class="lead">Wake word: “Jarvis”. Ctrl+Alt+V also talks or interrupts.</p>
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <label class="field">Microphone<select id="mic">${hw.mics.map(m => opt(m, m, m === cfg.mic)).join('')}</select></label>
-        <label class="field">${cfg.tts_engine === 'xtts' ? 'Neural voice' : 'Windows voice'}<select id="voice">${voices.map(v => opt(v, v, v.toLowerCase().includes(String(cfg.voice).toLowerCase()))).join('')}</select></label>
+        <label class="field">${cfg.tts_engine === 'xtts' ? 'Neural voice' : SYS_VOICE}<select id="voice">${voices.map(v => opt(v, v, v.toLowerCase().includes(String(cfg.voice).toLowerCase()))).join('')}</select></label>
         <label class="field">Keep listening after a reply without the wake word: <b id="fuVal">${cfg.follow_up_seconds} s</b>
           <input type="range" id="followUp" min="0" max="15" step="1" value="${cfg.follow_up_seconds}"></label>
       </div>`;
   },
   () => {
-    const needOllama = cfg.local_enabled && isLocalHost(cfg.ollama_host) && !hw.ollama.installed;
-    const row = (k, label) => `<div style="margin-bottom:12px"><div class="row" style="display:flex;justify-content:space-between"><span>${label}</span><span class="small muted" id="t_${k}">Waiting</span></div><div class="progress" id="p_${k}"><i></i></div></div>`;
+    if (!seq || !seq.started) seq = { tasks: planTasks(), running: false, started: false };
+    const label = seq.running ? 'Working…' : !seq.started ? 'Download and set up' : prepared ? 'Check again' : 'Start again';
+    const failed = seq.tasks.some(t => t.status === 'failed'); // its Try again / Skip buttons are the way on
     return `<h1>Install</h1>
-      <p class="lead">Jarvis downloads what your choices need: models can be a few gigabytes, so this may take a while.</p>
-      ${needOllama ? `<div class="card"><b>Ollama</b> <span class="small muted">runs the local model</span>
-        <div style="margin-top:8px"><button type="button" id="ollamaBtn">Install Ollama</button></div><pre class="log" id="olLog" hidden></pre></div>` : ''}
-      <div class="card">
-        ${row('stt', `Speech recognition (${esc(cfg.stt_model)})`)}
-        ${row('tts', cfg.tts_engine === 'xtts' ? 'Neural voice (XTTS-v2)' : 'Windows voice')}
-        ${row('local', cfg.local_enabled ? `Local model (${esc(cfg.local_model)}${isLocalHost(cfg.ollama_host) ? '' : ' on ' + esc(cfg.ollama_host)})` : 'Local model (turned off)')}
-        <button type="button" class="primary" id="prepBtn">${prepared ? 'Check again' : 'Download and set up'}</button>
-        <p class="small" id="prepMsg"></p>
+      <p class="lead">Jarvis now downloads and sets up what your choices need. Models can be a few gigabytes, so this may take a while.</p>
+      <div class="card steplist">
+        ${seq.tasks.map(taskHtml).join('')}
+        <div>${failed ? '' : `<button type="button" class="primary" id="runBtn"${seq.running ? ' disabled' : ''}>${label}</button>`}
+        <span class="small ${prepared && !seq.running ? 'ok' : 'muted'}" style="margin-left:8px">${prepared && !seq.running ? 'All set. Press Finish to start Jarvis.' : ''}</span></div>
       </div>
+      ${signInCard()}
       <div class="card">
-        <label class="check"><input type="checkbox" id="desk"${opts.desktopShortcut ? ' checked' : ''}> Create a desktop shortcut</label>
-        <label class="check"><input type="checkbox" id="login"${opts.startWithWindows ? ' checked' : ''}> Start Jarvis when I sign in to Windows (it waits in the tray)</label>
+        ${showShortcut() ? `<label class="check"><input type="checkbox" id="desk"${opts.desktopShortcut ? ' checked' : ''}> ${PLATFORM === 'linux' ? 'Add Jarvis to the app menu' : 'Create a desktop shortcut'}</label>` : ''}
+        <label class="check"><input type="checkbox" id="login"${opts.startAtLogin ? ' checked' : ''}> Start Jarvis when I log in (it waits in the ${PLATFORM === 'darwin' ? 'menu bar' : 'tray'})</label>
       </div>`;
   },
 ];
@@ -181,8 +357,7 @@ const pages = [
 // ---------- page behaviour ----------
 const binders = [
   () => {
-    const btn = $('pyInstall');
-    if (btn) btn.onclick = () => runInstall('python', btn, $('pyLog'), async () => { hw = await window.jarvis.invoke('detect'); render(); });
+    if ($('preRetry')) $('preRetry').onclick = getReady;
   },
   () => {
     for (const b of document.querySelectorAll('.preset')) b.onclick = () => { applyPreset(b.dataset.preset); render(); };
@@ -240,100 +415,92 @@ const binders = [
     $('followUp').oninput = e => { cfg.follow_up_seconds = Number(e.target.value); $('fuVal').textContent = `${e.target.value} s`; };
   },
   () => {
-    if ($('ollamaBtn')) $('ollamaBtn').onclick = () => runInstall('ollama', $('ollamaBtn'), $('olLog'), async () => {
-      hw = await window.jarvis.invoke('detect'); render();
-    });
-    $('prepBtn').onclick = prepare;
-    $('desk').onchange = e => { opts.desktopShortcut = e.target.checked; };
-    $('login').onchange = e => { opts.startWithWindows = e.target.checked; };
+    if ($('runBtn')) {
+      $('runBtn').onclick = () => {
+        if (seq.started) seq = { tasks: planTasks(), running: false, started: false };
+        runTasks(0);
+      };
+    }
+    for (const b of document.querySelectorAll('[data-retry]')) b.onclick = () => runTasks(Number(b.dataset.retry));
+    for (const b of document.querySelectorAll('[data-skip]')) {
+      b.onclick = () => {
+        const i = Number(b.dataset.skip);
+        Object.assign(seq.tasks[i], { status: 'skipped', error: '' });
+        runTasks(i + 1);
+      };
+    }
+    if ($('mcpDesktop')) $('mcpDesktop').onchange = e => { mcpOpts.desktop = e.target.checked; };
+    if ($('mcpCode')) $('mcpCode').onchange = e => { mcpOpts.code = e.target.checked; };
+    if ($('signIn')) {
+      $('signIn').onclick = async () => {
+        const opened = await window.jarvis.invoke('claude-sign-in');
+        seq.signIn = opened ? 'A terminal window opened. Sign in there, then come back here.'
+          : 'No terminal app was found. Open a terminal and run: claude';
+        $('signInMsg').textContent = seq.signIn;
+      };
+    }
+    if ($('desk')) $('desk').onchange = e => { opts.desktopShortcut = e.target.checked; };
+    $('login').onchange = e => { opts.startAtLogin = e.target.checked; };
   },
 ];
 
-async function runInstall(what, btn, logEl, after) {
-  btn.disabled = true;
-  btn.textContent = 'Installing…';
-  logEl.hidden = false;
-  logEl.textContent = '';
-  window.jarvis.onInstallOutput(t => { logEl.textContent += t; logEl.scrollTop = logEl.scrollHeight; });
-  const code = await window.jarvis.invoke('install', what);
-  logEl.textContent += code === 0 ? '\nDone.' : `\nFailed (exit code ${code}).`;
-  if (code === 0) await after();
-  else { btn.disabled = false; btn.textContent = 'Try again'; }
-}
-
 async function save() {
-  await window.jarvis.invoke('save-setup', { config: cfg, keys: newKeys });
+  const r = await window.jarvis.invoke('save-setup', { config: cfg, keys: newKeys });
+  if (r !== true) { notice(`Settings not saved: ${r?.error || 'unknown error'}`); return false; }
+  notice('');
   for (const [name, value] of Object.entries(newKeys)) if (value !== undefined) hasKeys[name] = !!value;
   newKeys = {};
-}
-
-async function prepare() {
-  const btn = $('prepBtn');
-  btn.disabled = true;
-  $('prepMsg').textContent = '';
-  for (const k of ['stt', 'tts', 'local']) { $(`p_${k}`).className = 'progress busy'; $(`t_${k}`).textContent = 'Waiting'; }
-  await save();
-  let finished = false;
-  window.jarvis.prepare(ev => {
-    if (ev.type === 'progress') {
-      const bar = $(`p_${ev.step}`);
-      if (!bar) return;
-      bar.className = ev.pct == null ? 'progress busy' : 'progress';
-      bar.firstElementChild.style.width = `${ev.pct ?? 0}%`;
-      $(`t_${ev.step}`).textContent = ev.text;
-    } else if (ev.type === 'done') {
-      finished = true;
-      prepared = ev.ok;
-      btn.disabled = false;
-      btn.textContent = ev.ok ? 'Check again' : 'Try again';
-      $('prepMsg').className = ev.ok ? 'small ok' : 'small err';
-      $('prepMsg').textContent = ev.ok ? 'All set. Press Finish to start Jarvis.' : ev.error;
-      for (const k of ['stt', 'tts', 'local']) if ($(`p_${k}`).className.includes('busy')) $(`p_${k}`).className = 'progress';
-    } else if (ev.type === 'exit' && !finished) {
-      btn.disabled = false;
-      $('prepMsg').className = 'small err';
-      $('prepMsg').textContent = `Setup stopped unexpectedly (code ${ev.code}). The engine log is in %APPDATA%\\Jarvis\\engine.log.`;
-    }
-  });
+  return true;
 }
 
 // ---------- navigation ----------
 function render() {
+  const last = step === STEPS.length - 1;
+  const busy = PRE.running || (seq && seq.running);
   $('steps').innerHTML = STEPS.map((_, i) => `<span class="${i <= step ? 'on' : ''}"></span>`).join('');
   $('stepName').textContent = `${step + 1} of ${STEPS.length} · ${STEPS[step]}`;
   $('back').style.visibility = step ? 'visible' : 'hidden';
-  $('next').textContent = step === STEPS.length - 1 ? (prepared ? 'Finish' : 'Finish without downloading') : 'Next';
+  $('back').disabled = busy;
+  $('next').textContent = last ? (prepared ? 'Finish' : 'Finish without downloading') : 'Next';
+  $('next').disabled = busy || (step === 0 && prereqs().length > 0);
   $('page').innerHTML = pages[step]();
   binders[step]();
-  $('setup').scrollTop = 0;
+  if (shownStep !== step) $('setup').scrollTop = 0; // a re-render of the same page keeps its scroll position
+  shownStep = step;
 }
-$('back').onclick = () => { if (step) { step--; render(); } };
+$('back').onclick = () => {
+  if (!step) return;
+  if (step === STEPS.length - 1 && seq && !seq.running) seq = null; // choices may change: plan the install again
+  step--;
+  render();
+};
 $('next').onclick = async () => {
   if (step < STEPS.length - 1) { step++; render(); return; }
-  await save();
+  if (!(await save())) return;
   window.jarvis.finishSetup(opts);
 };
 
 (async () => {
-  const s = await window.jarvis.invoke('get-setup');
-  hasKeys = s.hasKeys || {};
-  opts.startWithWindows = s.loginItem;
-  hw = await window.jarvis.invoke('detect');
-  if (!hw || hw.error) {
-    $('page').innerHTML = `<h1>Can't check this PC</h1><p class="err">${esc(hw?.error || 'The Python engine did not start.')}</p>
-      <p class="muted">Jarvis needs Python 3 with its packages. Python used: ${esc(s.python)}</p>`;
+  info = await window.jarvis.invoke('get-setup');
+  hasKeys = info.hasKeys || {};
+  opts.startAtLogin = !!info.loginItem;
+  opts.desktopShortcut = showShortcut();
+  if (!(await detect())) {
+    $('page').innerHTML = `<h1>Can't check this computer</h1><p class="err">${esc(hw?.error || 'The Python engine did not start.')}</p>
+      <p class="muted">Jarvis needs Python 3 with its packages. Python used: ${esc(info.python)}<br>Log: ${esc(info.log)}</p>`;
     $('next').disabled = true;
     return;
   }
-  if (s.config) {
-    cfg = { ...hw.defaults, ...s.config };
+  if (info.config) {
+    cfg = { ...hw.defaults, ...info.config };
   } else {
     cfg = { ...hw.defaults };
     applyPreset(hw.recommended);
   }
   delete cfg.python; // chosen fresh at every start (see pythonPath in main.js), so an old path can't stick
+  if (noXtts()) cfg.tts_engine = 'system';
   if (!hw.mics.includes(cfg.mic)) cfg.mic = hw.mics.find(m => /headset/i.test(m)) || hw.mics[0] || cfg.mic;
-  if (!hw.claude_cli && cfg.brain === 'claude' && cfg.local_enabled) cfg.brain = 'local';
   fixVoice();
   render();
+  if (prereqs().length) getReady();
 })();

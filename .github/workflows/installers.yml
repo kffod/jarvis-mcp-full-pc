@@ -1,0 +1,224 @@
+name: Installers
+
+# Builds the Windows, macOS and Linux installers with a bundled Python, installs everything from each one on a clean
+# runner (the same steps a new user's PC goes through), and on a v* tag publishes them as a GitHub release whose
+# notes come from that version's section in CHANGELOG.md.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']  # path filters don't apply to tags: every tag builds and releases
+    paths:
+      - 'jarvis-app/**'
+      - 'server.py'
+      - 'jarvis_engine.py'
+      - 'requirements.txt'
+      - '.github/workflows/installers.yml'
+  pull_request:
+    paths:
+      - 'jarvis-app/**'
+      - 'server.py'
+      - 'jarvis_engine.py'
+      - 'requirements.txt'
+      - '.github/workflows/installers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, runner: windows-2025, os: win, arch: x64, eb: '--win nsis --x64' }
+          - { name: macos-arm64, runner: macos-15, os: mac, arch: arm64, eb: '--mac dmg --arm64' }
+          - { name: linux-x64, runner: ubuntu-24.04, os: linux, arch: x64, eb: '--linux AppImage deb --x64', unpacked: linux-unpacked }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, os: linux, arch: arm64, eb: '--linux AppImage deb --arm64', unpacked: linux-arm64-unpacked }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          ver=$(node -p "require('./jarvis-app/package.json').version")
+          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match jarvis-app/package.json version $ver"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: jarvis-app/package-lock.json
+
+      - name: Standalone Python (downloaded, checked against its SHA-256, unpacked to python-dist/)
+        working-directory: jarvis-app
+        run: node scripts/fetch-python.js --os ${{ matrix.os }} --arch ${{ matrix.arch }}
+
+      - name: npm ci
+        working-directory: jarvis-app
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'  # electron-builder downloads Electron itself
+        run: npm ci
+
+      - name: Build
+        working-directory: jarvis-app
+        env:
+          CSC_FOR_PULL_REQUEST: 'true'  # macOS: keep the ad-hoc signature on pull request builds too (no secrets used)
+        run: npx electron-builder ${{ matrix.eb }} --publish never
+
+      - name: Check the macOS signature
+        if: runner.os == 'macOS'
+        working-directory: jarvis-app/dist
+        run: |
+          # without a bundle signature macOS calls the downloaded app "damaged"
+          test -f mac-arm64/Jarvis.app/Contents/_CodeSignature/CodeResources
+          codesign -dv mac-arm64/Jarvis.app 2>&1 | grep -E 'Identifier|Signature'
+
+      - name: Linux packages the test needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libportaudio2 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libnotify4 libsecret-1-0
+
+      # A fresh install from the built app: copy the bundled Python, install every package, run --detect and the
+      # quick self-test. JARVIS_USER_DATA keeps it in a scratch folder; CPU PyTorch keeps the download small.
+      - name: Fresh-install test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 60
+        env:
+          JARVIS_TORCH_BUILD: cpu
+        run: |
+          $env:JARVIS_USER_DATA = Join-Path $env:RUNNER_TEMP 'ud'
+          # a GUI app: no console output, so the result is read from the log file
+          $p = Start-Process -FilePath 'jarvis-app\dist\win-unpacked\Jarvis.exe' -ArgumentList '--self-install-test' -Wait -PassThru
+          $log = Join-Path $env:JARVIS_USER_DATA 'self-install-test.log'
+          $last = ''
+          if (Test-Path $log) {
+            Get-Content $log
+            $last = Get-Content $log | Where-Object { $_.Trim() } | Select-Object -Last 1
+          } else { 'No self-install-test.log was written' }
+          if ($p.ExitCode -ne 0 -or $last -ne 'SELF-INSTALL TEST OK') { "Exit code $($p.ExitCode)"; exit 1 }
+
+      - name: Fresh-install test (macOS / Linux)
+        if: runner.os != 'Windows'
+        timeout-minutes: 60
+        env:
+          JARVIS_TORCH_BUILD: cpu
+        run: |
+          export JARVIS_USER_DATA="$RUNNER_TEMP/ud"
+          out="$RUNNER_TEMP/app-output.txt"
+          status=0
+          if [ "$RUNNER_OS" = macOS ]; then
+            jarvis-app/dist/mac-arm64/Jarvis.app/Contents/MacOS/Jarvis --self-install-test >"$out" 2>&1 || status=$?
+          else
+            xvfb-run -a "jarvis-app/dist/${{ matrix.unpacked }}/jarvis" --no-sandbox --self-install-test >"$out" 2>&1 || status=$?
+          fi
+          log="$JARVIS_USER_DATA/self-install-test.log"
+          if [ -f "$log" ]; then cat "$log"; else echo "No self-install-test.log was written. App output:"; cat "$out"; fi
+          last=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1 || true)
+          if [ "$status" != 0 ] || [ "$last" != "SELF-INSTALL TEST OK" ]; then
+            echo "Exit code $status"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jarvis-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            jarvis-app/dist/Jarvis-Setup-*.exe
+            jarvis-app/dist/Jarvis-*.dmg
+            jarvis-app/dist/Jarvis-*.AppImage
+            jarvis-app/dist/jarvis_*.deb
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          pattern: jarvis-*
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: out
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          for f in "Jarvis-Setup-$ver.exe" "Jarvis-$ver-mac-arm64.dmg" "Jarvis-$ver-linux-x86_64.AppImage" \
+                   "Jarvis-$ver-linux-arm64.AppImage" "jarvis_${ver}_amd64.deb" "jarvis_${ver}_arm64.deb"; do
+            test -f "$f" || { echo "::error::Missing installer $f"; ls -la; exit 1; }
+          done
+          sha256sum Jarvis-* jarvis_* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          dl="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          raw="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main"
+          awk -v v="[$ver]" 'index($0, "## ") == 1 { p = index($0, v) > 0; next } /^\[[0-9]/ { next } p' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See [CHANGELOG.md](CHANGELOG.md)." > notes.md
+          cat >> notes.md <<EOF
+
+          ## Download
+
+          | Computer | Installer |
+          |---|---|
+          | Windows 10/11, 64-bit | [Jarvis-Setup-$ver.exe]($dl/Jarvis-Setup-$ver.exe) |
+          | Mac with Apple Silicon (M1 or newer), macOS 14+ | [Jarvis-$ver-mac-arm64.dmg]($dl/Jarvis-$ver-mac-arm64.dmg) |
+          | Linux x64 | [jarvis_${ver}_amd64.deb]($dl/jarvis_${ver}_amd64.deb) (Ubuntu, Debian) or [Jarvis-$ver-linux-x86_64.AppImage]($dl/Jarvis-$ver-linux-x86_64.AppImage) |
+          | Linux arm64 (DGX Spark and others) | [jarvis_${ver}_arm64.deb]($dl/jarvis_${ver}_arm64.deb) or [Jarvis-$ver-linux-arm64.AppImage]($dl/Jarvis-$ver-linux-arm64.AppImage) |
+
+          The installers are not signed. Windows: on "Windows protected your PC" click **More info**, then **Run anyway**.
+          macOS: the one-command install below avoids the warning; with the .dmg see [First start](https://github.com/$GITHUB_REPOSITORY#first-start).
+          Check a download against [SHA256SUMS.txt]($dl/SHA256SUMS.txt).
+
+          ## One-command install
+
+          macOS or Linux, in a terminal:
+
+          \`\`\`bash
+          curl -fsSL $raw/install.sh | bash
+          \`\`\`
+
+          No curl (fresh Ubuntu): \`wget -qO- $raw/install.sh | bash\`
+
+          Windows, from source, in PowerShell:
+
+          \`\`\`powershell
+          irm $raw/install.ps1 | iex
+          \`\`\`
+          EOF
+          cat notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(out/*)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then  # a re-run: replace the files and notes
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "Jarvis $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          fi

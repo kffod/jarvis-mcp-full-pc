@@ -10,12 +10,13 @@
   <div class="titlebar"><span class="brand"><i></i>JARVIS SETUP</span></div>
   <main class="setup" id="setup">
     <div class="steps" id="steps"></div>
-    <div id="page"><p class="muted">Checking this PC…</p></div>
+    <div id="page"><p class="muted">Checking this computer… The first start takes up to a minute.</p></div>
   </main>
+  <div class="banner" id="notice" role="alert"></div>
   <div class="footer">
-    <button type="button" class="ghost" id="back">Back</button>
+    <button type="button" class="ghost" id="back" style="visibility:hidden">Back</button>
     <span class="small muted" id="stepName"></span>
-    <button type="button" class="primary" id="next">Next</button>
+    <button type="button" class="primary" id="next" disabled>Next</button>
   </div>
   <script src="setup.js"></script>
 </body>

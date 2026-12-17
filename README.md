@@ -2,13 +2,14 @@
 
 <img src="jarvis-app/icon.png" width="96" alt="Jarvis icon">
 
-# Jarvis: hands-free AI for your whole PC
+# Jarvis: hands-free AI for your whole computer
 
-**Say "Jarvis" and talk. It runs commands, opens apps, manages files and answers out loud,<br>with Claude, any OpenAI-compatible API, or a local model on your own GPU or DGX Spark.**
+**Say "Jarvis" and talk. It runs commands, opens apps, manages files, uses the mouse and keyboard and answers out loud,<br>with Claude, any OpenAI-compatible API, or a local model on your own GPU or DGX Spark.**
 
 [![CI](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/ci.yml/badge.svg)](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/ci.yml)
+[![Installers](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/installers.yml/badge.svg)](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/installers.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
+![Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4)
 ![MCP](https://img.shields.io/badge/MCP-server-8a2be2)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
@@ -17,14 +18,115 @@
 
 </div>
 
+## Download
+
+Get the installer for your computer from the **[latest release](https://github.com/kffod/jarvis-mcp-full-pc/releases/latest)**. Nothing else needs to be installed first: Python comes inside, and the setup wizard downloads the rest.
+
+| Computer | File |
+|---|---|
+| Windows 10 or 11, 64-bit | `Jarvis-Setup-<version>.exe` |
+| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Jarvis-<version>-mac-arm64.dmg` |
+| Linux x64: Ubuntu, Debian and others with apt | `jarvis_<version>_amd64.deb` |
+| Linux x64: any distribution | `Jarvis-<version>-linux-x86_64.AppImage` |
+| Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `jarvis_<version>_arm64.deb` |
+| Linux arm64: any distribution | `Jarvis-<version>-linux-arm64.AppImage` |
+
+Intel Macs are not supported: PyTorch, which the speech and voice models need, no longer makes builds for them.
+Each release also has `SHA256SUMS.txt` to check your download.
+
+### Or install with one command
+
+**macOS or Linux**: open a terminal, paste this and press Enter. It downloads the right installer, checks it, installs it and starts Jarvis.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.sh | bash
+```
+
+A fresh Ubuntu has no `curl`. Use `wget` instead:
+
+```bash
+wget -qO- https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.sh | bash
+```
+
+On Linux it uses the `.deb` when your system has `apt` and you can use `sudo` (it asks for your password), otherwise the AppImage in `~/Applications` with a menu entry. Options go after `bash -s --`, for example `... | bash -s -- --no-launch` or `--version v1.1.0`.
+
+**Windows, from source**: open **PowerShell** (Start menu → type `PowerShell` → Enter), paste this and press Enter.
+
+```powershell
+irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1 | iex
+```
+
+This one doesn't use the `.exe`. It downloads the source to `%LOCALAPPDATA%\Programs\Jarvis-source` (no Git needed; an existing 1.0 install in `Programs\Jarvis` is updated in place), installs Python, ffmpeg and the Visual C++ runtime if they're missing (with `winget`, or from the official sites), creates a private Python environment with PyTorch for your hardware, runs a self-test, adds **Jarvis** to the Start menu and opens the setup wizard. Running it again updates Jarvis and keeps your settings. Options:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -WithOllama   # also install Ollama
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -Cpu          # CPU PyTorch even with an NVIDIA GPU
+```
+
+### First start
+
+The installers are not signed yet, so your system warns you the first time.
+
+- **Windows**: "Windows protected your PC" appears. Click **More info**, then **Run anyway**. Jarvis installs for your user only (no administrator needed) in `%LOCALAPPDATA%\Programs\Jarvis`. If Smart App Control is turned on, Windows blocks unsigned apps and has no exception for one app; use the PowerShell command above instead.
+- **macOS**: the one-command install needs nothing more. With the `.dmg`: drag **Jarvis** to **Applications** and open it. When macOS says it can't verify Jarvis, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to Jarvis (on macOS 14 you can instead right-click Jarvis and choose **Open**). Or run this once in Terminal:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Jarvis.app
+  ```
+
+  Then allow what Jarvis asks for, in **System Settings → Privacy & Security**:
+  - **Microphone**: to hear you (macOS asks the first time Jarvis listens).
+  - **Accessibility**: for the mouse, keyboard and window tools. Turn on **Jarvis** in the list.
+  - **Screen & System Audio Recording**: for screenshots.
+
+  After an update, macOS may ask again.
+- **Linux**: the `.deb` also installs PortAudio (`libportaudio2`), which the microphone needs. With the AppImage, install it yourself (`sudo apt install libportaudio2`) or let the setup wizard do it. On a **Wayland** desktop (the default on Ubuntu), the mouse, keyboard and window tools only reach X11 / Xwayland apps, not native Wayland windows. For full control, log in with an X11 session ("Ubuntu on Xorg") if your system still offers one. Screenshots (through the desktop's screenshot permission) and the clipboard (with `wl-clipboard` or `xclip`) work on Wayland too.
+
+### What the setup wizard installs
+
+On first start the wizard detects your hardware and picks a preset. Its last step, **Download and set up**, installs everything your choices need, with progress for each step:
+
+- The Python packages, with the right **PyTorch** for your hardware (see below). They go into Jarvis's own Python, not into any Python you already have.
+- The speech recognition model and, if chosen, the neural voice.
+- **Ollama**, if the local model runs on this computer and Ollama is missing.
+- **Claude Code**, if you chose a Claude brain and it's missing (Anthropic's official installer). A **Sign in to Claude** button opens a terminal to sign in once.
+- **ffmpeg** and the **Visual C++ runtime** on Windows, **PortAudio** on Linux.
+- The **pc-control MCP server** in **Claude Desktop** and **Claude Code**, so they get the same tools (checked by default when they're installed; see [below](#use-it-as-an-mcp-server-only)).
+
+Plan for about 10 GB of free disk space (PyTorch and the models).
+
+**PyTorch build** chosen for you:
+
+| Your computer | PyTorch |
+|---|---|
+| Mac | The standard build from PyPI |
+| NVIDIA GPU with driver 580 or newer, RTX 20 series / compute capability 7.5 or newer (8.0 on arm64, e.g. DGX Spark) | CUDA 13.2 (`cu132`) |
+| Older NVIDIA card or older driver (x64 only) | CUDA 12.6 (`cu126`) |
+| No NVIDIA GPU, or an RTX 50 card with a driver older than 580 | CPU (update the driver for GPU speed, then run setup again) |
+
+## Platform support
+
+| | Windows 10/11 x64 | macOS 14+ Apple Silicon | Linux x64 | Linux arm64 |
+|---|---|---|---|---|
+| Installer | `.exe` | `.dmg` | `.deb`, AppImage | `.deb`, AppImage |
+| Shell for `run_command` | PowerShell | your login shell (zsh) | your login shell (bash) | your login shell |
+| Speech recognition (Whisper) | NVIDIA GPU or CPU | CPU | NVIDIA GPU or CPU | CPU |
+| Neural voice (XTTS-v2) | Yes | Yes (slow on the CPU; the preset uses the system voice) | Yes | No: system voice |
+| System voice | Windows voices | macOS voices (`say`) | `spd-say` or `espeak-ng` | `spd-say` or `espeak-ng` |
+| Mouse, keyboard, windows | Yes | Yes, after you allow Accessibility | X11 and Xwayland apps | X11 and Xwayland apps |
+| Deleted files go to | Recycle Bin | Trash | Trash | Trash |
+| Local models (Ollama) | Yes | Yes (Apple GPU) | Yes | Yes |
+
+**DGX Spark and other Linux arm64 machines**: Whisper runs on the CPU there (its GPU library has no arm64 CUDA build), and the voice is the system voice, because the neural voice package can't be installed on Linux arm64 without a compiler. The GPU is still used by Ollama or your model server, which is where it matters most. Use Jarvis on the Spark itself, or keep Jarvis on your laptop and point it at the Spark (see [Big hardware](#big-hardware-dgx-spark-gpu-servers-multi-gpu-boxes)).
+
 ## Why Jarvis
 
 - **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis", barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
-- **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this PC or on another box like a **DGX Spark**. If one brain fails, the next one takes over automatically.
-- **Fits your hardware.** The installer detects your GPUs, VRAM, RAM and microphones and picks a preset (CPU only, 4-6 GB GPU, 8 GB+ GPU). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
-- **Full PC control, with guardrails.** Shell (PowerShell), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. The delete tool uses the Recycle Bin.
-- **Learns from its mistakes.** Every request is logged on your PC. Failures are flagged automatically (tool errors, refusals, fallbacks, interruptions). 👍/👎 and "that's wrong" turn into lessons that shape later answers, and one click exports **fine-tuning data** (SFT + preference pairs) for your local model.
-- **Also a plain MCP server.** Don't want the app? Point Claude Desktop, Claude Code or any MCP client at `server.py` and your agent gets the same PC tools, plus a voice to talk to you and ask you questions.
+- **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this computer or on another box like a **DGX Spark**. If one brain fails, the next one takes over automatically.
+- **Fits your hardware.** The setup wizard detects your GPUs, VRAM, RAM and microphones and picks a preset (CPU only, 4-6 GB GPU, 8 GB+ GPU, Apple Silicon). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
+- **Full computer control, with guardrails.** Shell (PowerShell on Windows, your login shell on macOS and Linux), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. The delete tool uses the Recycle Bin or Trash.
+- **Learns from its mistakes.** Every request is logged on your computer. Failures are flagged automatically (tool errors, refusals, fallbacks, interruptions). 👍/👎 and "that's wrong" turn into lessons that shape later answers, and one click exports **fine-tuning data** (SFT + preference pairs) for your local model.
+- **Also a plain MCP server.** Setup adds it to Claude Desktop and Claude Code for you, or point any MCP client at `server.py`. Your agent gets the same tools, plus a voice to talk to you and ask you questions.
 
 ## Screenshots
 
@@ -50,50 +152,26 @@
 
 | 4. Voice & mic | 5. Install |
 |---|---|
-| <img src="docs/screenshots/setup-voice.png" width="260" alt="Setup step 4: microphone, voice, follow-up time"> | <img src="docs/screenshots/setup-install.png" width="260" alt="Setup step 5: model downloads, shortcut, start with Windows"> |
+| <img src="docs/screenshots/setup-voice.png" width="260" alt="Setup step 4: microphone, voice, follow-up time"> | <img src="docs/screenshots/setup-install.png" width="260" alt="Setup step 5: model downloads, shortcut, start at login"> |
 
 </details>
 
-## Quick start
-
-**Works on a brand-new PC.** Windows 10 or 11, nothing else needed: no Git, Python or Node.js. An NVIDIA GPU is optional (everything also runs on the CPU). Plan for about 10 GB of free disk space (PyTorch and the models).
-
-Open **PowerShell** (Start menu → type `PowerShell` → Enter), paste this and press Enter:
-
-```powershell
-irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1 | iex
-```
-
-That's it. The installer:
-
-1. Downloads Jarvis to `%LOCALAPPDATA%\Programs\Jarvis` (no Git needed).
-2. Installs what's missing: Python, ffmpeg and the Visual C++ runtime, with `winget` or straight from the official sites if `winget` isn't there.
-3. Creates a private Python environment with PyTorch for your hardware (CUDA build if it finds an NVIDIA GPU) and the speech, voice and MCP packages.
-4. Downloads the desktop app, runs a self-test, adds **Jarvis** to the Start menu and opens the setup wizard.
-
-Options: add local models with Ollama, or force the CPU build:
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -WithOllama
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -Cpu
-```
-
-Running the same command again updates Jarvis to the latest release and keeps your settings.
-
-The **setup wizard** opens at the end and walks you through five steps:
+## Setup wizard
 
 | Step | What you choose |
 |---|---|
-| 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Ollama, ffmpeg |
+| 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Claude Desktop, Ollama, and anything missing on this system |
 | 2. Performance | Preset, which GPU, and under Advanced: speech model and device, voice engine and device, local model, context, GPU layers, keep-alive |
-| 3. Brain | Default brain. Claude subscription or Anthropic API key. Local model on this PC or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models) and key |
+| 3. Brain | Default brain. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models) and key |
 | 4. Voice & mic | Microphone, voice, how long it keeps listening after a reply |
-| 5. Install | Downloads the models your choices need, with progress. Desktop shortcut, start with Windows |
+| 5. Install | **Download and set up** everything above, with progress. Add pc-control to Claude Desktop / Claude Code. Desktop shortcut, start at login |
 
-**Open Jarvis later:** Start menu → **Jarvis**, or the desktop shortcut. Closing the window keeps it running in the tray (click the tray icon to bring it back); **Quit Jarvis** in the tray menu exits it.
+**Open Jarvis later:** from the Start menu, Applications or your app menu, or the desktop shortcut. Closing the window keeps it running in the tray / menu bar (click the icon to bring it back); **Quit Jarvis** in its menu exits it.
 
 <details>
 <summary><b>From a Git clone</b> (for developers)</summary>
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for Windows, macOS and Linux. On Windows, in short:
 
 ```powershell
 git clone https://github.com/kffod/jarvis-mcp-full-pc.git
@@ -103,8 +181,6 @@ cd jarvis-app
 npm install       # needs Node.js; only for development
 npm start
 ```
-
-For Claude with your subscription, also install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and sign in once.
 </details>
 
 ## Talking to Jarvis
@@ -119,14 +195,14 @@ For Claude with your subscription, also install [Claude Code](https://docs.anthr
 | "That's wrong" | Flags the last answer and asks what it should have done |
 | "Should I close Edge?" (Jarvis asks) | Say yes or no, type it, or click **Yes** / **No** in the app. Silence means no |
 | Type in the window | Same as speaking |
-| Tray icon | Switch brain, mute the mic, open settings, restart, quit |
+| Tray / menu bar icon | Switch brain, mute the mic, open settings, restart, quit |
 
 ## Brains
 
 | Brain | How it connects | Best for |
 |---|---|---|
 | **Claude** | One long-running [Claude Code](https://docs.anthropic.com/en/docs/claude-code) process in lean headless mode, using your Claude subscription or an Anthropic API key | Hardest tasks, best tool use |
-| **Local** | [Ollama](https://ollama.com) with native tool calling (default `qwen2.5:3b`), on this PC or another machine | Privacy, offline, zero cost |
+| **Local** | [Ollama](https://ollama.com) with native tool calling (default `qwen2.5:3b`), on this computer or another machine | Privacy, offline, zero cost |
 | **API / server** | Any OpenAI-compatible `/v1/chat/completions` endpoint with streaming and tool calls | Your existing API keys, or your own GPU server |
 
 Order of fallback: your default brain first, then the others that are set up. A failed attempt is logged so it can become training data.
@@ -157,9 +233,10 @@ Base URL `http://<server>:8000/v1`. Press **Load** next to the Model box to list
 
 | Preset | Target | Speech recognition | Voice | Local model | Context |
 |---|---|---|---|---|---|
-| **Light** | Any PC, CPU only | Whisper `base`, CPU | Windows voice | `qwen2.5:1.5b`, CPU | 2K |
-| **Balanced** | 4-6 GB GPU | Whisper `small`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:3b` | 4K |
-| **Performance** | 8 GB+ GPU | Whisper `medium`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:7b` | 8K |
+| **Light** | Any computer, CPU only | Whisper `base`, CPU | System voice | `qwen2.5:1.5b`, CPU | 2K |
+| **Balanced** | 4-6 GB NVIDIA GPU | Whisper `small`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:3b` | 4K |
+| **Performance** | 8 GB+ NVIDIA GPU | Whisper `medium`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:7b` | 8K |
+| **Apple Silicon** | Mac with an M-series chip | Whisper `small`, CPU | macOS voice | `qwen2.5:3b` on the Apple GPU | 4K |
 | **Custom** | 24 GB+, DGX Spark | up to `large-v3` | either | any Ollama model (`qwen2.5:32b`, `llama3.3:70b`, ...) | up to 32K |
 
 Every value can be changed later in **Settings**. The VRAM meter warns before you overcommit the card.
@@ -168,15 +245,15 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 
 | Tool | Does | Asks first? |
 |---|---|---|
-| `run_command` | Any PowerShell command | Yes, if it deletes, kills, formats a disk, uninstalls, shuts down or edits the registry (keyword check) |
+| `run_command` | Any shell command: PowerShell on Windows, your login shell (zsh, bash) on macOS and Linux | Yes, if it deletes, kills, formats a disk, uninstalls, shuts down, uses `sudo` or edits the registry (keyword check) |
 | `list_dir`, `read_file` | Browse and read files | |
 | `write_file` | Create or append to files | Yes, before overwriting |
-| `delete_path` | Delete (to the Recycle Bin) | Yes |
+| `delete_path` | Delete (to the Recycle Bin or Trash) | Yes |
 | `move_path` | Move or rename (never overwrites) | |
 | `open_item` | Open apps, files, folders, URLs | |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
-| `click` | Click where a screenshot shows something (Claude only: it needs to see the screen) | |
+| `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |
 | `screenshot` | Capture the screen (Claude can see it) | |
 | `get_clipboard`, `set_clipboard` | Clipboard | |
 | `list_processes`, `kill_process` | Processes | Yes, before killing |
@@ -185,7 +262,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 
 ## How it learns
 
-Everything stays on your PC in `%APPDATA%\Jarvis\data`:
+Everything stays on your computer, in the `data` folder next to the settings (see [How it works](#how-it-works)):
 
 - `interactions.jsonl`: every request with the brain used, tool calls, results, reply, outcome and flags.
 - `lessons.json`: things you taught it ("remember that ...", 👎 corrections, or added in the Learning panel). The relevant ones are added to each prompt, for every brain.
@@ -198,33 +275,43 @@ A typical loop: use Claude or a big server model day to day, export, fine-tune a
 
 ## Use it as an MCP server only
 
-`server.py` works on its own with any MCP client. Your agent gets the tools above, including `speak` and `ask_user`, so it can talk to you and ask you questions by voice. Risky actions are still confirmed by voice.
+`server.py` works on its own with any MCP client (it needs the MCP Python SDK 2.x: `mcp>=2.3`). Your agent gets the tools above, including `speak` and `ask_user`, so it can talk to you and ask you questions by voice. Risky actions are still confirmed by voice.
 
-**Claude Desktop:** Settings → Developer → Edit Config:
+**Automatic:** the setup wizard adds a `pc-control` server to **Claude Desktop** and **Claude Code** (for all your projects) when you leave those boxes checked. Restart Claude Desktop afterwards. Your other Claude Desktop settings are kept, and a copy of the old file is saved next to it as `claude_desktop_config.json.before-jarvis`.
+
+**By hand:** use Jarvis's Python and `server.py`:
+
+| Installed with | Python | server.py |
+|---|---|---|
+| Windows `.exe` | `%LOCALAPPDATA%\Jarvis\runtime\python\python.exe` | `%APPDATA%\Jarvis\engine\server.py` |
+| macOS `.dmg` | `~/Library/Application Support/Jarvis/runtime/python/bin/python3` | `~/Library/Application Support/Jarvis/engine/server.py` |
+| Linux `.deb` / AppImage | `~/.config/Jarvis/runtime/python/bin/python3` | `~/.config/Jarvis/engine/server.py` |
+| `install.ps1` (Windows, from source) | `%LOCALAPPDATA%\Programs\Jarvis-source\.venv\Scripts\python.exe` | `%LOCALAPPDATA%\Programs\Jarvis-source\server.py` |
+| A Git clone | `.venv\Scripts\python.exe` or `.venv/bin/python` | `server.py` in the clone |
+
+The installed app's paths exist after the setup wizard has run once. Claude Desktop (Settings → Developer → Edit Config):
 
 ```json
 {
   "mcpServers": {
     "pc-control": {
-      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\Jarvis\\.venv\\Scripts\\python.exe",
-      "args": ["C:\\Users\\YOU\\AppData\\Local\\Programs\\Jarvis\\server.py"],
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Jarvis\\runtime\\python\\python.exe",
+      "args": ["C:\\Users\\YOU\\AppData\\Roaming\\Jarvis\\engine\\server.py"],
       "env": { "PC_MIC": "Headset Microphone (Realtek(R) Audio)" }
     }
   }
 }
 ```
 
-**Claude Code** (in PowerShell):
+Claude Code (replace the two paths with yours from the table):
 
-```powershell
-claude mcp add pc-control -- "$env:LOCALAPPDATA\Programs\Jarvis\.venv\Scripts\python.exe" "$env:LOCALAPPDATA\Programs\Jarvis\server.py"
+```bash
+claude mcp add -s user pc-control -- <python> <server.py>
 ```
-
-Paths are for the one-line installer (replace `YOU` with your Windows user name); for a Git clone, use the clone's `.venv` and `server.py`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PC_MIC` | first microphone | Exact name from `ffmpeg -list_devices true -f dshow -i dummy` |
+| `PC_MIC` | first microphone | Microphone name, as shown in the setup wizard |
 | `PC_WHISPER_MODEL` | `small` | `tiny`, `base`, `small`, `medium`, `large-v3` |
 | `PC_WHISPER_DEVICE` | GPU if available | Set to `cpu` to keep the GPU free |
 
@@ -237,10 +324,10 @@ flowchart LR
   subgraph brains [Brains, with automatic fallback]
     claude[Claude Code CLI]
     api[OpenAI-compatible API<br>vLLM / NIM / cloud]
-    local[Ollama<br>this PC or remote]
+    local[Ollama<br>this computer or remote]
   end
   brains <--> tools[pc-control tools<br>server.py]
-  brains --> tts[XTTS-v2 or Windows voice] --> spk([Speakers])
+  brains --> tts[XTTS-v2 or system voice] --> spk([Speakers])
   brains --> mem[(Log, lessons,<br>training export)]
   app[Electron app, tray, overlay] <-->|JSON lines| engine[jarvis_engine.py]
 ```
@@ -249,36 +336,49 @@ flowchart LR
 |---|---|
 | [`server.py`](server.py) | MCP server: PC tools, voice confirmation, Whisper loader |
 | [`jarvis_engine.py`](jarvis_engine.py) | The assistant: ears, brains, voice, learning. Runs headless; `--detect`, `--prepare`, `--selftest` modes |
-| [`jarvis-app/`](jarvis-app) | Electron app: setup wizard, main window, learning panel, tray, click-through overlay, global hotkey |
-| [`install.ps1`](install.ps1) | One-step installer |
+| [`jarvis-app/`](jarvis-app) | Electron app: setup wizard, main window, learning panel, tray, click-through overlay, global hotkey, installers |
+| [`install.sh`](install.sh) | One-command install of the app on macOS and Linux |
+| [`install.ps1`](install.ps1) | One-command install from source on Windows |
 
-Settings live in `%APPDATA%\Jarvis\config.json`. API keys are **encrypted with Windows DPAPI** (Electron `safeStorage`) in separate files and never written to the config. The engine log is `%APPDATA%\Jarvis\engine.log`.
+Settings, logs and the learning data live in Jarvis's folder:
+
+| | Folder |
+|---|---|
+| Windows | `%APPDATA%\Jarvis` (the Python packages: `%LOCALAPPDATA%\Jarvis\runtime`) |
+| macOS | `~/Library/Application Support/Jarvis` |
+| Linux | `~/.config/Jarvis` |
+
+It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with the system's key store** (Windows DPAPI, macOS Keychain, Linux Secret Service, through Electron `safeStorage`) in separate files and never written to the config.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| "Microphone: none found" | Run the install command again (it adds ffmpeg, with or without winget), or `winget install Gyan.FFmpeg` if you have winget, then restart the app |
+| "Microphone: none found" | Windows: run setup again (it adds ffmpeg). Linux: install PortAudio (`sudo apt install libportaudio2`). macOS: allow Jarvis under Privacy & Security → Microphone. Then restart the app |
 | It doesn't react to "Jarvis" | Check the right mic is selected in Settings, and that the mic button in the title bar is on |
+| Mouse, keyboard or window tools do nothing | macOS: turn on Jarvis under Privacy & Security → Accessibility. Linux on Wayland: only X11 / Xwayland apps can be controlled |
+| Screenshots are black or empty (macOS) | Turn on Jarvis under Privacy & Security → Screen & System Audio Recording, then restart Jarvis |
+| "Jarvis is damaged and can't be opened" (macOS) | Run `xattr -dr com.apple.quarantine /Applications/Jarvis.app`, or install with the one-command install |
 | Speech recognition is slow | Use a smaller Whisper model, or move it to the GPU in Settings → Advanced |
-| GPU out of memory | Use the Windows voice, set the local model to "processor only", or pick a smaller local model |
+| GPU out of memory | Use the system voice, set the local model to "processor only", or pick a smaller local model |
 | Local brain greyed out | Ollama isn't running, the model isn't pulled, or the remote address is unreachable |
-| Electron failed to install | Delete `jarvis-app\node_modules` and run the installer again |
-| Anything else | Read `%APPDATA%\Jarvis\engine.log`, then [open an issue](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose) |
+| A setup step failed | The wizard shows the error and what to do. Fix it, then press the button again |
+| Electron failed to install (`install.ps1`) | Delete `jarvis-app\node_modules` and run the installer again |
+| Anything else | Read `engine.log` in Jarvis's folder, then [open an issue](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose) |
 
 ## Security
 
 Jarvis gives an AI control of your computer. Treat it like giving someone your keyboard.
 
-- Destructive actions need a "yes" (spoken, typed or clicked). The `delete_path` tool sends files to the Recycle Bin; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
-- Conversation logs and the lessons file stay on your PC. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, set up only the local brain.
+- Destructive actions need a "yes" (spoken, typed or clicked). The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
+- Conversation logs and the lessons file stay on your computer. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, set up only the local brain.
+- The installers are not code-signed yet. Download them only from this repository's releases, and check them against `SHA256SUMS.txt`.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Roadmap: help wanted
 
-- [ ] macOS and Linux support (audio capture, voice, tools)
-- [ ] Packaged installer (`.exe`) with an embedded Python runtime
-- [ ] Port `server.py` to the MCP Python SDK 2.x (`MCPServer`)
+- [ ] Signed Windows installer and a notarized Mac app
+- [ ] Better control of native Wayland apps on Linux
 - [ ] Custom wake words and a lighter always-on wake-word model
 - [ ] Languages other than English
 - [ ] Vision for local models (screenshots to multimodal Ollama models)
@@ -289,11 +389,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Good first issues are labelled [`good fi
 
 ## Credits and licenses
 
-MIT © kffod. Built on [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Coqui TTS](https://github.com/idiap/coqui-ai-TTS), [Ollama](https://ollama.com), [MCP](https://modelcontextprotocol.io) and [Electron](https://www.electronjs.org).
+MIT © kffod. Built on [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Coqui TTS](https://github.com/idiap/coqui-ai-TTS), [Ollama](https://ollama.com), [MCP](https://modelcontextprotocol.io), [Electron](https://www.electronjs.org) and [python-build-standalone](https://github.com/astral-sh/python-build-standalone).
 
-The **XTTS-v2 voice model** is released under the [Coqui Public Model License](https://huggingface.co/coqui/XTTS-v2/blob/main/LICENSE.txt), which **does not allow commercial use**. Choose the Windows voice if that matters to you. Models you download through Ollama or an API keep their own licenses and terms.
+The **XTTS-v2 voice model** is released under the [Coqui Public Model License](https://huggingface.co/coqui/XTTS-v2/blob/main/LICENSE.txt), which **does not allow commercial use**. Choose the system voice if that matters to you. Models you download through Ollama or an API keep their own licenses and terms.
 
-Jarvis is an independent project, not affiliated with Marvel, Anthropic, OpenAI, Google or NVIDIA.
+Jarvis is an independent project, not affiliated with Marvel, Anthropic, OpenAI, Google, Apple or NVIDIA.
 
 <div align="center">
 

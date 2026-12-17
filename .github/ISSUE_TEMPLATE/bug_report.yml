@@ -29,11 +29,11 @@ body:
   - type: input
     id: versions
     attributes:
-      label: Windows, Python and Jarvis versions
-      placeholder: e.g. Windows 11 24H2, Python 3.12.7, Jarvis 1.0.0
+      label: System, Jarvis version and how you installed it
+      placeholder: e.g. Windows 11 24H2 / macOS 15.4 / Ubuntu 24.04 Wayland, Jarvis 1.1.0, from the .exe / .dmg / .deb / AppImage / install.ps1
   - type: textarea
     id: log
     attributes:
       label: Engine log
-      description: The last lines of %APPDATA%\Jarvis\engine.log around the problem.
+      description: The last lines of engine.log around the problem. It's in %APPDATA%\Jarvis (Windows), ~/Library/Application Support/Jarvis (macOS) or ~/.config/Jarvis (Linux).
       render: text
