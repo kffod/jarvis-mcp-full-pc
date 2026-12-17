@@ -33,6 +33,10 @@
 | <img src="docs/screenshots/main.png" width="380" alt="Main window with status orb, conversation and tool chips"> | <img src="docs/screenshots/learning.png" width="380" alt="Learning panel with stats, lessons and failures"> |
 | Live status orb, the conversation, which tools ran, and 👍/👎 on every reply | What it learned, what failed, and one-click export of training data |
 
+**Confirmation**: closing apps, deleting or overwriting files and risky shell commands wait for a yes. Click a button, or just say yes or no.
+
+<img src="docs/screenshots/confirm.png" width="380" alt="Confirmation card asking to run a command, with Yes and No buttons">
+
 **Overlay**: a click-through status bar above every window, so you see what Jarvis heard and says without switching apps.
 
 <img src="docs/screenshots/overlay.png" width="640" alt="Overlay pill showing Jarvis's spoken reply">
