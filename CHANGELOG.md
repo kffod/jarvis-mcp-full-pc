@@ -2,6 +2,14 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.0.1] - 2026-12-18
+
+### Fixed
+- Fresh installs failed to start: the MCP Python SDK 2.x renamed `FastMCP`. `requirements.txt` now pins `mcp>=1.2,<2`.
+
+### Changed
+- CI uses current GitHub Actions versions.
+
 ## [1.0.0] - 2026-12-18
 
 First public release.
@@ -34,4 +42,5 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.0.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.1
 [1.0.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.0

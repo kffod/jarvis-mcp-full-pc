@@ -248,6 +248,7 @@ Jarvis gives an AI control of your computer. Treat it like giving someone your k
 
 - [ ] macOS and Linux support (audio capture, voice, tools)
 - [ ] Packaged installer (`.exe`) with an embedded Python runtime
+- [ ] Port `server.py` to the MCP Python SDK 2.x (`MCPServer`)
 - [ ] Custom wake words and a lighter always-on wake-word model
 - [ ] Languages other than English
 - [ ] Vision for local models (screenshots to multimodal Ollama models)
