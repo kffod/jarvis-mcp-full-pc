@@ -6,7 +6,7 @@
 
 <!-- Commands run, what you tried in the app, and on what hardware for GPU / audio changes -->
 
-- [ ] `python jarvis_engine.py --selftest --quick` passes
+- [ ] `.venv\Scripts\python jarvis_engine.py --selftest --quick` passes
 - [ ] Tried it in the app (`cd jarvis-app; npm start`)
 - [ ] New logic has a check in `selftest()`
 - [ ] Destructive actions ask for spoken confirmation

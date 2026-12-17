@@ -51,20 +51,31 @@ function Unzip($zip, $dest) {
 function Winget($id) {
   # true if winget ran and succeeded; false means "use the direct download instead"
   if (-not (Have winget)) { return $false }
-  # Out-Host: winget's text must not become part of this function's return value
-  winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
-  $ok = $LASTEXITCODE -eq 0
+  try {
+    # Out-Host: winget's text must not become part of this function's return value
+    winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
+    $ok = $LASTEXITCODE -eq 0
+  } catch { Write-Host "winget could not run ($($_.Exception.Message)); using the direct download"; $ok = $false }
   RefreshPath
   return $ok
 }
+# 3.12 is the tested target; the voice package (coqui-tts) needs Python below 3.15, and PyTorch needs 64-bit
+$Supported = '3.12', '3.13', '3.11', '3.10', '3.14'
 function FindPython {
   # the py launcher finds real installs even when "python" is only the Microsoft Store alias
-  try { $p = (& py -3 -c "import sys; print(sys.executable)" 2>$null); if ($LASTEXITCODE -eq 0 -and $p) { return $p.Trim() } } catch { }
-  $p = Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "$env:ProgramFiles\Python3*\python.exe" -ErrorAction SilentlyContinue |
-    Sort-Object { [int]($_.Directory.Name -replace '\D', '') } -Descending | Select-Object -First 1  # Python312 > Python39
-  if ($p) { return $p.FullName }
+  foreach ($v in $Supported) {
+    try {
+      $p = (& py "-$v" -c "import sys, struct; assert struct.calcsize('P') == 8; print(sys.executable)" 2>$null)
+      if ($LASTEXITCODE -eq 0 -and $p) { return "$p".Trim() }
+    } catch { }
+  }
+  foreach ($v in $Supported) {
+    $n = 'Python' + ($v -replace '\.', '')  # 64-bit installs only; 32-bit ones live in Python312-32
+    foreach ($p in "$env:LOCALAPPDATA\Programs\Python\$n\python.exe", "$env:ProgramFiles\$n\python.exe") { if (Test-Path $p) { return $p } }
+  }
   return $null
 }
+function HaveVcRuntime { (Test-Path "$env:WINDIR\System32\msvcp140.dll") -and (Test-Path "$env:WINDIR\System32\vcruntime140_1.dll") }
 
 # ---------- get Jarvis itself ----------
 $root = $PSScriptRoot
@@ -87,11 +98,8 @@ Write-Host "Jarvis folder: $root"
 # ---------- system parts ----------
 Step 'Python 3'
 $py = FindPython
-if ($py) {
-  $ver = & $py -c "import sys; print('%d.%d' % sys.version_info[:2])"
-  if ([version]$ver -lt [version]'3.10') { Write-Host "Python $ver is too old; installing 3.12 next to it"; $py = $null }
-}
 if (-not $py) {
+  Write-Host "No 64-bit Python $($Supported -join ', ') found; installing 3.12 (other versions stay as they are)"
   if (-not (Winget 'Python.Python.3.12') -or -not (FindPython)) {
     $exe = Download 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' 'python-setup.exe'
     Start-Process $exe -ArgumentList '/quiet InstallAllUsers=0 InstallLauncherAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0' -Wait
@@ -103,10 +111,15 @@ if (-not $py) {
 Write-Host "Using $py"
 
 Step 'Microsoft Visual C++ runtime (needed by PyTorch)'
-if ((Test-Path "$env:WINDIR\System32\msvcp140.dll") -and (Test-Path "$env:WINDIR\System32\vcruntime140_1.dll")) { Write-Host 'Already installed' }
-elseif (-not (Winget 'Microsoft.VCRedist.2015+.x64')) {
-  $exe = Download 'https://aka.ms/vs/17/release/vc_redist.x64.exe' 'vc_redist.x64.exe'
-  Start-Process $exe -ArgumentList '/install /quiet /norestart' -Wait  # asks for administrator permission
+if (HaveVcRuntime) { Write-Host 'Already installed' }
+else {
+  if (-not (Winget 'Microsoft.VCRedist.2015+.x64') -or -not (HaveVcRuntime)) {
+    $exe = Download 'https://aka.ms/vs/17/release/vc_redist.x64.exe' 'vc_redist.x64.exe'
+    Start-Process $exe -ArgumentList '/install /quiet /norestart' -Wait  # asks for administrator permission
+  }
+  if (-not (HaveVcRuntime)) {
+    throw 'The Microsoft Visual C++ runtime is required. Accept the administrator prompt, or install https://aka.ms/vs/17/release/vc_redist.x64.exe yourself, then run this installer again.'
+  }
 }
 
 Step 'ffmpeg (microphone capture)'
@@ -124,7 +137,9 @@ if ($WithOllama) {
   if (Have ollama) { Write-Host 'Already installed' }
   elseif (-not (Winget 'Ollama.Ollama')) {
     $exe = Download 'https://ollama.com/download/OllamaSetup.exe' 'OllamaSetup.exe'
-    Start-Process $exe -ArgumentList '/VERYSILENT /NORESTART' -Wait
+    # wait for the installer only: -Wait would also wait for the Ollama tray app it starts
+    $p = Start-Process $exe -ArgumentList '/VERYSILENT /NORESTART' -PassThru; $null = $p.Handle; $p.WaitForExit()
+    if ($p.ExitCode) { throw "Ollama setup failed (exit code $($p.ExitCode))" }
     RefreshPath
   }
 }
@@ -133,14 +148,32 @@ if ($WithOllama) {
 Step 'Python environment (private to Jarvis)'
 $venv = Join-Path $root '.venv'
 $vpy = Join-Path $venv 'Scripts\python.exe'
+if (Test-Path $vpy) {
+  # an interrupted first run, or a removed Python, leaves an environment that can never work: rebuild it
+  $ok = $false
+  try { $vv = (& $vpy -c "import sys, pip; print('%d.%d' % sys.version_info[:2])" 2>$null); $ok = ($LASTEXITCODE -eq 0) -and ($Supported -contains "$vv".Trim()) } catch { }
+  if (-not $ok) { Write-Host 'The existing environment is broken or uses an unsupported Python; rebuilding it'; Remove-Item $venv -Recurse -Force }
+}
 if (-not (Test-Path $vpy)) { & $py -m venv $venv; Check 'Creating the Python environment' }
 & $vpy -m pip install --upgrade pip --quiet; Check 'pip upgrade'
 
 Step 'PyTorch (about 2.5 GB with CUDA; this takes a while)'
-$gpu = (-not $Cpu) -and (Have nvidia-smi)
-$index = if ($gpu) { 'https://download.pytorch.org/whl/cu126' } else { 'https://download.pytorch.org/whl/cpu' }
-Write-Host ($(if ($gpu) { 'NVIDIA GPU found: CUDA build' } else { 'CPU build' }))
-& $vpy -m pip install torch torchaudio --index-url $index; Check 'PyTorch install'
+$build = 'cpu'
+if (-not $Cpu -and (Have nvidia-smi)) {
+  $cap = ''
+  try { $cap = "$(& nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>$null | Select-Object -First 1)".Trim() } catch { }
+  # cu128 is the first build with kernels for RTX 50 (Blackwell, compute 10+); cu126 still covers older cards that cu128 dropped
+  $build = if ($cap -match '^(\d+)\.' -and [int]$Matches[1] -ge 10) { 'cu128' } else { 'cu126' }
+}
+Write-Host "PyTorch build: $build"
+$installed = ''
+try { $installed = "$(& $vpy -c "import torch; print('cu' + torch.version.cuda.replace('.', '') if torch.version.cuda else 'cpu')" 2>$null)".Trim() } catch { }
+if ($installed -and $installed -ne $build) {
+  Write-Host "Replacing the installed $installed build"  # pip would otherwise keep it ("Requirement already satisfied")
+  & $vpy -m pip uninstall -y torch torchaudio; Check 'Removing the old PyTorch'
+}
+& $vpy -m pip install torch torchaudio --index-url "https://download.pytorch.org/whl/$build"; Check 'PyTorch install'
+& $vpy -c "import torch"; Check 'Loading PyTorch (a missing Visual C++ runtime is the usual cause)'
 
 Step 'Python packages (speech recognition, neural voice, MCP server)'
 & $vpy -m pip install -r (Join-Path $root 'requirements.txt'); Check 'pip install'

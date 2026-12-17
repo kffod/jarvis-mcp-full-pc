@@ -14,13 +14,13 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 - Prompt injection that makes Jarvis act on instructions hidden in files, web pages or clipboard content
 - API keys leaking from encrypted storage, logs, config files or process arguments
 - The Electron app: escaping the preload bridge, loading remote content, IPC abuse
-- Anything that sends conversation logs or lessons off the machine
+- Anything that sends the conversation log or the lessons file off the machine, other than a prompt (with the lessons that apply to it) going to a brain you set up
 
 ## Known limits
 
 - The risky-command check is keyword-based. A disguised command (aliases, encoded commands, scripts written to disk and then run) can slip past it. Hardening ideas are welcome.
 - Whoever can speak to your microphone can talk to Jarvis. Mute it (tray or title bar) when you don't want that.
-- The brain you choose sees your prompts and tool results. Use the local model for anything that must stay on your PC.
+- The brain that answers sees your prompt, the lessons that apply to it and tool results. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service. For anything that must stay on your PC, set up only the local model.
 
 ## Supported versions
 

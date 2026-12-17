@@ -44,6 +44,7 @@ jobs:
           }
 
       - name: Check installer syntax
+        shell: powershell  # Windows PowerShell 5.1, what a new PC runs the installer with
         run: |
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors) | Out-Null

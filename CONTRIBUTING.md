@@ -39,7 +39,7 @@ The app and the engine talk in JSON lines; the protocol is listed at the top of 
 1. Open an issue first for anything bigger than a bug fix, so we agree on the approach.
 2. Keep PRs focused: one feature or fix per PR.
 3. Add a check to `selftest()` for new logic (parsers, regexes, brain protocols). Use `quick` mode for anything that doesn't need a GPU.
-4. Run `python jarvis_engine.py --selftest --quick` and try the change in the app.
+4. Run `.venv\Scripts\python jarvis_engine.py --selftest --quick` and try the change in the app.
 5. Explain what you tested in the PR description, including on what hardware for GPU or audio changes.
 
 ### Style
