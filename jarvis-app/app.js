@@ -112,6 +112,33 @@ function rateBar(id) {
   return bar;
 }
 
+// ---------- yes/no questions from risky tools ----------
+const questions = {};          // id -> card, while open
+function addQuestion(id, action) {
+  const card = el('div', 'msg confirm');
+  card.setAttribute('role', 'alertdialog');
+  card.setAttribute('aria-label', 'Jarvis asks for confirmation');
+  card.append(el('div', 'q', `Should I ${action}?`));
+  const row = el('div', 'actions');
+  const yes = el('button', 'primary', 'Yes'), no = el('button', null, 'No');
+  yes.type = no.type = 'button';
+  yes.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: true });
+  no.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: false });
+  row.append(yes, no, el('span', 'small dim', 'or say yes / no'));
+  card.append(row);
+  current = null;              // the rest of the reply continues below the question
+  questions[id] = card;
+  add(card);
+  yes.focus({ preventScroll: true });
+}
+function endQuestion(id, value) {
+  const card = questions[id];
+  if (!card) return;
+  delete questions[id];
+  card.querySelector('.actions').replaceWith(el('div', value ? 'small ok' : 'small dim', value ? 'Yes: doing it' : 'Not done'));
+  card.removeAttribute('role');
+}
+
 // ---------- learning drawer ----------
 function renderLearning(ev) {
   dataDir = ev.dir;
@@ -196,6 +223,8 @@ window.jarvis.on(ev => {
     case 'reply': addReply(ev.id, ev.text); break;
     case 'tool': addTool(ev.name); break;
     case 'reply_end': endReply(ev.id, ev.outcome, ev.flags); break;
+    case 'confirm': addQuestion(ev.id, ev.action); break;
+    case 'confirm_end': endQuestion(ev.id, ev.value); break;
     case 'learning': renderLearning(ev); break;
     case 'exported':
       dataDir = ev.dir.replace(/[\\/]training$/, '');

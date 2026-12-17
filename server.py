@@ -1,4 +1,6 @@
-"""PC Control MCP server: gives Claude Desktop access to files, shell, apps, screen, clipboard and processes."""
+"""PC Control MCP server: gives Claude Desktop access to files, shell, apps, windows, keyboard, mouse, screen,
+clipboard and processes."""
+import ctypes
 import io
 import os
 import platform
@@ -6,6 +8,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+import uuid
 from pathlib import Path
 
 import psutil
@@ -14,6 +18,10 @@ from PIL import ImageGrab
 
 mcp = FastMCP("pc-control")
 MAX_READ = 200_000  # chars; keeps huge files from flooding the context
+try:  # real pixels everywhere, so click() lands where screenshot() shows things on 125% / 150% scaled displays
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except (AttributeError, OSError):
+    pass
 
 
 _YES = {"yes", "yeah", "yep", "yup", "sure", "okay", "ok", "confirm", "confirmed", "go", "proceed", "haan"}
@@ -25,20 +33,57 @@ _RISKY = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|stop-p
                     r"reg\s+delete|diskpart)(?![-\w])", re.I)
 
 
+# Who asks "Should I ...?": when the Jarvis engine runs these tools it asks itself, with its own voice and always-on
+# ears plus Yes/No buttons in the app (one microphone, no second speech model to load). Otherwise this process asks.
+confirm_hook = None  # set by the engine for tools it runs in-process (local and API brains): callable(action) -> bool
+CONFIRM_DIR = os.environ.get("JARVIS_CONFIRM_DIR")  # set by the engine when Claude runs this server as its own process
+
+
+def parse_yes_no(text: str):
+    """True for a clear yes, False for a clear no (a no word wins), None if neither was said."""
+    words = set(re.findall(r"[a-z']+", text.lower()))
+    if words & _NO:
+        return False
+    return True if words & _YES else None
+
+
 def _voice_confirm(action: str) -> bool:
-    """Ask out loud and return True only on a clear spoken yes. Silence or anything unclear counts as no."""
+    """Ask the user and return True only on a clear yes. Silence or anything unclear counts as no."""
+    if confirm_hook:
+        return bool(confirm_hook(action))
+    if CONFIRM_DIR:
+        return _ask_engine(action)
     _say(f"Should I {action}? Say yes or no.")
     try:
-        words = set(re.findall(r"[a-z']+", _listen(5).lower()))
+        ok = parse_yes_no(_listen(5)) is True
     except Exception:
         return False
-    ok = bool(words & _YES) and not words & _NO
     _say("Okay, doing it." if ok else "Cancelled.")
     return ok
 
 
+def _ask_engine(action: str, timeout: float = 90) -> bool:
+    """Hand the question to the Jarvis engine through two small files: <id>.ask from here, <id>.answer back."""
+    folder, rid = Path(CONFIRM_DIR), uuid.uuid4().hex
+    tmp, ask, answer = folder / f"{rid}.tmp", folder / f"{rid}.ask", folder / f"{rid}.answer"
+    try:
+        tmp.write_text(action, encoding="utf-8")
+        os.replace(tmp, ask)  # the engine never sees a half-written question
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if answer.exists():
+                return answer.read_text(encoding="utf-8").strip() == "yes"
+            time.sleep(0.1)
+        return False
+    except OSError:
+        return False
+    finally:
+        for f in (tmp, ask, answer):
+            f.unlink(missing_ok=True)
+
+
 def _declined(action: str) -> str:
-    return f"NOT DONE: the user did not say yes by voice to {action}. Do not retry unless they ask again."
+    return f"NOT DONE: the user did not confirm {action} (no clear yes). Do not retry unless they ask again."
 
 
 @mcp.tool()
@@ -168,6 +213,187 @@ def kill_process(pid: int) -> str:
         return _declined(f"killing {p.name()} (pid {pid})")
     p.terminate()
     return f"Terminated {p.name()} (pid {pid})"
+
+
+# ---------------- windows, keyboard and mouse: acting inside apps ----------------
+
+_JARVIS_TITLES = {"jarvis", "jarvis setup"}
+
+
+def _proc_name(h) -> str:
+    import win32process
+    try:
+        return psutil.Process(win32process.GetWindowThreadProcessId(h)[1]).name()
+    except (psutil.Error, OSError):
+        return "?"
+
+
+def _windows() -> list:
+    """Visible app windows with a title, front to back (skips hidden UWP shells, tool windows and the desktop)."""
+    import win32con
+    import win32gui
+    found = []
+
+    def add(h, _):
+        if not win32gui.IsWindowVisible(h) or not win32gui.GetWindowText(h).strip():
+            return
+        if win32gui.GetWindowLong(h, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
+            return  # e.g. Jarvis's click-through overlay
+        cloaked = ctypes.c_int(0)  # suspended Store apps are "visible" but cloaked (not on screen)
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        if not cloaked.value and win32gui.GetClassName(h) != "Progman":
+            found.append(h)
+
+    win32gui.EnumWindows(add, None)
+    return found
+
+
+def _is_jarvis(h) -> bool:
+    import win32gui
+    return win32gui.GetWindowText(h).strip().lower() in _JARVIS_TITLES and _proc_name(h).lower() in ("electron.exe", "jarvis.exe")
+
+
+def _find_window(title: str):
+    """Window whose title or app name contains `title`. Empty: the window the user is working in, skipping Jarvis's own
+    window (people often type to Jarvis and then mean the app behind it)."""
+    import win32gui
+    wins = _windows()
+    if title.strip():
+        t = title.strip().lower()
+        return next((h for h in wins if t in win32gui.GetWindowText(h).lower()), None) or \
+            next((h for h in wins if t in _proc_name(h).lower()), None)
+    fg = win32gui.GetForegroundWindow()
+    if fg and fg in wins and not _is_jarvis(fg):
+        return fg
+    return next((h for h in wins if not _is_jarvis(h)), None)
+
+
+def _focus(h):
+    """Bring a window to the front. Windows only lets the foreground app do that, so borrow its input queue briefly."""
+    import win32api
+    import win32con
+    import win32gui
+    import win32process
+    user32 = ctypes.windll.user32
+    if win32gui.IsIconic(h):
+        win32gui.ShowWindow(h, win32con.SW_RESTORE)
+    fg = win32gui.GetForegroundWindow()
+    if fg == h:
+        return
+    me, other = win32api.GetCurrentThreadId(), (win32process.GetWindowThreadProcessId(fg)[0] if fg else 0)
+    attached = bool(other and other != me and user32.AttachThreadInput(me, other, True))
+    try:
+        user32.BringWindowToTop(h)
+        user32.SetForegroundWindow(h)
+    finally:
+        if attached:
+            user32.AttachThreadInput(me, other, False)
+    time.sleep(0.25)  # let it take focus before keys arrive
+
+
+def _target(window_title: str):
+    """(handle, label) of the window to act on, focused; (None, error text) if there is none."""
+    import win32gui
+    h = _find_window(window_title)
+    if not h:
+        return None, f"Not found: no open window matches '{window_title}'. Use window('list') to see them."
+    _focus(h)
+    return h, win32gui.GetWindowText(h) or _proc_name(h)
+
+
+def _send_keys(keys: str):
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()  # tools run on worker threads; COM must be initialised per thread
+    win32com.client.Dispatch("WScript.Shell").SendKeys(keys)
+
+
+_WINDOW_ACTIONS = {"focus": "Focused", "minimize": "Minimized", "maximize": "Maximized", "restore": "Restored",
+                   "close": "Asked to close"}
+
+
+@mcp.tool()
+def window(action: str = "list", title: str = "") -> str:
+    """See and control open windows. action: list, focus, minimize, maximize, restore or close.
+    title: part of the window title or app name, e.g. 'notepad', 'chrome', 'camera', 'jarvis'. Empty means the window
+    the user is working in (Jarvis's own window is skipped; pass 'jarvis' for it). close works like clicking X, so the
+    app may ask to save."""
+    import win32con
+    import win32gui
+    action = action.strip().lower()
+    if action == "list":
+        fg = win32gui.GetForegroundWindow()
+        rows = [f"{'*' if h == fg else ' '} {win32gui.GetWindowText(h)}  ({_proc_name(h)})" for h in _windows()[:40]]
+        return "Open windows, front to back (* = active):\n" + "\n".join(rows)
+    if action not in _WINDOW_ACTIONS:
+        return f"Unknown action '{action}'. Use list, focus, minimize, maximize, restore or close."
+    h = _find_window(title)
+    if not h:
+        return f"Not found: no open window matches '{title}'. Use window('list') to see them."
+    name = win32gui.GetWindowText(h) or _proc_name(h)
+    if action == "focus":
+        _focus(h)
+    elif action == "close":
+        win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+    else:
+        win32gui.ShowWindow(h, {"minimize": win32con.SW_MINIMIZE, "maximize": win32con.SW_MAXIMIZE,
+                                "restore": win32con.SW_RESTORE}[action])
+    return f"{_WINDOW_ACTIONS[action]}: {name}"
+
+
+@mcp.tool()
+def press_keys(keys: str, window_title: str = "") -> str:
+    """Press keys or a keyboard shortcut in a window (focused first). window_title: part of its title or app name;
+    empty = the window the user is working in. Keys use SendKeys syntax: ^ = Ctrl, % = Alt, + = Shift, {ENTER} {TAB}
+    {ESC} {BACKSPACE} {DEL} {UP} {DOWN} {LEFT} {RIGHT} {HOME} {END} {PGUP} {PGDN} {F1}..{F12}, {DOWN 3} repeats.
+    Examples: '^s' save, '^t' new tab, '^l' address bar, '{PGDN}' scroll down a page, ' ' (space) takes the photo
+    in the Windows Camera app."""
+    h, name = _target(window_title)
+    if not h:
+        return name
+    _send_keys(keys)
+    return f"Pressed {keys!r} in {name}"
+
+
+_SENDKEYS_SPECIAL = re.compile(r"([+^%~(){}\[\]])")
+
+
+def _literal_keys(text: str) -> str:
+    """Plain text -> SendKeys keys that type it literally (+ ^ % ~ ( ) { } [ ] are commands otherwise)."""
+    return _SENDKEYS_SPECIAL.sub(r"{\1}", text).replace("\r\n", "\n").replace("\n", "{ENTER}").replace("\t", "{TAB}")
+
+
+@mcp.tool()
+def type_text(text: str, window_title: str = "") -> str:
+    """Type text as if on the keyboard into a window (focused first). window_title: part of its title or app name;
+    empty = the window the user is working in. New lines press Enter."""
+    h, name = _target(window_title)
+    if not h:
+        return name
+    _send_keys(_literal_keys(text))
+    return f"Typed {len(text)} characters into {name}"
+
+
+@mcp.tool()
+def click(x: int, y: int, scale: float = 0.5, button: str = "left", double: bool = False) -> str:
+    """Click a point on the screen. Take a screenshot first and pass the pixel position you see in it, with the scale
+    you took it at (screenshot's default is 0.5). button: left or right."""
+    import win32api
+    import win32con
+    if not 0 < scale <= 4:
+        return "Error: scale must be the screenshot's scale, e.g. 0.5"
+    flags = {"left": (win32con.MOUSEEVENTF_LEFTDOWN, win32con.MOUSEEVENTF_LEFTUP),
+             "right": (win32con.MOUSEEVENTF_RIGHTDOWN, win32con.MOUSEEVENTF_RIGHTUP)}.get(button.lower())
+    if not flags:
+        return "Error: button must be left or right"
+    # screenshot() covers all monitors; its top-left is the virtual screen's origin (negative if a monitor is left of the main one)
+    sx = win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN) + round(x / scale)
+    sy = win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN) + round(y / scale)
+    win32api.SetCursorPos((sx, sy))
+    for _ in range(2 if double else 1):
+        win32api.mouse_event(flags[0], 0, 0)
+        win32api.mouse_event(flags[1], 0, 0)
+    return f"{'Double-clicked' if double else 'Clicked'} {button} at screen ({sx}, {sy})"
 
 
 def _first_mic() -> str:

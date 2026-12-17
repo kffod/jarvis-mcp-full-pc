@@ -19,6 +19,7 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 ## Known limits
 
 - The risky-command check is keyword-based. A disguised command (aliases, encoded commands, scripts written to disk and then run) can slip past it. Hardening ideas are welcome.
+- The keyboard and mouse tools (`press_keys`, `type_text`, `click`) can do anything you could do at the keyboard, and what they type is not checked for risky commands.
 - Whoever can speak to your microphone can talk to Jarvis. Mute it (tray or title bar) when you don't want that.
 - The brain you choose sees your prompts and tool results. Use the local model for anything that must stay on your PC.
 

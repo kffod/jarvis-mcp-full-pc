@@ -22,7 +22,7 @@
 - **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis", barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
 - **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this PC or on another box like a **DGX Spark**. If one brain fails, the next one takes over automatically.
 - **Fits your hardware.** The installer detects your GPUs, VRAM, RAM and microphones and picks a preset (CPU only, 4-6 GB GPU, 8 GB+ GPU). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
-- **Full PC control, with guardrails.** Shell (PowerShell), files, apps, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you **out loud** first, and deletes go to the Recycle Bin.
+- **Full PC control, with guardrails.** Shell (PowerShell), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. Deletes go to the Recycle Bin.
 - **Learns from its mistakes.** Every request is logged on your PC. Failures are flagged automatically (tool errors, refusals, fallbacks, interruptions). 👍/👎 and "that's wrong" turn into lessons that shape later answers, and one click exports **fine-tuning data** (SFT + preference pairs) for your local model.
 - **Also a plain MCP server.** Don't want the app? Point Claude Desktop, Claude Code or any MCP client at `server.py` and your agent gets the same PC tools, plus a voice to talk to you and ask you questions.
 
@@ -113,6 +113,7 @@ For Claude with your subscription, also install [Claude Code](https://docs.anthr
 | "Stop" / "Jarvis" while it talks, or `Ctrl+Alt+V` | Interrupts immediately |
 | "Remember that my projects are in D:\Work" | Saves a lesson that is used in later answers |
 | "That's wrong" | Flags the last answer and asks what it should have done |
+| "Should I close Edge?" (Jarvis asks) | Say yes or no, type it, or click **Yes** / **No** in the app. Silence means no |
 | Type in the window | Same as speaking |
 | Tray icon | Switch brain, mute the mic, open settings, restart, quit |
 
@@ -169,6 +170,9 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `delete_path` | Delete (to the Recycle Bin) | Yes |
 | `move_path` | Move or rename (never overwrites) | |
 | `open_item` | Open apps, files, folders, URLs | |
+| `window` | List, focus, minimize, maximize, restore or close windows | |
+| `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
+| `click` | Click where a screenshot shows something (Claude only: it needs to see the screen) | |
 | `screenshot` | Capture the screen (Claude can see it) | |
 | `get_clipboard`, `set_clipboard` | Clipboard | |
 | `list_processes`, `kill_process` | Processes | Yes, before killing |
@@ -262,7 +266,7 @@ Settings live in `%APPDATA%\Jarvis\config.json`. API keys are **encrypted with W
 
 Jarvis gives an AI control of your computer. Treat it like giving someone your keyboard.
 
-- Destructive actions need a spoken "yes", and deletes go to the Recycle Bin. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
+- Destructive actions need a "yes" (spoken, typed or clicked), and deletes go to the Recycle Bin. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
 - Conversation logs and lessons never leave your PC. Prompts go only to the brain you choose.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

@@ -2,6 +2,18 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.0] - 2026-12-18
+
+Driven by real failure logs from the learning panel.
+
+### Added
+- **Control apps, not just the shell**: `window` (list, focus, minimize, maximize, restore, close), `press_keys` (shortcuts like Ctrl+S, Page Down, Space for the Camera shutter), `type_text`, and `click` at a point seen in a screenshot. Works on scaled (125%/150%) displays.
+- **Yes / No buttons** in the app for risky actions, next to the spoken answer.
+
+### Fixed
+- **Voice confirmations with Claude took 30-45 s and often missed the answer.** Risky tools now ask through Jarvis itself: its own voice, its always-on microphone and the already-loaded speech model, instead of a second recording and a second Whisper model in the tool process. Only speech that starts after the question counts, so Jarvis can't answer itself from the speakers' echo, and the answer no longer starts a new request.
+- **Training data paired tool results with the wrong call** when Claude ran the same tool twice at once (e.g. Chrome's process list recorded under the Edge query). Results are now matched by call id, and Claude's `{"result": ...}` wrapper is removed so exported data looks like what the local model sees.
+
 ## [1.0.1] - 2026-12-18
 
 ### Fixed
@@ -44,5 +56,6 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.1.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.0
 [1.0.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.1
 [1.0.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.0

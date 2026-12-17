@@ -14,9 +14,10 @@ Modes:  python jarvis_engine.py [--config cfg.json] [--data dir]     run (stdin/
         python jarvis_engine.py --selftest [--quick] [--config cfg.json]  offline checks (--quick: no GPU/models)
 Events  {"type": ...}: status{state,text} ready{brain,available} brain{brain,available} transcript{id,text}
                        reply{id,text} reply_end{id,outcome,flags} tool{name} level{v} muted{value}
-                       learning{...} exported{...} progress{step,text,pct} done{ok,error}
-Commands {"cmd": ...}: text{text} interrupt hotkey brain{value} mute{value} feedback{id,rating,correction}
-                       learning delete_lesson{id} add_lesson{text} export quit"""
+                       confirm{id,action} confirm_end{id,value} learning{...} exported{...}
+                       progress{step,text,pct} done{ok,error}
+Commands {"cmd": ...}: text{text} interrupt hotkey brain{value} mute{value} confirm{id,value}
+                       feedback{id,rating,correction} learning delete_lesson{id} add_lesson{text} export quit"""
 import os
 import sys
 
@@ -120,15 +121,21 @@ SPOKEN_STYLE = ("Everything you write is spoken aloud by a text-to-speech voice,
 CLAUDE_PROMPT = (
     "You are Jarvis, a calm, quick-witted voice assistant running on the user's Windows PC. You control the PC through "
     f"the pc-control tools. {SPOKEN_STYLE} Before a slow tool call, say a few words like 'On it.' Never call the speak "
-    "or ask_user tools; just write your reply. Risky actions already ask the user by voice inside the tool. "
-    "If a request is unclear, ask one short question. Follow any notes the user taught you earlier.")
+    "or ask_user tools; just write your reply. Risky actions already ask the user for a yes or no inside the tool. "
+    "To work inside apps use window (list, focus, minimize, maximize, close), press_keys, type_text, and click "
+    "(take a screenshot first to see where). If a request is unclear, ask one short question. "
+    "Follow any notes the user taught you earlier.")
 LOCAL_PROMPT = (
     "You are Jarvis, a helpful voice assistant on the user's Windows PC. You can control the PC with the tools. "
     "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
-    "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, and "
-    f"run_command (PowerShell) for anything else. {SPOKEN_STYLE}")
-# The local model gets the same tools minus voice (the engine speaks) and screenshot (it cannot see images)
-LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools()) if t.name not in ("speak", "ask_user", "screenshot")}
+    "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
+    "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
+    f"and run_command (PowerShell) for anything else. {SPOKEN_STYLE}")
+# The local model gets the same tools minus voice (the engine speaks) and the ones that need eyes (screenshot, click)
+LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools())
+               if t.name not in ("speak", "ask_user", "screenshot", "click")}
+CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
+CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
 
 _emit_lock = threading.Lock()
 
@@ -146,8 +153,9 @@ def emit(kind: str, **fields):
 def write_mcp_config() -> Path:
     """MCP config for the claude CLI, written per machine so no paths are hard-coded."""
     path = DATA_DIR / "mcp.json"
-    path.write_text(json.dumps({"mcpServers": {"pc-control": {"command": sys.executable, "args": [str(HERE / "server.py")]}}}),
-                    encoding="utf-8")
+    path.write_text(json.dumps({"mcpServers": {"pc-control": {
+        "command": sys.executable, "args": [str(HERE / "server.py")],
+        "env": {"JARVIS_CONFIRM_DIR": str(CONFIRM_DIR)}}}}), encoding="utf-8")
     return path
 
 
@@ -296,6 +304,15 @@ class Memory:
         return {"sft": len(sft), "preferences": len(prefs), "failures": len(fails), "dir": str(out)}
 
 
+def unwrap_result(content) -> str:
+    """MCP tool results arrive as '{"result": "..."}'; keep just the text, the way the local model sees tool results."""
+    try:
+        data = json.loads(content)
+    except (TypeError, ValueError):
+        return str(content)
+    return str(data["result"]) if isinstance(data, dict) and set(data) == {"result"} else str(content)
+
+
 class Turn:
     """One request: collects what was said and which tools ran, for the log and for training data."""
 
@@ -309,15 +326,18 @@ class Turn:
         self.replies.append(sentence)
         self.engine.reply(sentence, self.id)
 
-    def tool(self, name: str, args=None):
-        self.tools.append({"name": name, "args": args or {}})
+    def tool(self, name: str, args=None, call_id=None):
+        self.tools.append({"name": name, "args": args or {}, "call_id": call_id})
         self.engine.on_tool(name)
 
-    def result(self, name: str, text: str):
-        for t in reversed(self.tools):
-            if t["name"] == name and "result" not in t:
-                t["result"] = str(text)[:1500]
-                return
+    def result(self, name: str, text: str, call_id=None):
+        """Attach a tool's result to its call: by id when the brain gives one (Claude can run several calls of the
+        same tool at once, and their results can come back in any order), else the oldest open call of that name."""
+        open_calls = [t for t in self.tools if "result" not in t]
+        t = next((t for t in open_calls if call_id and t.get("call_id") == call_id), None) or \
+            next((t for t in open_calls if t["name"] == name and not (call_id and t.get("call_id"))), None)
+        if t:
+            t["result"] = str(text)[:1500]
 
     def failed_attempt(self, brain: str):
         self.attempts.append((brain, " ".join(self.replies), self.tools))
@@ -330,7 +350,8 @@ class Turn:
             flags.append("tool_error")
         if REFUSAL.search(reply):
             flags.append("refusal")
-        rec = {"id": self.id, "ts": self.t0, "brain": brain, "prompt": self.prompt, "reply": reply, "tools": self.tools,
+        tools = [{k: v for k, v in t.items() if k != "call_id"} for t in self.tools]
+        rec = {"id": self.id, "ts": self.t0, "brain": brain, "prompt": self.prompt, "reply": reply, "tools": tools,
                "outcome": outcome, "flags": flags, "latency_s": round(time.time() - self.t0, 2)}
         if self.attempts and outcome == "fallback":
             rec["fallback_from"], rec["rejected_reply"], rec["rejected_tools"] = self.attempts[0]
@@ -348,7 +369,7 @@ def transcribe(audio: np.ndarray) -> str:
 
 
 class Listener(threading.Thread):
-    """Reads the mic continuously; puts each complete utterance (float32 array) on self.utterances."""
+    """Reads the mic continuously; puts each complete utterance on self.utterances as (start time, float32 audio)."""
 
     def __init__(self, engine):
         super().__init__(daemon=True)
@@ -402,7 +423,8 @@ class Listener(threading.Thread):
                     silence = 0 if is_speech else silence + 1
                     if silence >= END_SILENCE_FRAMES or len(speech) > 30 * SR // FRAME:
                         if voiced >= 8:  # at least ~0.25 s of actual speech
-                            self.utterances.put(np.concatenate(speech))
+                            started = time.time() - len(speech) * FRAME / SR
+                            self.utterances.put((started, np.concatenate(speech)))
                         speech, silence, voiced = [], 0, 0
                 elif is_speech:
                     speech, voiced = [*preroll, frame], 1
@@ -600,14 +622,15 @@ class ClaudeBrain:
                     if block.get("type") == "tool_use":
                         stream.flush()  # say "On it." before the tool runs
                         names[block["id"]] = block["name"].split("__")[-1]
-                        turn.tool(names[block["id"]], block.get("input"))
+                        turn.tool(names[block["id"]], block.get("input"), block["id"])
             elif kind == "user":
                 for block in ev["message"].get("content", []):
                     if isinstance(block, dict) and block.get("type") == "tool_result":
                         content = block.get("content")
                         if isinstance(content, list):
                             content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
-                        turn.result(names.get(block.get("tool_use_id"), "?"), str(content))
+                        call_id = block.get("tool_use_id")
+                        turn.result(names.get(call_id, "?"), unwrap_result(content), call_id)
             elif kind == "result":
                 self.session_id = ev.get("session_id") or self.session_id
                 ok = not ev.get("is_error")
@@ -865,6 +888,8 @@ class Engine:
         self.last_turn_id = None
         self.correction_for = None  # after "that's wrong", the next sentence is taken as the correction
         self.available = {}
+        self.pending = None  # the yes/no question a risky tool is waiting on: {id, asked_at, answer, event}
+        self.confirm_lock = threading.Lock()  # one question at a time
 
     # -- state --
     @property
@@ -902,6 +927,10 @@ class Engine:
                 self.speaker = SystemVoice(on_play)
             self.listener = Listener(self)
             self.listener.start()
+            server.confirm_hook = self.confirm  # tools run in-process (local / API brains) ask through Jarvis too
+            CONFIRM_DIR.mkdir(parents=True, exist_ok=True)
+            for f in CONFIRM_DIR.iterdir():  # questions left over from a previous run
+                f.unlink(missing_ok=True)
             self.available = {name: b.available() for name, b in self.brains.items()}
             if not self.available[self.brain] and any(self.available.values()):
                 self.brain = next(n for n, ok in self.available.items() if ok)
@@ -918,9 +947,16 @@ class Engine:
 
     def _watch(self):
         """Brain availability (e.g. Ollama installed later) and voice prompts from the separate MCP server process."""
-        last_av, last_mtime, n = None, 0.0, 0
+        last_av, last_mtime, n, seen = None, 0.0, 0, set()
         while True:
             time.sleep(0.25)
+            try:
+                for ask in CONFIRM_DIR.glob("*.ask"):
+                    if ask.name not in seen:
+                        seen.add(ask.name)
+                        threading.Thread(target=self._answer_file, args=(ask,), daemon=True).start()
+            except OSError:
+                pass
             try:
                 mtime = server.STATUS_FILE.stat().st_mtime
                 if mtime != last_mtime:
@@ -937,6 +973,52 @@ class Engine:
                     self.available, last_av = av, av
                     emit("brain", brain=self.brain, available=av)
 
+    def _answer_file(self, ask: Path):
+        try:
+            action = ask.read_text(encoding="utf-8").strip()
+        except OSError:
+            return
+        ok = self.confirm(action)
+        if ask.exists():  # the tool may have given up waiting
+            tmp = ask.with_suffix(".tmp2")
+            tmp.write_text("yes" if ok else "no", encoding="utf-8")
+            os.replace(tmp, ask.with_suffix(".answer"))
+
+    # -- yes/no questions from risky tools --
+    def confirm(self, action: str) -> bool:
+        """Ask "Should I ...?" out loud and in the app; the next thing said after the question (or a click on Yes / No,
+        or typed yes / no) is the answer. Silence, an unclear answer or an interrupt counts as no."""
+        with self.confirm_lock:
+            gen = self.turn
+            q = {"id": uuid.uuid4().hex[:8], "asked_at": float("inf"), "answer": None, "event": threading.Event()}
+            self.pending = q
+            emit("confirm", id=q["id"], action=action)
+            try:
+                if self.speaker:
+                    self.speaker.say(f"Should I {action}? Say yes or no.")
+                    self.speaker.wait_idle()
+                q["asked_at"] = time.time()  # only speech that starts after this counts (not the echo of the question)
+                self.status("awake", "Say yes or no")
+                q["event"].wait(CONFIRM_SECONDS)
+            finally:
+                self.pending = None
+            ok = q["answer"] is True and gen == self.turn
+            emit("confirm_end", id=q["id"], value=ok)
+            if gen == self.turn:
+                if self.speaker:
+                    self.speaker.say("Okay." if ok else "Okay, I won't." if q["answer"] is False else "I didn't hear a yes, so I left it.")
+                self.status("thinking", "Working...")
+            return ok
+
+    def answer_confirm(self, value, qid=None) -> bool:
+        """Settle the open question (True / False); returns False if there is none (or it is a different one)."""
+        q = self.pending
+        if not q or value is None or (qid and qid != q["id"]):
+            return False
+        q["answer"] = bool(value)
+        q["event"].set()
+        return True
+
     def tool_voice_status(self, kind, text):
         """Spoken yes/no checks inside risky tools: show them in the app like Jarvis's own states."""
         if kind == "speaking":
@@ -949,9 +1031,12 @@ class Engine:
     # -- hearing --
     def _hear_loop(self):
         while True:
-            text = transcribe(self.listener.utterances.get())
+            started, audio = self.listener.utterances.get()
+            text = transcribe(audio)
             log.info("heard: %r (busy=%s)", text, self.busy)
             if not text or self.muted:
+                continue
+            if self.hear_answer(text, started):
                 continue
             wake = WAKE.match(text)
             if self.busy:
@@ -971,11 +1056,31 @@ class Engine:
                 continue
             self.run(command)
 
+    def hear_answer(self, text: str, started: float) -> bool:
+        """While a risky tool waits for a yes or no, speech is its answer, not a new request. Returns True if consumed."""
+        q = self.pending
+        if not q:
+            return False
+        if started < q["asked_at"] and not STOP.search(text):
+            return True  # said while the question was still being asked: the speakers' echo, or talking over it
+        m = WAKE.match(text)
+        answer = server.parse_yes_no(text[m.end():] if m else text)
+        if answer is None and STOP.search(text):
+            answer = False
+        if answer is not None:
+            self.answer_confirm(answer, q["id"])  # the app shows it on the question's card
+        return True
+
     # -- doing --
     def run(self, text: str):
         if not self.ready.is_set():
             self.status("loading", "Still starting up, one moment...")
             return
+        if self.pending:  # typed while a risky tool waits for a yes or no
+            answer = server.parse_yes_no(text)
+            if answer is not None:
+                self.answer_confirm(answer)
+                return
         if self.busy:
             self.interrupt()
         self.awake_until = 0
@@ -1047,6 +1152,7 @@ class Engine:
 
     def interrupt(self):
         self.turn += 1
+        self.answer_confirm(False)  # a tool waiting for a yes or no gets a no
         if self.speaker:
             self.speaker.interrupt()
         if self.active:
@@ -1090,6 +1196,8 @@ def read_commands(engine: Engine):
                 engine.interrupt()
             elif cmd == "hotkey":
                 engine.hotkey()
+            elif cmd == "confirm":
+                engine.answer_confirm(bool(c.get("value")), c.get("id"))
             elif cmd == "brain":
                 engine.set_brain(c.get("value"))
             elif cmd == "mute":
@@ -1295,6 +1403,101 @@ def selftest(quick=False):
     assert turn.replies == ["Memory use is fine.", "Anything else?"], turn.replies
     assert seen == [("Bearer test-key", "user"), ("Bearer test-key", "tool")], seen
     print("  tool call reassembled, tool ran, answer streamed", file=sys.stderr)
+
+    print("tool results: matched to their call even when Claude runs the same tool twice at once", file=sys.stderr)
+    turn = Turn(FakeEngine(), "Close the browser")
+    turn.tool("list_processes", {"name_filter": "chrome"}, "c1")
+    turn.tool("list_processes", {"name_filter": "msedge"}, "c2")
+    turn.result("list_processes", unwrap_result('{"result": "  27428  213 MB  msedge.exe"}'), "c2")  # answered out of order
+    turn.result("list_processes", unwrap_result('{"result": "  13504  193 MB  chrome.exe"}'), "c1")
+    assert [t["result"].split()[-1] for t in turn.tools] == ["chrome.exe", "msedge.exe"], turn.tools
+    turn = Turn(FakeEngine(), "two steps")  # local / API brains: no ids, results come in call order
+    turn.tool("window", {"action": "list"})
+    turn.result("window", "first")
+    turn.tool("window", {"action": "focus"})
+    turn.result("window", "second")
+    assert [t["result"] for t in turn.tools] == ["first", "second"] and unwrap_result("plain") == "plain"
+    assert "call_id" not in json.dumps(turn.record("claude", "ok")["tools"])
+
+    print("app control: window list, key escaping, click checks, local tools", file=sys.stderr)
+    assert server.window("list").startswith("Open windows")
+    assert server.window("explode") .startswith("Unknown action")
+    assert server._literal_keys("a+b {x} 50%\nok") == "a{+}b {{}x{}} 50{%}{ENTER}ok"
+    assert server.click(10, 10, scale=0).startswith("Error") and server.click(10, 10, button="middle").startswith("Error")
+    assert {"window", "press_keys", "type_text"} <= set(LOCAL_TOOLS) and "click" not in LOCAL_TOOLS
+
+    print("confirmations: risky tools ask through Jarvis; answer by voice, typing or the app's buttons", file=sys.stderr)
+    assert server.parse_yes_no("Yes, go ahead") is True and server.parse_yes_no("no, don't") is False
+    assert server.parse_yes_no("yes... actually no") is False and server.parse_yes_no("what was that?") is None
+    eng = Engine()
+    eng.ready.set()
+    saved_wait = CONFIRM_SECONDS
+    globals()["CONFIRM_SECONDS"] = 1.5
+
+    def in_thread(fn, *a):
+        box = {}
+        th = threading.Thread(target=lambda: box.setdefault("v", fn(*a)), daemon=True)
+        th.start()
+        return th, box
+
+    def asked():
+        for _ in range(200):
+            q = eng.pending
+            if q and q["asked_at"] != float("inf"):
+                return q
+            time.sleep(0.02)
+        raise AssertionError("the question was never asked")
+
+    th, box = in_thread(eng.confirm, "close Camera")
+    q = asked()
+    assert eng.hear_answer("Should I close Camera? Say yes or no.", q["asked_at"] - 1) and eng.pending is q  # its own echo
+    assert eng.hear_answer("Jarvis, yes", time.time())
+    th.join(3)
+    assert box["v"] is True
+    th, box = in_thread(eng.confirm, "delete notes.txt")
+    asked()
+    eng.run("no")  # typed in the app
+    th.join(3)
+    assert box["v"] is False
+    th, box = in_thread(eng.confirm, "close Edge")
+    q = asked()
+    eng.answer_confirm(True, "some-other-question")  # a stale button click must not answer this one
+    assert eng.pending is q
+    eng.answer_confirm(True, q["id"])  # the app's Yes button
+    th.join(3)
+    assert box["v"] is True
+    th, box = in_thread(eng.confirm, "shut down")  # nobody answers
+    th.join(5)
+    assert box["v"] is False and eng.pending is None
+    th, box = in_thread(eng.confirm, "format the disk")
+    asked()
+    eng.interrupt()  # Ctrl+Alt+V or "stop"
+    th.join(3)
+    assert box["v"] is False
+
+    cdir, saved_dir = Path(tempfile.mkdtemp()), server.CONFIRM_DIR
+    server.CONFIRM_DIR = str(cdir)  # Claude's tool server is a separate process: it asks through files
+    th, box = in_thread(server._voice_confirm, "close Notepad")
+    for _ in range(200):
+        asks = list(cdir.glob("*.ask"))
+        if asks:
+            break
+        time.sleep(0.02)
+    threading.Thread(target=eng._answer_file, args=(asks[0],), daemon=True).start()
+    q = asked()
+    eng.hear_answer("yeah", time.time())
+    th.join(5)
+    assert box["v"] is True and not list(cdir.iterdir()), list(cdir.iterdir())
+    server.CONFIRM_DIR, server.confirm_hook = saved_dir, eng.confirm  # tools the local / API brains run in-process
+    th, box = in_thread(server._voice_confirm, "kill chrome")
+    asked()
+    eng.hear_answer("nope", time.time())
+    th.join(3)
+    assert box["v"] is False
+    server.confirm_hook = None
+    globals()["CONFIRM_SECONDS"] = saved_wait
+    print("  echo ignored; spoken, typed and clicked answers; silence and interrupts count as no; file and in-process paths",
+          file=sys.stderr)
 
     if not quick and LocalBrain.available():
         print(f"brain: local model {CFG['local_model']} with a tool call", file=sys.stderr)
