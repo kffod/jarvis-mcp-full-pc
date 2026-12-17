@@ -205,7 +205,13 @@ ipcMain.on('prepare', e => {
 });
 ipcMain.handle('install', (e, what) => new Promise(resolve => {
   const cmds = {
-    ollama: ['winget', ['install', '--id', 'Ollama.Ollama', '-e', '--silent', '--accept-source-agreements', '--accept-package-agreements']],
+    // winget if the PC has it, otherwise the official installer straight from ollama.com
+    ollama: ['powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+      'if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Ollama.Ollama -e --silent ' +
+      '--accept-source-agreements --accept-package-agreements --disable-interactivity; exit $LASTEXITCODE }; ' +
+      '$ProgressPreference = "SilentlyContinue"; $f = "$env:TEMP\\OllamaSetup.exe"; "Downloading Ollama..."; ' +
+      'Invoke-WebRequest https://ollama.com/download/OllamaSetup.exe -OutFile $f -UseBasicParsing; ' +
+      '$p = Start-Process $f -ArgumentList "/VERYSILENT /NORESTART" -Wait -PassThru; exit $p.ExitCode']],
     python: [pythonPath(), ['-m', 'pip', 'install', '-r', path.join(__dirname, '..', 'requirements.txt')]],
   };
   if (!cmds[what]) return resolve(-1);

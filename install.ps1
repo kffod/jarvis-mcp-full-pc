@@ -51,7 +51,8 @@ function Unzip($zip, $dest) {
 function Winget($id) {
   # true if winget ran and succeeded; false means "use the direct download instead"
   if (-not (Have winget)) { return $false }
-  winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+  # Out-Host: winget's text must not become part of this function's return value
+  winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
   $ok = $LASTEXITCODE -eq 0
   RefreshPath
   return $ok
@@ -60,7 +61,7 @@ function FindPython {
   # the py launcher finds real installs even when "python" is only the Microsoft Store alias
   try { $p = (& py -3 -c "import sys; print(sys.executable)" 2>$null); if ($LASTEXITCODE -eq 0 -and $p) { return $p.Trim() } } catch { }
   $p = Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "$env:ProgramFiles\Python3*\python.exe" -ErrorAction SilentlyContinue |
-    Sort-Object FullName -Descending | Select-Object -First 1
+    Sort-Object { [int]($_.Directory.Name -replace '\D', '') } -Descending | Select-Object -First 1  # Python312 > Python39
   if ($p) { return $p.FullName }
   return $null
 }
@@ -93,7 +94,7 @@ if ($py) {
 if (-not $py) {
   if (-not (Winget 'Python.Python.3.12') -or -not (FindPython)) {
     $exe = Download 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' 'python-setup.exe'
-    Start-Process $exe -ArgumentList '/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0' -Wait
+    Start-Process $exe -ArgumentList '/quiet InstallAllUsers=0 InstallLauncherAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0' -Wait
     RefreshPath
   }
   $py = FindPython

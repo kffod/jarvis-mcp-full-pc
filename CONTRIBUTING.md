@@ -7,16 +7,16 @@ Thanks for helping. Bug reports, new tools, new providers, docs and platform por
 ```powershell
 git clone https://github.com/<you>/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
-powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch
-cd jarvis-app; npm start
+powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch   # Python env (.venv), models' packages, app runtime
+cd jarvis-app; npm install; npm start                           # needs Node.js (development only)
 ```
 
 Useful engine modes (no app needed):
 
 ```powershell
-python jarvis_engine.py --selftest --quick   # fast checks, no GPU or models needed (this is what CI runs)
-python jarvis_engine.py --selftest           # full: Whisper + neural voice + local model if installed
-python jarvis_engine.py --detect             # hardware report as JSON
+.venv\Scripts\python jarvis_engine.py --selftest --quick   # fast checks, no GPU or models needed (this is what CI runs)
+.venv\Scripts\python jarvis_engine.py --selftest           # full: Whisper + neural voice + local model if installed
+.venv\Scripts\python jarvis_engine.py --detect             # hardware report as JSON
 ```
 
 When run from the app, the engine log is `%APPDATA%\Jarvis\engine.log`.
