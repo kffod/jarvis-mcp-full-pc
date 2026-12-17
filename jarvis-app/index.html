@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="titlebar">
+    <span class="brand"><i></i>JARVIS</span>
+    <div class="seg" id="brainSeg" role="radiogroup" aria-label="Brain">
+      <button type="button" data-brain="claude" role="radio">Claude</button>
+      <button type="button" data-brain="local" role="radio">Local</button>
+      <button type="button" data-brain="api" role="radio">API</button>
+    </div>
+    <span style="flex:1"></span>
+    <button type="button" class="icon-btn ghost" id="micBtn" title="Microphone on/off" aria-label="Microphone on/off" aria-pressed="true">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="micSlash" d="M4 4l16 16" style="display:none"/></svg>
+    </button>
+    <button type="button" class="icon-btn ghost" id="learnBtn" title="Learning: failures, lessons, training data" aria-label="Learning">
+      <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+    </button>
+    <button type="button" class="icon-btn ghost" id="setupBtn" title="Settings and setup" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </div>
+
+  <section class="stage" id="stage" data-state="loading">
+    <div class="orb-wrap" id="orbWrap" role="button" tabindex="0" title="Click (or Ctrl+Alt+V) to talk or interrupt" aria-label="Talk or interrupt">
+      <div class="ring"></div><div class="orb" id="orb"></div>
+    </div>
+    <div class="caption" aria-live="polite"><span class="state" id="stateLabel">Starting up</span><span id="stateText">Loading…</span></div>
+  </section>
+
+  <div class="banner" id="banner" role="alert"></div>
+
+  <main class="chat" id="chat">
+    <div class="empty" id="empty">
+      Say <b>“Jarvis”</b> and ask anything, or type below.<br>
+      <span class="small">Ctrl+Alt+V talks or interrupts · say “remember that …” to teach me · 👎 a reply to correct it</span>
+    </div>
+  </main>
+
+  <form class="composer" id="composer">
+    <input id="input" placeholder="Type a message…" autocomplete="off" aria-label="Message">
+    <button class="primary" id="sendBtn" type="submit">Send</button>
+  </form>
+
+  <aside class="drawer" id="drawer" aria-label="Learning">
+    <header><b>Learning</b><button type="button" class="icon-btn ghost" id="closeDrawer" aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div class="body">
+      <div class="stats" id="stats"></div>
+      <section>
+        <h3>Teach Jarvis</h3>
+        <form class="inline" id="lessonForm"><input id="lessonInput" placeholder="e.g. My projects are in D:\Work"><button type="submit">Add</button></form>
+      </section>
+      <section><h3>Lessons in use</h3><div class="list" id="lessons"></div></section>
+      <section><h3>Needs attention</h3><div class="list" id="failures"></div></section>
+      <section>
+        <h3>Training data</h3>
+        <p class="small muted" style="margin:0 0 8px">Exports good answers (with the tools used) and “this failed, that worked” pairs to fine-tune the local model.</p>
+        <div class="inline"><button type="button" id="exportBtn">Export training data</button><button type="button" class="ghost" id="openData">Open folder</button></div>
+        <p class="small" id="exportInfo"></p>
+      </section>
+    </div>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>

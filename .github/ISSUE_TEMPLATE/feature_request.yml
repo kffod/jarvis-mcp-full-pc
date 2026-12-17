@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a tool, provider, setting or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The task or situation, e.g. "control Spotify by voice" or "use my vLLM server with a custom header".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Jarvis do it?
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself

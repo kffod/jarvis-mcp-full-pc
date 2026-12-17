@@ -1,0 +1,216 @@
+// Main window: shows what the engine is doing, the conversation, feedback buttons and the learning panel.
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const LABEL = { loading: 'Starting up', idle: 'Ready', awake: 'Listening', thinking: 'Working', speaking: 'Speaking', error: 'Problem', muted: 'Microphone off' };
+const THUMB_UP = '<svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 0 1 2.6 1.9L13 9h5.6a2 2 0 0 1 2 2.3l-1.3 7a2 2 0 0 1-2 1.7H7"/></svg>';
+const THUMB_DOWN = '<svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 0 1-2.6-1.9L11 15H5.4a2 2 0 0 1-2-2.3l1.3-7a2 2 0 0 1 2-1.7H17"/></svg>';
+const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not', failed: 'no answer', fallback: 'the other brain had to step in', interrupted: 'interrupted' };
+
+let current = null;            // the Jarvis bubble being written: { id, el, text, chips }
+let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
+
+// ---------- status & orb ----------
+function setStatus(s, text) {
+  state = s;
+  $('stage').dataset.state = s;
+  $('stateLabel').textContent = LABEL[s] || s;
+  $('stateText').textContent = text || '';
+  const busy = s === 'thinking' || s === 'speaking';
+  $('sendBtn').textContent = busy && !$('input').value.trim() ? 'Stop' : 'Send';
+  if (s !== 'awake' && s !== 'idle') $('orb').style.setProperty('--level', 0);
+}
+function setBrain(b, available) {
+  if (b) brain = b;
+  if (available) avail = available;
+  for (const btn of $('brainSeg').querySelectorAll('button')) {
+    const name = btn.dataset.brain, on = name === brain;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-checked', on);
+    btn.disabled = avail[name] === false && !on;
+    btn.title = avail[name] === false ? {
+      claude: 'Claude Code not found or no API key (Settings)',
+      local: 'Local model not installed, turned off, or its server is unreachable (Settings)',
+      api: 'No API provider set up (Settings)',
+    }[name] : '';
+  }
+}
+function setMuted(m) {
+  muted = m;
+  $('micBtn').setAttribute('aria-pressed', !m);
+  $('micBtn').classList.toggle('on', !m);
+  $('micSlash').style.display = m ? '' : 'none';
+}
+function banner(html) {
+  const b = $('banner');
+  b.style.display = html ? 'block' : 'none';
+  b.innerHTML = html || '';
+}
+
+// ---------- chat ----------
+function scrollDown() { $('chat').scrollTop = $('chat').scrollHeight; }
+function add(node) { $('empty')?.remove(); $('chat').append(node); scrollDown(); return node; }
+function addUser(text) { add(el('div', 'msg user', text)); }
+function bubble(id) {
+  // tool chips can arrive before the reply's first sentence: that bubble (no id yet) belongs to this reply
+  if (current && (current.id === id || current.id == null)) { current.id ??= id; return current; }
+  const node = el('div', 'msg jarvis');
+  const text = el('div', null, '');
+  const chips = el('div', 'chips');
+  node.append(text, chips);
+  add(node);
+  current = { id, el: node, text, chips };
+  return current;
+}
+function addReply(id, sentence) {
+  const b = bubble(id);
+  b.text.textContent += (b.text.textContent ? ' ' : '') + sentence;
+  scrollDown();
+}
+function addTool(name) {
+  if (!current) bubble(null);
+  current.chips.append(el('span', 'chip', name.replace(/_/g, ' ')));
+}
+function endReply(id, outcome, flags = []) {
+  if (!current || (id && current.id && current.id !== id)) return;
+  const b = current;
+  current = null;
+  if (!b.id || !b.text.textContent) return;
+  const problems = [...flags, ...(outcome && outcome !== 'ok' ? [outcome] : [])];
+  if (problems.length) b.el.append(el('div', 'flag', `Logged for learning: ${problems.map(p => FLAG_TEXT[p] || p).join(', ')}`));
+  b.el.append(rateBar(b.id));
+  scrollDown();
+}
+function rateBar(id) {
+  const bar = el('div', 'rate');
+  const up = el('button'), down = el('button');
+  up.type = down.type = 'button';
+  up.innerHTML = THUMB_UP; up.title = 'Good answer'; up.setAttribute('aria-label', 'Good answer');
+  down.innerHTML = THUMB_DOWN; down.title = 'Wrong: teach Jarvis'; down.setAttribute('aria-label', 'Wrong answer');
+  up.onclick = () => {
+    window.jarvis.send({ cmd: 'feedback', id, rating: 1 });
+    up.classList.add('on'); down.classList.remove('on'); bar.classList.add('set');
+  };
+  down.onclick = () => {
+    window.jarvis.send({ cmd: 'feedback', id, rating: -1 });
+    down.classList.add('on'); up.classList.remove('on'); bar.classList.add('set');
+    if (bar.nextSibling) return;
+    const form = el('form', 'fix');
+    const input = el('input');
+    input.placeholder = 'What should I have done?';
+    const save = el('button', null, 'Teach');
+    form.append(input, save);
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      window.jarvis.send({ cmd: 'feedback', id, rating: -1, correction: input.value.trim() });
+      form.replaceWith(el('div', 'flag', `Lesson saved: ${input.value.trim()}`));
+    };
+    bar.after(form);
+    input.focus();
+  };
+  bar.append(up, down);
+  return bar;
+}
+
+// ---------- learning drawer ----------
+function renderLearning(ev) {
+  dataDir = ev.dir;
+  const s = ev.stats;
+  $('stats').replaceChildren(...[['Requests', s.turns], ['Failed', s.failed], ['Downvoted', s.downvoted], ['Lessons', s.lessons]]
+    .map(([label, n]) => { const d = el('div', 'stat'); d.append(el('b', null, n), label); return d; }));
+  $('lessons').replaceChildren(...(ev.lessons.length ? ev.lessons.map(l => {
+    const item = el('div', 'item');
+    const row = el('div', 'row');
+    const del = el('button', 'ghost small', 'Remove');
+    del.type = 'button';
+    del.onclick = () => window.jarvis.send({ cmd: 'delete_lesson', id: l.id });
+    row.append(el('span', null, l.text), del);
+    item.append(row);
+    if (l.prompt) item.append(el('span', 'small dim', `From: “${l.prompt}”`));
+    return item;
+  }) : [el('p', 'small dim', 'Nothing yet. Say “Jarvis, remember that …”, add one above, or 👎 a reply.')]));
+  $('failures').replaceChildren(...(ev.failures.length ? ev.failures.map(f => {
+    const item = el('div', 'item');
+    const row = el('div', 'row');
+    row.append(el('span', 'q', f.prompt));
+    const tags = el('span', 'inline');
+    for (const t of [...(f.flags || []), ...(f.outcome !== 'ok' ? [f.outcome] : []), ...(f.rating < 0 ? ['downvoted'] : [])])
+      tags.append(el('span', t === 'failed' || t === 'downvoted' ? 'tag red' : 'tag', FLAG_TEXT[t] || t));
+    row.append(tags);
+    item.append(row, el('span', 'a', f.reply || '(no reply)'));
+    if (f.correction) item.append(el('span', 'small ok', `Lesson: ${f.correction}`));
+    else {
+      const form = el('form', 'inline');
+      const input = el('input');
+      input.placeholder = 'What should it have done?';
+      const btn = el('button', null, 'Teach');
+      form.append(input, btn);
+      form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) window.jarvis.send({ cmd: 'feedback', id: f.id, rating: -1, correction: input.value.trim() }); };
+      item.append(form);
+    }
+    return item;
+  }) : [el('p', 'small dim', 'No failures logged. Anything that errors, gets interrupted or downvoted shows up here.')]));
+}
+$('learnBtn').onclick = () => {
+  const open = !$('drawer').classList.contains('open');
+  $('drawer').classList.toggle('open', open);
+  if (open) window.jarvis.send({ cmd: 'learning' });
+};
+$('closeDrawer').onclick = () => $('drawer').classList.remove('open');
+$('lessonForm').onsubmit = e => {
+  e.preventDefault();
+  const text = $('lessonInput').value.trim();
+  if (text) { window.jarvis.send({ cmd: 'add_lesson', text }); $('lessonInput').value = ''; }
+};
+$('exportBtn').onclick = () => { $('exportInfo').textContent = 'Exporting…'; window.jarvis.send({ cmd: 'export' }); };
+$('openData').onclick = () => dataDir && window.jarvis.openPath(dataDir);
+
+// ---------- controls ----------
+$('brainSeg').onclick = e => {
+  const b = e.target.closest('button');
+  if (b && !b.disabled && b.dataset.brain !== brain) window.jarvis.send({ cmd: 'brain', value: b.dataset.brain });
+};
+$('micBtn').onclick = () => window.jarvis.send({ cmd: 'mute', value: !muted });
+$('setupBtn').onclick = () => window.jarvis.openSetup();
+$('orbWrap').onclick = () => window.jarvis.send({ cmd: 'hotkey' });
+$('orbWrap').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.jarvis.send({ cmd: 'hotkey' }); } };
+$('input').oninput = () => setStatus(state, $('stateText').textContent);
+$('composer').onsubmit = e => {
+  e.preventDefault();
+  const text = $('input').value.trim();
+  if (!text) { if (state === 'thinking' || state === 'speaking') window.jarvis.send({ cmd: 'interrupt' }); return; }
+  window.jarvis.send({ cmd: 'text', text });
+  $('input').value = '';
+};
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('drawer').classList.remove('open'); });
+
+// ---------- engine events ----------
+window.jarvis.on(ev => {
+  switch (ev.type) {
+    case 'status': setStatus(ev.state, ev.text); if (ev.state !== 'error') banner(''); break;
+    case 'level': if (state === 'awake' || state === 'idle') $('orb').style.setProperty('--level', ev.v); break;
+    case 'ready': setBrain(ev.brain, ev.available); banner(''); break;
+    case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
+    case 'muted': setMuted(ev.value); break;
+    case 'transcript': if (current) endReply(current.id); addUser(ev.text); break;
+    case 'reply': addReply(ev.id, ev.text); break;
+    case 'tool': addTool(ev.name); break;
+    case 'reply_end': endReply(ev.id, ev.outcome, ev.flags); break;
+    case 'learning': renderLearning(ev); break;
+    case 'exported':
+      dataDir = ev.dir.replace(/[\\/]training$/, '');
+      $('exportInfo').textContent = `Saved ${ev.sft} training examples, ${ev.preferences} preference pairs and ${ev.failures} failures to ${ev.dir}`;
+      break;
+    case 'engine_exit':
+      setStatus('error', 'The engine stopped.');
+      banner(`Jarvis's engine stopped (code ${ev.code}). <button type="button" id="restartBtn">Restart</button>`);
+      $('restartBtn').onclick = () => { banner(''); setStatus('loading', 'Restarting…'); window.jarvis.send({ cmd: 'restart' }); };
+      break;
+  }
+});
+
+window.jarvis.invoke('state').then(s => {
+  if (s.ready) setBrain(s.brain, s.ready.available);
+  if (s.status) setStatus(s.status.state, s.status.text);
+  setMuted(!!s.muted);
+});

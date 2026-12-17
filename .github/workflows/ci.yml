@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # Core packages only: the quick self-test needs no GPU, speech models or Ollama
+      - name: Install core packages
+        run: python -m pip install mcp psutil pillow pywin32 numpy soundfile requests
+
+      - name: Compile
+        run: python -m py_compile server.py jarvis_engine.py
+
+      - name: Self-test (quick)
+        run: python jarvis_engine.py --selftest --quick --data "${{ runner.temp }}\jarvis"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check app scripts
+        run: |
+          foreach ($f in Get-ChildItem jarvis-app -Filter *.js) {
+            node --check $f.FullName
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
+      - name: Check installer syntax
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; exit 1 }

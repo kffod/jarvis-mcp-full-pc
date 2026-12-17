@@ -1,0 +1,39 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please remove personal information (names, paths, API keys) from anything you paste.
+        Security problems: use the Security tab's private report instead of an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you said or did, what you expected, and what Jarvis did instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: brain
+    attributes:
+      label: Brain
+      options: [Claude (subscription), Claude (API key), Local model (Ollama on this PC), Local model (remote Ollama), API / own server, Not brain related]
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware and preset
+      placeholder: e.g. RTX 3060 12 GB, 32 GB RAM, Performance preset
+  - type: input
+    id: versions
+    attributes:
+      label: Windows, Python and Jarvis versions
+      placeholder: e.g. Windows 11 24H2, Python 3.12.7, Jarvis 1.0.0
+  - type: textarea
+    id: log
+    attributes:
+      label: Engine log
+      description: The last lines of %APPDATA%\Jarvis\engine.log around the problem.
+      render: text

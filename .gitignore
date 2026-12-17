@@ -1,0 +1,22 @@
+# dependencies and builds
+node_modules/
+dist/
+out/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# personal data: never commit (config, encrypted keys, conversation logs, lessons, training exports)
+config.json
+data/
+*.key
+*.log
+mcp.json
+
+# local tooling
+.impeccable/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

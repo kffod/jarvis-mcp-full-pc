@@ -1,0 +1,13 @@
+# Jarvis engine + pc-control MCP server (Python 3.10+ on Windows). install.ps1 does all of this for you.
+# For GPU speed install the CUDA build of torch first, e.g.:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+mcp
+psutil
+pillow
+pywin32
+numpy
+soundfile
+requests
+faster-whisper
+coqui-tts
+huggingface_hub

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Jarvis setup</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="titlebar"><span class="brand"><i></i>JARVIS SETUP</span></div>
+  <main class="setup" id="setup">
+    <div class="steps" id="steps"></div>
+    <div id="page"><p class="muted">Checking this PC…</p></div>
+  </main>
+  <div class="footer">
+    <button type="button" class="ghost" id="back">Back</button>
+    <span class="small muted" id="stepName"></span>
+    <button type="button" class="primary" id="next">Next</button>
+  </div>
+  <script src="setup.js"></script>
+</body>
+</html>

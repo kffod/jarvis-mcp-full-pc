@@ -1,0 +1,29 @@
+name: Release
+
+# Push a tag like v1.2.0 to publish a GitHub release; its notes come from that version's section in CHANGELOG.md
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="[$ver]" 'index($0, "## ") == 1 { p = index($0, v) > 0; next } /^\[[0-9]/ { next } p' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See [CHANGELOG.md](CHANGELOG.md)." > notes.md
+          printf '\n## Install\n\n```powershell\ngit clone https://github.com/%s.git\ncd %s\npowershell -ExecutionPolicy Bypass -File install.ps1\n```\n' \
+            "$GITHUB_REPOSITORY" "${GITHUB_REPOSITORY#*/}" >> notes.md
+          cat notes.md
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "Jarvis $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
