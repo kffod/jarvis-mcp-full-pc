@@ -19,8 +19,8 @@ jobs:
           ver="${GITHUB_REF_NAME#v}"
           awk -v v="[$ver]" 'index($0, "## ") == 1 { p = index($0, v) > 0; next } /^\[[0-9]/ { next } p' CHANGELOG.md > notes.md
           test -s notes.md || echo "See [CHANGELOG.md](CHANGELOG.md)." > notes.md
-          printf '\n## Install\n\n```powershell\ngit clone https://github.com/%s.git\ncd %s\npowershell -ExecutionPolicy Bypass -File install.ps1\n```\n' \
-            "$GITHUB_REPOSITORY" "${GITHUB_REPOSITORY#*/}" >> notes.md
+          printf '\n## Install\n\nOn any Windows 10/11 PC, nothing needed first. In PowerShell:\n\n```powershell\nirm https://raw.githubusercontent.com/%s/main/install.ps1 | iex\n```\n' \
+            "$GITHUB_REPOSITORY" >> notes.md
           cat notes.md
 
       - name: Create release

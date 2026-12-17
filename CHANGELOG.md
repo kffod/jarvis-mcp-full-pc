@@ -8,6 +8,8 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - Fresh installs failed to start: the MCP Python SDK 2.x renamed `FastMCP`. `requirements.txt` now pins `mcp>=1.2,<2`.
 
 ### Changed
+- **One-line install on a brand-new PC**: `irm .../install.ps1 | iex` downloads Jarvis without Git, installs Python, ffmpeg and the Visual C++ runtime (winget, or direct downloads if winget is missing), and no longer needs Node.js: the app runtime is downloaded directly.
+- Jarvis gets its own Python environment (`.venv`), and a Start menu entry.
 - CI uses current GitHub Actions versions.
 
 ## [1.0.0] - 2026-12-18

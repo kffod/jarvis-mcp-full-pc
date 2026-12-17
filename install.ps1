@@ -1,97 +1,181 @@
 <#
 .SYNOPSIS
-  One-step installer for Jarvis on Windows 10/11.
+  One-step installer for Jarvis on Windows 10/11. Works on a brand-new PC: nothing needs to be installed first.
 
 .DESCRIPTION
-  Installs what is missing (Python, ffmpeg, Node.js, optionally Ollama) with winget, installs PyTorch for your
-  hardware (CUDA if an NVIDIA GPU is found, otherwise CPU), the Python packages and the desktop app, runs a quick
-  self-test and starts Jarvis. The app's setup wizard then picks the GPU, models and AI provider.
+  Paste into PowerShell (Start menu -> type "PowerShell" -> Enter):
 
-.EXAMPLE
-  powershell -ExecutionPolicy Bypass -File install.ps1
-  powershell -ExecutionPolicy Bypass -File install.ps1 -WithOllama      # also install Ollama for local models
-  powershell -ExecutionPolicy Bypass -File install.ps1 -Cpu             # no NVIDIA GPU / force CPU PyTorch
+      irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1 | iex
+
+  It downloads Jarvis (no git needed), installs what is missing (Python, ffmpeg, the Visual C++ runtime,
+  optionally Ollama) with winget or, if winget isn't available, straight from the official sites. It then sets up
+  a private Python environment with PyTorch for your hardware (CUDA if an NVIDIA GPU is found, otherwise CPU),
+  downloads the desktop app, runs a self-test, adds Jarvis to the Start menu and opens the setup wizard.
+
+  Options (from the web):  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -WithOllama
+  Options (from a clone):  powershell -ExecutionPolicy Bypass -File install.ps1 -WithOllama
 #>
 param(
   [switch]$Cpu,        # install CPU PyTorch even if an NVIDIA GPU is present
   [switch]$WithOllama, # install Ollama (local models on this PC)
-  [switch]$NoLaunch    # don't start the app at the end
+  [switch]$NoLaunch,   # don't start the app at the end
+  [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Jarvis') # where to put Jarvis when run from the web
 )
 $ErrorActionPreference = 'Stop'
-$root = $PSScriptRoot
+$ProgressPreference = 'SilentlyContinue' # the progress bar makes downloads in Windows PowerShell 5.1 many times slower
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$Repo = 'kffod/jarvis-mcp-full-pc'
 
+# ---------- helpers ----------
 function Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
 function Have($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 function Check($what) { if ($LASTEXITCODE) { throw "$what failed (exit code $LASTEXITCODE)" } }
 function RefreshPath {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
-function WingetInstall($id) {
-  if (-not (Have winget)) { throw "winget is not available. Install '$id' manually, then run this script again." }
-  winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+function AddUserPath($dir) {
+  $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (($user -split ';') -notcontains $dir) { [Environment]::SetEnvironmentVariable('Path', "$user;$dir".TrimStart(';'), 'User') }
   RefreshPath
 }
+function Download($url, $name) {
+  $out = Join-Path $env:TEMP $name
+  Write-Host "Downloading $url"
+  Invoke-WebRequest $url -OutFile $out -UseBasicParsing
+  return $out
+}
+function Unzip($zip, $dest) {
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  if (Have tar.exe) { tar.exe -xf $zip -C $dest; Check 'unzip' } else { Expand-Archive $zip $dest -Force }
+}
+function Winget($id) {
+  # true if winget ran and succeeded; false means "use the direct download instead"
+  if (-not (Have winget)) { return $false }
+  winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+  $ok = $LASTEXITCODE -eq 0
+  RefreshPath
+  return $ok
+}
 function FindPython {
-  # the py launcher finds the real interpreter even when "python" is only the Microsoft Store alias
+  # the py launcher finds real installs even when "python" is only the Microsoft Store alias
   try { $p = (& py -3 -c "import sys; print(sys.executable)" 2>$null); if ($LASTEXITCODE -eq 0 -and $p) { return $p.Trim() } } catch { }
+  $p = Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "$env:ProgramFiles\Python3*\python.exe" -ErrorAction SilentlyContinue |
+    Sort-Object FullName -Descending | Select-Object -First 1
+  if ($p) { return $p.FullName }
   return $null
 }
 
+# ---------- get Jarvis itself ----------
+$root = $PSScriptRoot
+if (-not $root -or -not (Test-Path (Join-Path $root 'jarvis_engine.py'))) {
+  Step "Downloading Jarvis to $InstallDir"
+  $ref = 'refs/heads/main'
+  try { $ref = 'refs/tags/' + (Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing).tag_name } catch { }
+  $zip = Download "https://github.com/$Repo/archive/$ref.zip" 'jarvis-src.zip'
+  $tmp = Join-Path $env:TEMP "jarvis-src-$(Get-Random)"
+  Unzip $zip $tmp
+  $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
+  New-Item -ItemType Directory -Force $InstallDir | Out-Null
+  Copy-Item (Join-Path $src.FullName '*') $InstallDir -Recurse -Force # an update keeps the Python env and app runtime
+  Remove-Item $zip, $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  $root = $InstallDir
+}
+$app = Join-Path $root 'jarvis-app'
+Write-Host "Jarvis folder: $root"
+
+# ---------- system parts ----------
 Step 'Python 3'
 $py = FindPython
-if (-not $py) { WingetInstall 'Python.Python.3.12'; $py = FindPython }
-if (-not $py) { throw 'Python was installed but cannot be found yet. Open a new PowerShell window and run this script again.' }
-$ver = & $py -c "import sys; print('%d.%d' % sys.version_info[:2])"
-if ([version]$ver -lt [version]'3.10') { throw "Python $ver found at $py; Jarvis needs 3.10 or newer." }
-Write-Host "Using Python $ver at $py"
+if ($py) {
+  $ver = & $py -c "import sys; print('%d.%d' % sys.version_info[:2])"
+  if ([version]$ver -lt [version]'3.10') { Write-Host "Python $ver is too old; installing 3.12 next to it"; $py = $null }
+}
+if (-not $py) {
+  if (-not (Winget 'Python.Python.3.12') -or -not (FindPython)) {
+    $exe = Download 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' 'python-setup.exe'
+    Start-Process $exe -ArgumentList '/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0' -Wait
+    RefreshPath
+  }
+  $py = FindPython
+  if (-not $py) { throw 'Python was installed but cannot be found yet. Open a new PowerShell window and run the installer again.' }
+}
+Write-Host "Using $py"
+
+Step 'Microsoft Visual C++ runtime (needed by PyTorch)'
+if ((Test-Path "$env:WINDIR\System32\msvcp140.dll") -and (Test-Path "$env:WINDIR\System32\vcruntime140_1.dll")) { Write-Host 'Already installed' }
+elseif (-not (Winget 'Microsoft.VCRedist.2015+.x64')) {
+  $exe = Download 'https://aka.ms/vs/17/release/vc_redist.x64.exe' 'vc_redist.x64.exe'
+  Start-Process $exe -ArgumentList '/install /quiet /norestart' -Wait  # asks for administrator permission
+}
 
 Step 'ffmpeg (microphone capture)'
-if (Have ffmpeg) { Write-Host 'Already installed' } else { WingetInstall 'Gyan.FFmpeg' }
-
-Step 'Node.js (desktop app)'
-if (Have npm) { Write-Host 'Already installed' } else { WingetInstall 'OpenJS.NodeJS.LTS' }
-
-Step 'PyTorch'
-$gpu = (-not $Cpu) -and (Have nvidia-smi)
-$index = if ($gpu) { 'https://download.pytorch.org/whl/cu126' } else { 'https://download.pytorch.org/whl/cpu' }
-Write-Host ($(if ($gpu) { 'NVIDIA GPU found: installing CUDA build' } else { 'Installing CPU build' }))
-& $py -m pip install --upgrade pip; Check 'pip upgrade'
-& $py -m pip install torch torchaudio --index-url $index; Check 'PyTorch install'
-
-Step 'Python packages (speech recognition, neural voice, MCP server)'
-& $py -m pip install -r "$root\requirements.txt"; Check 'pip install'
-
-Step 'Desktop app (Electron)'
-Push-Location "$root\jarvis-app"
-try {
-  npm install --no-audit --no-fund; Check 'npm install'
-  $exe = 'node_modules\electron\dist\electron.exe'
-  if (-not (Test-Path $exe)) { node node_modules\electron\install.js }
-  if (-not (Test-Path $exe)) {
-    # Electron's own unzip can fail on new Node versions; unpack the downloaded zip with Windows' tar instead
-    $ev = (Get-Content node_modules\electron\package.json -Raw | ConvertFrom-Json).version
-    $zip = Get-ChildItem "$env:LOCALAPPDATA\electron\Cache" -Recurse -Filter "electron-v$ev-win32-x64.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $zip) { throw 'Electron did not download. Delete jarvis-app\node_modules and run this script again.' }
-    Remove-Item node_modules\electron\dist -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory node_modules\electron\dist | Out-Null
-    tar -xf $zip.FullName -C node_modules\electron\dist; Check 'Electron unzip'
-    Set-Content node_modules\electron\path.txt 'electron.exe' -NoNewline -Encoding ascii
-  }
-} finally { Pop-Location }
+if (Have ffmpeg) { Write-Host 'Already installed' }
+elseif (-not (Winget 'Gyan.FFmpeg') -or -not (Have ffmpeg)) {
+  $zip = Download 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' 'ffmpeg.zip'
+  $dest = Join-Path $env:LOCALAPPDATA 'Programs\ffmpeg'
+  Unzip $zip $dest
+  AddUserPath (Get-ChildItem $dest -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+  Remove-Item $zip -Force
+}
 
 if ($WithOllama) {
   Step 'Ollama (local models)'
-  if (Have ollama) { Write-Host 'Already installed' } else { WingetInstall 'Ollama.Ollama' }
+  if (Have ollama) { Write-Host 'Already installed' }
+  elseif (-not (Winget 'Ollama.Ollama')) {
+    $exe = Download 'https://ollama.com/download/OllamaSetup.exe' 'OllamaSetup.exe'
+    Start-Process $exe -ArgumentList '/VERYSILENT /NORESTART' -Wait
+    RefreshPath
+  }
+}
+
+# ---------- Python environment ----------
+Step 'Python environment (private to Jarvis)'
+$venv = Join-Path $root '.venv'
+$vpy = Join-Path $venv 'Scripts\python.exe'
+if (-not (Test-Path $vpy)) { & $py -m venv $venv; Check 'Creating the Python environment' }
+& $vpy -m pip install --upgrade pip --quiet; Check 'pip upgrade'
+
+Step 'PyTorch (about 2.5 GB with CUDA; this takes a while)'
+$gpu = (-not $Cpu) -and (Have nvidia-smi)
+$index = if ($gpu) { 'https://download.pytorch.org/whl/cu126' } else { 'https://download.pytorch.org/whl/cpu' }
+Write-Host ($(if ($gpu) { 'NVIDIA GPU found: CUDA build' } else { 'CPU build' }))
+& $vpy -m pip install torch torchaudio --index-url $index; Check 'PyTorch install'
+
+Step 'Python packages (speech recognition, neural voice, MCP server)'
+& $vpy -m pip install -r (Join-Path $root 'requirements.txt'); Check 'pip install'
+
+# ---------- desktop app ----------
+Step 'Desktop app (Electron)'
+# regex, not ConvertFrom-Json: Windows PowerShell 5.1 can't read the lockfile's empty-string key
+if ((Get-Content (Join-Path $app 'package-lock.json') -Raw) -notmatch '"node_modules/electron":\s*\{\s*"version":\s*"([^"]+)"') { throw 'Electron version not found in package-lock.json' }
+$ev = $Matches[1]
+$dist = Join-Path $app 'node_modules\electron\dist'
+$exe = Join-Path $dist 'electron.exe'
+$have = if (Test-Path "$dist\version") { (Get-Content "$dist\version" -Raw).Trim().TrimStart('v') } else { '' }
+if ((Test-Path $exe) -and $have -eq $ev) { Write-Host "Electron $ev already installed" }
+else {
+  # the app has no npm dependencies besides Electron itself, so no Node.js is needed: fetch the official build
+  $zip = Download "https://github.com/electron/electron/releases/download/v$ev/electron-v$ev-win32-x64.zip" 'electron.zip'
+  Remove-Item $dist -Recurse -Force -ErrorAction SilentlyContinue
+  Unzip $zip $dist
+  Set-Content (Join-Path $app 'node_modules\electron\path.txt') 'electron.exe' -NoNewline -Encoding ascii
+  Remove-Item $zip -Force
 }
 
 Step 'Self-test'
-& $py "$root\jarvis_engine.py" --selftest --quick --data "$env:TEMP\jarvis-selftest"; Check 'Self-test'
+& $vpy (Join-Path $root 'jarvis_engine.py') --selftest --quick --data (Join-Path $env:TEMP 'jarvis-selftest'); Check 'Self-test'
 
-Write-Host "`nJarvis is installed." -ForegroundColor Green
+# Start menu entry, so Jarvis can be found even before the setup wizard makes a desktop shortcut
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Jarvis.lnk'))
+$lnk.TargetPath = $exe
+$lnk.Arguments = "`"$app`""
+$lnk.IconLocation = Join-Path $app 'icon.ico'
+$lnk.Description = 'Jarvis voice assistant'
+$lnk.Save()
+
+Write-Host "`nJarvis is installed in $root" -ForegroundColor Green
+Write-Host 'Start it any time from the Start menu: Jarvis. The setup wizard picks your GPU, models and AI provider.'
 if (-not (Have claude)) {
-  Write-Host 'Optional: to use Claude with your subscription, install Claude Code (npm install -g @anthropic-ai/claude-code) and sign in by running "claude" once.'
+  Write-Host 'Optional: to use Claude with your subscription, install Claude Code (https://docs.anthropic.com/en/docs/claude-code) and sign in once.'
 }
-Write-Host 'The setup wizard picks your GPU, models and AI provider, and creates a desktop shortcut.'
-if (-not $NoLaunch) {
-  Start-Process "$root\jarvis-app\node_modules\electron\dist\electron.exe" -ArgumentList "`"$root\jarvis-app`""
-}
+if (-not $NoLaunch) { Start-Process $exe -ArgumentList "`"$app`"" }

@@ -41,6 +41,8 @@ function pythonPath() {
   const c = config();
   if (c && c.python && fs.existsSync(c.python)) return c.python;
   if (process.env.JARVIS_PYTHON) return process.env.JARVIS_PYTHON;
+  const venv = path.join(__dirname, '..', '.venv', 'Scripts', 'python.exe'); // made by install.ps1
+  if (fs.existsSync(venv)) return venv;
   try { // the py launcher knows the real interpreter even when "python" is only the Store alias
     return execFileSync('py', ['-3', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', windowsHide: true }).trim();
   } catch { return 'python'; }

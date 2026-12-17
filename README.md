@@ -52,15 +52,33 @@
 
 ## Quick start
 
-**Needs:** Windows 10 or 11. An NVIDIA GPU is optional (everything also runs on the CPU).
+**Works on a brand-new PC.** Windows 10 or 11, nothing else needed: no Git, Python or Node.js. An NVIDIA GPU is optional (everything also runs on the CPU). Plan for about 8 GB of disk space for the models.
+
+Open **PowerShell** (Start menu → type `PowerShell` → Enter), paste this and press Enter:
 
 ```powershell
-git clone https://github.com/kffod/jarvis-mcp-full-pc.git
-cd jarvis-mcp-full-pc
-powershell -ExecutionPolicy Bypass -File install.ps1            # add -WithOllama for local models, -Cpu to skip CUDA
+irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1 | iex
 ```
 
-`install.ps1` installs whatever is missing (Python 3.10+, ffmpeg, Node.js, optionally Ollama), the right PyTorch build for your GPU, the Python packages and the desktop app, runs a self-test and opens Jarvis. The **setup wizard** then walks you through five steps:
+That's it. The installer:
+
+1. Downloads Jarvis to `%LOCALAPPDATA%\Programs\Jarvis` (no Git needed).
+2. Installs what's missing: Python, ffmpeg and the Visual C++ runtime, with `winget` or straight from the official sites if `winget` isn't there.
+3. Creates a private Python environment with PyTorch for your hardware (CUDA build if it finds an NVIDIA GPU) and the speech, voice and MCP packages.
+4. Downloads the desktop app, runs a self-test, adds **Jarvis** to the Start menu and opens the setup wizard.
+
+Options: add local models with Ollama, or force the CPU build:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -WithOllama
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.ps1))) -Cpu
+```
+
+Running the same command again updates Jarvis to the latest release and keeps your settings.
+
+**Open Jarvis later:** Start menu → **Jarvis**, or the desktop shortcut. Closing the window keeps it running in the tray (click the tray icon to bring it back); **Quit Jarvis** in the tray menu exits it.
+
+The **setup wizard** then walks you through five steps:
 
 | Step | What you choose |
 |---|---|
@@ -71,20 +89,18 @@ powershell -ExecutionPolicy Bypass -File install.ps1            # add -WithOllam
 | 5. Install | Downloads the models your choices need, with progress. Desktop shortcut, start with Windows |
 
 <details>
-<summary><b>Manual install</b> (if you'd rather not run the script)</summary>
+<summary><b>From a Git clone</b> (for developers)</summary>
 
 ```powershell
-winget install Python.Python.3.12      # skip what you already have
-winget install Gyan.FFmpeg
-winget install OpenJS.NodeJS.LTS
-py -3 -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126   # or /whl/cpu
-py -3 -m pip install -r requirements.txt
+git clone https://github.com/kffod/jarvis-mcp-full-pc.git
+cd jarvis-mcp-full-pc
+powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch   # same installer, uses this folder
 cd jarvis-app
-npm install
+npm install       # needs Node.js; only for development
 npm start
 ```
 
-For Claude with your subscription, also install Claude Code (`npm install -g @anthropic-ai/claude-code`) and run `claude` once to sign in.
+For Claude with your subscription, also install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and sign in once.
 </details>
 
 ## Talking to Jarvis
@@ -182,15 +198,21 @@ A typical loop: use Claude or a big server model day to day, export, fine-tune a
 {
   "mcpServers": {
     "pc-control": {
-      "command": "C:\\Path\\To\\python.exe",
-      "args": ["C:\\Path\\To\\jarvis-mcp-full-pc\\server.py"],
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\Jarvis\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\Users\\YOU\\AppData\\Local\\Programs\\Jarvis\\server.py"],
       "env": { "PC_MIC": "Headset Microphone (Realtek(R) Audio)" }
     }
   }
 }
 ```
 
-**Claude Code:** `claude mcp add pc-control -- python C:\Path\To\jarvis-mcp-full-pc\server.py`
+**Claude Code** (in PowerShell):
+
+```powershell
+claude mcp add pc-control -- "$env:LOCALAPPDATA\Programs\Jarvis\.venv\Scripts\python.exe" "$env:LOCALAPPDATA\Programs\Jarvis\server.py"
+```
+
+Paths are for the one-line installer (replace `YOU` with your Windows user name); for a Git clone, use the clone's `.venv` and `server.py`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -233,7 +255,7 @@ Settings live in `%APPDATA%\Jarvis\config.json`. API keys are **encrypted with W
 | Speech recognition is slow | Use a smaller Whisper model, or move it to the GPU in Settings → Advanced |
 | GPU out of memory | Use the Windows voice, set the local model to "processor only", or pick a smaller local model |
 | Local brain greyed out | Ollama isn't running, the model isn't pulled, or the remote address is unreachable |
-| Electron failed to install | Delete `jarvis-app\node_modules` and run `install.ps1` again (it unpacks Electron itself if npm can't) |
+| Electron failed to install | Delete `jarvis-app\node_modules` and run the installer again |
 | Anything else | Read `%APPDATA%\Jarvis\engine.log`, then [open an issue](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose) |
 
 ## Security
