@@ -18,11 +18,19 @@ Driven by real failure logs from the learning panel.
 
 ### Fixed
 - Fresh installs failed to start: the MCP Python SDK 2.x renamed `FastMCP`. `requirements.txt` now pins `mcp>=1.2,<2`.
+- RTX 50-series (Blackwell) GPUs get the CUDA 12.8 build of PyTorch; the CUDA 12.6 build has no kernels for them. Re-running the installer switches an existing install to the right build.
+- The installer uses a supported 64-bit Python (3.10 to 3.14, preferring 3.12) and installs 3.12 next to a newer one such as 3.15, which the voice package doesn't support yet. A broken private environment is rebuilt.
+- The installer stops with a clear message when the Visual C++ runtime could not be installed, and falls back to direct downloads when winget is present but broken.
+- The setup wizard's **Install Ollama** button works without winget, reports a failed download instead of "Done", and no longer waits forever for the Ollama app it starts.
+- When the chosen brain fails, Jarvis tries every other brain that is set up, instead of stopping at the first one that isn't.
+- `run_command` also asks before `Format-Volume`, `Clear-Disk`, `Uninstall-*`, `Remove-AppxPackage`, `reg add` and `New-ItemProperty`.
+- The app prefers its private Python environment over an older Python saved in the settings.
 
 ### Changed
 - **One-line install on a brand-new PC**: `irm .../install.ps1 | iex` downloads Jarvis without Git, installs Python, ffmpeg and the Visual C++ runtime (winget, or direct downloads if winget is missing), and no longer needs Node.js: the app runtime is downloaded directly.
 - Jarvis gets its own Python environment (`.venv`), and a Start menu entry.
-- CI uses current GitHub Actions versions.
+- CI moves to the Node 24 versions of the GitHub Actions it uses.
+- README and SECURITY: clearer privacy notes (prompts can fall back to another brain), and the XTTS license link works again.
 
 ## [1.0.0] - 2026-12-18
 

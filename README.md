@@ -22,7 +22,7 @@
 - **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis", barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
 - **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this PC or on another box like a **DGX Spark**. If one brain fails, the next one takes over automatically.
 - **Fits your hardware.** The installer detects your GPUs, VRAM, RAM and microphones and picks a preset (CPU only, 4-6 GB GPU, 8 GB+ GPU). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
-- **Full PC control, with guardrails.** Shell (PowerShell), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. Deletes go to the Recycle Bin.
+- **Full PC control, with guardrails.** Shell (PowerShell), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. The delete tool uses the Recycle Bin.
 - **Learns from its mistakes.** Every request is logged on your PC. Failures are flagged automatically (tool errors, refusals, fallbacks, interruptions). 👍/👎 and "that's wrong" turn into lessons that shape later answers, and one click exports **fine-tuning data** (SFT + preference pairs) for your local model.
 - **Also a plain MCP server.** Don't want the app? Point Claude Desktop, Claude Code or any MCP client at `server.py` and your agent gets the same PC tools, plus a voice to talk to you and ask you questions.
 
@@ -86,7 +86,7 @@ The **setup wizard** opens at the end and walks you through five steps:
 |---|---|
 | 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Ollama, ffmpeg |
 | 2. Performance | Preset, which GPU, and under Advanced: speech model and device, voice engine and device, local model, context, GPU layers, keep-alive |
-| 3. Brain | Default brain. Claude subscription or Anthropic API key. Local model on this PC or a remote machine. Any API provider, base URL, model (with **Load models** from the endpoint) and key |
+| 3. Brain | Default brain. Claude subscription or Anthropic API key. Local model on this PC or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models) and key |
 | 4. Voice & mic | Microphone, voice, how long it keeps listening after a reply |
 | 5. Install | Downloads the models your choices need, with progress. Desktop shortcut, start with Windows |
 
@@ -151,7 +151,7 @@ vllm serve Qwen/Qwen2.5-32B-Instruct --enable-auto-tool-choice --tool-call-parse
 # Llama 3.x: --tool-call-parser llama3_json
 ```
 
-Base URL `http://<server>:8000/v1`. Press **Load models** to list what the server serves. The API key can stay blank for most self-hosted servers. If a server can't do tool calls, Jarvis falls back to chat-only answers for that brain.
+Base URL `http://<server>:8000/v1`. Press **Load** next to the Model box to list what the server serves. The API key can stay blank for most self-hosted servers. If a server can't do tool calls, Jarvis falls back to chat-only answers for that brain.
 
 ## Hardware presets
 
@@ -168,7 +168,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 
 | Tool | Does | Asks first? |
 |---|---|---|
-| `run_command` | Any PowerShell command | Yes, if it deletes, kills, formats, uninstalls, shuts down or edits the registry |
+| `run_command` | Any PowerShell command | Yes, if it deletes, kills, formats a disk, uninstalls, shuts down or edits the registry (keyword check) |
 | `list_dir`, `read_file` | Browse and read files | |
 | `write_file` | Create or append to files | Yes, before overwriting |
 | `delete_path` | Delete (to the Recycle Bin) | Yes |
@@ -258,7 +258,7 @@ Settings live in `%APPDATA%\Jarvis\config.json`. API keys are **encrypted with W
 
 | Problem | Fix |
 |---|---|
-| "Microphone: none found" | Install ffmpeg (`winget install Gyan.FFmpeg`) and restart the app |
+| "Microphone: none found" | Run the install command again (it adds ffmpeg, with or without winget), or `winget install Gyan.FFmpeg` if you have winget, then restart the app |
 | It doesn't react to "Jarvis" | Check the right mic is selected in Settings, and that the mic button in the title bar is on |
 | Speech recognition is slow | Use a smaller Whisper model, or move it to the GPU in Settings → Advanced |
 | GPU out of memory | Use the Windows voice, set the local model to "processor only", or pick a smaller local model |
@@ -270,8 +270,8 @@ Settings live in `%APPDATA%\Jarvis\config.json`. API keys are **encrypted with W
 
 Jarvis gives an AI control of your computer. Treat it like giving someone your keyboard.
 
-- Destructive actions need a "yes" (spoken, typed or clicked), and deletes go to the Recycle Bin. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
-- Conversation logs and lessons never leave your PC. Prompts go only to the brain you choose.
+- Destructive actions need a "yes" (spoken, typed or clicked). The `delete_path` tool sends files to the Recycle Bin; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
+- Conversation logs and the lessons file stay on your PC. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, set up only the local brain.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Roadmap: help wanted
@@ -291,7 +291,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Good first issues are labelled [`good fi
 
 MIT © kffod. Built on [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [Silero VAD](https://github.com/snakers4/silero-vad), [Coqui TTS](https://github.com/idiap/coqui-ai-TTS), [Ollama](https://ollama.com), [MCP](https://modelcontextprotocol.io) and [Electron](https://www.electronjs.org).
 
-The **XTTS-v2 voice model** is released under the [Coqui Public Model License](https://coqui.ai/cpml), which **does not allow commercial use**. Choose the Windows voice if that matters to you. Models you download through Ollama or an API keep their own licenses and terms.
+The **XTTS-v2 voice model** is released under the [Coqui Public Model License](https://huggingface.co/coqui/XTTS-v2/blob/main/LICENSE.txt), which **does not allow commercial use**. Choose the Windows voice if that matters to you. Models you download through Ollama or an API keep their own licenses and terms.
 
 Jarvis is an independent project, not affiliated with Marvel, Anthropic, OpenAI, Google or NVIDIA.
 

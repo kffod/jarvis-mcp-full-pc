@@ -28,9 +28,10 @@ _YES = {"yes", "yeah", "yep", "yup", "sure", "okay", "ok", "confirm", "confirmed
 _NO = {"no", "nope", "don't", "dont", "stop", "cancel", "not", "nahi", "mat"}
 # shortcut: keyword match only, a disguised destructive command slips through; upgrade to an allowlist if that matters
 # (?<![-\w]) / (?![-\w]): whole command words only, so parameters like -Format or cmdlets like Format-Table don't match
-_RISKY = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|stop-process|kill|taskkill|shutdown|"
-                    r"restart-computer|stop-computer|uninstall|clear-content|set-itemproperty|remove-itemproperty|"
-                    r"reg\s+delete|diskpart)(?![-\w])", re.I)
+_RISKY = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|format-volume|clear-disk|initialize-disk|"
+                    r"remove-partition|stop-process|kill|taskkill|shutdown|restart-computer|stop-computer|uninstall|"
+                    r"uninstall-\w+|remove-appxpackage|clear-content|set-itemproperty|new-itemproperty|"
+                    r"remove-itemproperty|reg\s+(?:add|delete|import)|diskpart)(?![-\w])", re.I)
 
 
 # Who asks "Should I ...?": when the Jarvis engine runs these tools it asks itself, with its own voice and always-on

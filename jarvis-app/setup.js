@@ -76,7 +76,7 @@ const pages = [
         <dt>Microphones</dt><dd>${hw.mics.length ? `${hw.mics.length} found` : '<span class="err">None found</span>'}</dd>
         <dt>Claude</dt><dd>${hw.claude_cli ? '<span class="ok">Claude Code found</span>' : '<span class="warn">Claude Code not installed: Claude needs it (or use only the local model)</span>'}</dd>
         <dt>Local models</dt><dd>${ol.installed ? (ol.running ? `<span class="ok">Ollama running</span> ${ol.models.length ? '· ' + esc(ol.models.join(', ')) : ''}` : '<span class="warn">Ollama installed but not running</span>') : '<span class="warn">Ollama not installed (you can install it on the last step)</span>'}</dd>
-        <dt>Audio tools</dt><dd>${hw.ffmpeg ? '<span class="ok">ffmpeg found</span>' : '<span class="err">ffmpeg missing: run <code>winget install Gyan.FFmpeg</code>, then restart setup</span>'}</dd>
+        <dt>Audio tools</dt><dd>${hw.ffmpeg ? '<span class="ok">ffmpeg found</span>' : '<span class="err">ffmpeg missing: run the install command again (it adds ffmpeg, with or without winget), then restart setup</span>'}</dd>
         <dt>Python</dt><dd>${m.length ? `<span class="warn">Missing: ${esc(m.join(', '))}</span>` : '<span class="ok">All packages installed</span>'}</dd>
       </dl></div>
       ${m.length ? '<button type="button" id="pyInstall">Install missing Python packages</button><pre class="log" id="pyLog" hidden></pre>' : ''}
@@ -331,7 +331,7 @@ $('next').onclick = async () => {
     cfg = { ...hw.defaults };
     applyPreset(hw.recommended);
   }
-  cfg.python = s.python;
+  delete cfg.python; // chosen fresh at every start (see pythonPath in main.js), so an old path can't stick
   if (!hw.mics.includes(cfg.mic)) cfg.mic = hw.mics.find(m => /headset/i.test(m)) || hw.mics[0] || cfg.mic;
   if (!hw.claude_cli && cfg.brain === 'claude' && cfg.local_enabled) cfg.brain = 'local';
   fixVoice();

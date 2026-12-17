@@ -1122,14 +1122,17 @@ class Engine:
         self.status("thinking", "Thinking...")
         lessons = self.memory.lessons_for(turn.prompt)
         order = [self.brain] + [n for n in self.brains if n != self.brain]
-        ok, used = False, self.brain
+        ok, used, prev = False, self.brain, None
         for i, name in enumerate(order):
-            if gen != self.turn or (i and not self.brains[name].available()):
+            if gen != self.turn:
                 break
-            if i:  # the chosen brain failed: keep its attempt as a "rejected" example, then try the other one
-                turn.failed_attempt(order[0])
-                first = brain_name(order[0])
+            if i and not self.brains[name].available():
+                continue  # not set up: try the next one
+            if prev:  # the previous brain failed: keep its attempt as a "rejected" example, then try this one
+                turn.failed_attempt(prev)
+                first = brain_name(prev)
                 turn.say(f"{first[0].upper() + first[1:]} couldn't do that, so I'm asking {brain_name(name)}.")
+            prev = name
             self.active, used = name, name
             try:
                 ok = self.brains[name].ask(turn.prompt, turn, lessons)
@@ -1338,7 +1341,10 @@ def selftest(quick=False):
     assert said == ["Your CPU is at 16.7 percent.", "Memory is fine!", "Anything else"], said
     for cmd, risky in [("Remove-Item C:/x", True), ("rm -r foo", True), ("Stop-Process -Name notepad", True),
                        ("shutdown /s", True), ("reg delete HKCU\\x", True), ("Get-Date -Format yyyy", False),
-                       ("Get-Process | Format-Table", False), ("Get-ChildItem ~/Documents", False)]:
+                       ("Get-Process | Format-Table", False), ("Get-ChildItem ~/Documents", False),
+                       ("Format-Volume -DriveLetter E", True), ("Uninstall-Package Zoom", True),
+                       ("Get-AppxPackage *zune* | Remove-AppxPackage", True), ("reg add HKCU\\x /v y /d 1", True),
+                       ("New-ItemProperty -Path HKCU:\\x -Name y -Value 1", True), ("Clear-Disk -Number 1", True)]:
         assert bool(server._RISKY.search(cmd)) == risky, cmd
     print("  wake / wrong / remember / sentence splitting / risky-command check ok", file=sys.stderr)
 
@@ -1498,6 +1504,42 @@ def selftest(quick=False):
     globals()["CONFIRM_SECONDS"] = saved_wait
     print("  echo ignored; spoken, typed and clicked answers; silence and interrupts count as no; file and in-process paths",
           file=sys.stderr)
+
+    print("fallback: a brain that isn't set up is skipped, not the end of the chain", file=sys.stderr)
+    import types
+
+    class StubBrain:
+        def __init__(self, avail, answer):
+            self.avail, self.answer, self.asked = avail, answer, 0
+
+        def available(self):
+            return self.avail
+
+        def ask(self, prompt, turn, lessons):
+            self.asked += 1
+            if self.answer:
+                turn.say(self.answer)
+            return bool(self.answer)
+
+        def cancel(self):
+            pass
+
+    for avail, expect in [((True, False, True), "api"), ((True, False, False), None)]:
+        brains = {"claude": StubBrain(avail[0], ""), "local": StubBrain(avail[1], "local"), "api": StubBrain(avail[2], "api")}
+        fake = types.SimpleNamespace(brain="claude", brains=brains, turn=0, active=None, status=lambda *a: None,
+                                     memory=types.SimpleNamespace(lessons_for=lambda p: []), reply=lambda *a: None,
+                                     on_tool=lambda n: None, speaker=types.SimpleNamespace(wait_idle=lambda: None),
+                                     wake=lambda *a: None, last_turn_id=None)
+        turn = Turn(fake, "hello")
+        turn.record = lambda brain, outcome: {"outcome": outcome, "flags": [], "brain": brain}
+        Engine._ask(fake, turn, 0)
+        assert brains["local"].asked == 0, "unavailable brain was asked"
+        if expect:  # claude's failed try is kept as a rejected example, then api answers
+            assert [a[0] for a in turn.attempts] == ["claude"], turn.attempts
+            assert brains["api"].asked == 1 and turn.replies[-1] == "api", turn.replies
+        else:
+            assert brains["api"].asked == 0 and turn.replies[-1] == "Sorry, I couldn't get an answer.", turn.replies
+    print("  claude failed, local not set up, api answered", file=sys.stderr)
 
     if not quick and LocalBrain.available():
         print(f"brain: local model {CFG['local_model']} with a tool call", file=sys.stderr)

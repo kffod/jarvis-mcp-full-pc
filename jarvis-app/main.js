@@ -38,11 +38,11 @@ function setSecret(name, value) {
   fs.writeFileSync(SECRETS[name], safeStorage.encryptString(value.trim()));
 }
 function pythonPath() {
+  if (process.env.JARVIS_PYTHON) return process.env.JARVIS_PYTHON;
+  const venv = path.join(__dirname, '..', '.venv', 'Scripts', 'python.exe'); // made by install.ps1; beats an older saved choice
+  if (fs.existsSync(venv)) return venv;
   const c = config();
   if (c && c.python && fs.existsSync(c.python)) return c.python;
-  if (process.env.JARVIS_PYTHON) return process.env.JARVIS_PYTHON;
-  const venv = path.join(__dirname, '..', '.venv', 'Scripts', 'python.exe'); // made by install.ps1
-  if (fs.existsSync(venv)) return venv;
   try { // the py launcher knows the real interpreter even when "python" is only the Store alias
     return execFileSync('py', ['-3', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', windowsHide: true }).trim();
   } catch { return 'python'; }
@@ -205,13 +205,16 @@ ipcMain.on('prepare', e => {
 });
 ipcMain.handle('install', (e, what) => new Promise(resolve => {
   const cmds = {
-    // winget if the PC has it, otherwise the official installer straight from ollama.com
+    // winget if the PC has it and it works, otherwise the official installer straight from ollama.com.
+    // Waits for the installer only (not the Ollama app it starts), and a failed download exits non-zero.
     ollama: ['powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-      'if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Ollama.Ollama -e --silent ' +
-      '--accept-source-agreements --accept-package-agreements --disable-interactivity; exit $LASTEXITCODE }; ' +
-      '$ProgressPreference = "SilentlyContinue"; $f = "$env:TEMP\\OllamaSetup.exe"; "Downloading Ollama..."; ' +
-      'Invoke-WebRequest https://ollama.com/download/OllamaSetup.exe -OutFile $f -UseBasicParsing; ' +
-      '$p = Start-Process $f -ArgumentList "/VERYSILENT /NORESTART" -Wait -PassThru; exit $p.ExitCode']],
+      '$ErrorActionPreference = "Stop"; if (Get-Command winget -ErrorAction SilentlyContinue) { ' +
+      'winget install --id Ollama.Ollama -e --silent --accept-source-agreements --accept-package-agreements ' +
+      '--disable-interactivity; if ($LASTEXITCODE -eq 0) { exit 0 }; "winget failed ($LASTEXITCODE), downloading from ollama.com instead" }; ' +
+      '$ProgressPreference = "SilentlyContinue"; $f = "$env:TEMP\\OllamaSetup.exe"; Remove-Item $f -Force -ErrorAction SilentlyContinue; ' +
+      '"Downloading Ollama..."; try { Invoke-WebRequest https://ollama.com/download/OllamaSetup.exe -OutFile $f -UseBasicParsing; ' +
+      '$p = Start-Process $f -ArgumentList "/VERYSILENT /NORESTART" -PassThru; $null = $p.Handle; $p.WaitForExit(); exit $p.ExitCode } ' +
+      'catch { $_ | Out-String; exit 1 }']],
     python: [pythonPath(), ['-m', 'pip', 'install', '-r', path.join(__dirname, '..', 'requirements.txt')]],
   };
   if (!cmds[what]) return resolve(-1);
