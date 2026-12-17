@@ -7,7 +7,7 @@ Thanks for helping. Bug reports, new tools, new providers, docs and platform por
 ```powershell
 git clone https://github.com/<you>/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
-powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch   # Python env (.venv), models' packages, app runtime
+powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch   # private Python env (.venv), packages, app runtime
 cd jarvis-app; npm install; npm start                           # needs Node.js (development only)
 ```
 

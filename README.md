@@ -52,7 +52,7 @@
 
 ## Quick start
 
-**Works on a brand-new PC.** Windows 10 or 11, nothing else needed: no Git, Python or Node.js. An NVIDIA GPU is optional (everything also runs on the CPU). Plan for about 8 GB of disk space for the models.
+**Works on a brand-new PC.** Windows 10 or 11, nothing else needed: no Git, Python or Node.js. An NVIDIA GPU is optional (everything also runs on the CPU). Plan for about 10 GB of free disk space (PyTorch and the models).
 
 Open **PowerShell** (Start menu → type `PowerShell` → Enter), paste this and press Enter:
 
@@ -76,9 +76,7 @@ Options: add local models with Ollama, or force the CPU build:
 
 Running the same command again updates Jarvis to the latest release and keeps your settings.
 
-**Open Jarvis later:** Start menu → **Jarvis**, or the desktop shortcut. Closing the window keeps it running in the tray (click the tray icon to bring it back); **Quit Jarvis** in the tray menu exits it.
-
-The **setup wizard** then walks you through five steps:
+The **setup wizard** opens at the end and walks you through five steps:
 
 | Step | What you choose |
 |---|---|
@@ -87,6 +85,8 @@ The **setup wizard** then walks you through five steps:
 | 3. Brain | Default brain. Claude subscription or Anthropic API key. Local model on this PC or a remote machine. Any API provider, base URL, model (with **Load models** from the endpoint) and key |
 | 4. Voice & mic | Microphone, voice, how long it keeps listening after a reply |
 | 5. Install | Downloads the models your choices need, with progress. Desktop shortcut, start with Windows |
+
+**Open Jarvis later:** Start menu → **Jarvis**, or the desktop shortcut. Closing the window keeps it running in the tray (click the tray icon to bring it back); **Quit Jarvis** in the tray menu exits it.
 
 <details>
 <summary><b>From a Git clone</b> (for developers)</summary>
