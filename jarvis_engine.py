@@ -2201,8 +2201,10 @@ def selftest(quick=False):
 
         class Bounce(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))  # read it all: else Windows resets
                 self.send_response(307)
                 self.send_header("Location", "http://127.0.0.1:9/elsewhere")
+                self.send_header("Content-Length", "0")
                 self.end_headers()
 
             def log_message(self, *a):
