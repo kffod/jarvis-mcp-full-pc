@@ -61,9 +61,11 @@ _DEFAULT_PRESET = "apple" if sys.platform == "darwin" else "balanced"  # a Mac h
 DEFAULTS = {
     "preset": _DEFAULT_PRESET, **PRESETS[_DEFAULT_PRESET][1],
     "brain": "claude", "claude_auth": "subscription", "claude_model": "sonnet", "local_enabled": True,
+    "local_only": False,  # never Claude; local and API brains only on this computer or the user's own network
     "ollama_host": "http://localhost:11434",  # or another machine, e.g. a DGX Spark: http://spark.local:11434
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
-    "voice": "Damien Black", "mic": "", "follow_up_seconds": 8,  # mic "": first microphone found
+    "voice": "Damien Black", "mic": "", "follow_up_seconds": 8,
+    "address_as": "sir",  # Jarvis ends its replies with this ("Done, sir."); "" for nothing  # mic "": first microphone found
 }
 CONFIG_PATH = Path(_arg("--config", os.environ.get("JARVIS_CONFIG", HERE / "config.json")))
 try:
@@ -86,14 +88,71 @@ if CFG["claude_auth"] != "api_key":
 # (the packaged app ships Python without packages; the setup wizard needs this report to choose what to install)
 import glob
 import importlib.util
+import ipaddress
 import platform
 import re
 import shutil
 import subprocess
+import urllib.parse
 import urllib.request
 
 OLLAMA = CFG["ollama_host"].rstrip("/") if "://" in CFG["ollama_host"] else "http://" + CFG["ollama_host"].rstrip("/")
 OLLAMA_IS_REMOTE = not re.search(r"//(localhost|127\.0\.0\.1|\[::1\])(:|/|$)", OLLAMA)
+
+
+# What counts as the user's own network: loopback, private LANs, link-local, VPN / CGNAT (Tailscale's 100.64/10).
+# An explicit list, because "not global" also covers ranges that are tunnelled to the internet (NAT64, Teredo, 198.18/15).
+OWN_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                                              "169.254.0.0/16", "100.64.0.0/10", "0.0.0.0/32", "::1/128", "fc00::/7",
+                                              "fe80::/10")]
+
+
+def on_own_network(url: str) -> bool:
+    """This computer or the user's own network (LAN, VPN, .local names): what "local only" lets Jarvis talk to.
+    Read the way the HTTP client and the OS will read it, so a disguised internet address doesn't pass."""
+    import socket
+    url = str(url or "").strip()
+    if not url or "\\" in url:  # parsers disagree on where a host with a backslash ends
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url if "://" in url else "http://" + url)
+        host = (parts.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if not host or "@" in parts.netloc:  # user@host: same reason
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # shorthand the OS also accepts: 134744072 and 0x08080808 are 8.8.8.8, 127.1 is 127.0.0.1
+            ip = ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            ip = None
+    if ip is not None:
+        ip = getattr(ip, "ipv4_mapped", None) or ip  # ::ffff:8.8.8.8 is 8.8.8.8
+        return any(ip in net for net in OWN_NETS)
+    if not re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*", host):
+        return False
+    # names are trusted to point where they say: one-word LAN names and the suffixes the internet doesn't use
+    return "." not in host or host.endswith((".localhost", ".local", ".lan", ".home.arpa", ".internal"))
+
+
+# Ollama runs "cloud" models (gpt-oss:120b-cloud, ...) on ollama.com: not local even through a local Ollama
+CLOUD_MODEL = re.compile(r"[-:]cloud$", re.I)
+
+
+def brain_allowed(name: str) -> bool:
+    """With local only on: never Claude; the local / API brains only when their server is on the own network and
+    the model isn't an Ollama cloud model."""
+    if not CFG["local_only"]:
+        return True
+    if name == "local":
+        return on_own_network(OLLAMA) and not CLOUD_MODEL.search(str(CFG["local_model"] or ""))
+    if name == "api":
+        return on_own_network(CFG["api_base_url"]) and not CLOUD_MODEL.search(str(CFG["api_model"] or ""))
+    return False
+
+
 XTTS_GLOB = os.path.expanduser("~/.cache/huggingface/hub/models--tts-hub--XTTS-v2/snapshots/*/")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 0 off Windows
 
@@ -363,6 +422,16 @@ import uuid
 import numpy as np
 import psutil
 import requests
+
+# Local only: brain traffic ignores proxies from the environment and the registry and never follows a redirect, so an
+# allowed address can't carry or bounce a request to the internet
+_LOCKED_HTTP = requests.Session()
+_LOCKED_HTTP.trust_env, _LOCKED_HTTP.max_redirects = False, 0
+
+
+def brain_http():
+    """What the brains send requests with: requests itself, or the locked-down session when local only is on."""
+    return _LOCKED_HTTP if CFG["local_only"] else requests
 import soundfile
 
 if sys.platform == "win32":
@@ -387,6 +456,16 @@ REFUSAL = re.compile(r"\b(i can'?t|i cannot|i'?m (?:not able|unable)|i am (?:not
 TOOL_FAIL = re.compile(r"^(Error|NOT DONE|Unknown tool|Not found|Failed|Timed out)", re.I)
 SPOKEN_STYLE = ("Everything you write is spoken aloud by a text-to-speech voice, so answer in one to three short sentences "
                 "of plain spoken English: no markdown, no lists, no code, no URLs. Write numbers the way they are said.")
+
+
+def with_address(text: str, said: str = "") -> str:
+    """Ends a reply with how the user wants to be called: "Done." -> "Done, sir.", "Which one?" -> "Which one, sir?".
+    Unchanged when that's turned off or the reply (``said`` = the turn's earlier sentences) already says it."""
+    name = str(CFG.get("address_as") or "").strip()
+    if not name or not text.strip() or re.search(rf"(?<!\w){re.escape(name)}(?!\w)", f"{said} {text}", re.I):
+        return text
+    body, end = re.match(r"^(.*?)([.!?…]*)$", text.rstrip(), re.S).groups()
+    return f"{body.rstrip(',;: ')}, {name}{end or '.'}"
 
 
 def os_words(system: str = sys.platform) -> tuple:
@@ -416,6 +495,9 @@ def prompts(system: str = sys.platform) -> tuple:
         "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
         "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
         f"and run_command ({shell}) for anything else. {SPOKEN_STYLE}")
+    if name := str(CFG.get("address_as") or "").strip():
+        rule = f" Address the user as '{name}': end every reply with ', {name}', for example 'Done, {name}.'"
+        claude, local = claude + rule, local + rule
     return claude, local
 
 
@@ -467,16 +549,19 @@ class SentenceStream:
 
     def feed(self, text: str):
         self.buf += text
-        while (m := re.search(r"(?<=[.!?])\s+|\n+", self.buf)) or len(self.buf) > 220:
+        # a sentence goes out once the next one has started: the reply's last sentence is then always the final
+        # flush, which can end it with "..., sir." (costs one token of delay, never a whole sentence)
+        while (m := re.search(r"(?<=[.!?])\s+(?=\S)|\n+(?=\S)", self.buf)) or len(self.buf) > 220:
             cut = m.end() if m else (self.buf.rfind(" ", 0, 220) + 1 or 220)
             sentence, self.buf = self.buf[:cut].strip(), self.buf[cut:]
             if sentence:
                 self.out(sentence)
                 self.any = True
 
-    def flush(self):
+    def flush(self, last: bool = False):
+        """last: the end of the whole reply, not a pause before a tool call."""
         if self.buf.strip():
-            self.out(self.buf.strip())
+            self.out(self.buf.strip(), True) if last else self.out(self.buf.strip())
             self.any = True
         self.buf = ""
 
@@ -610,10 +695,15 @@ class Turn:
         self.id = uuid.uuid4().hex[:12]
         self.replies, self.tools, self.t0 = [], [], time.time()
         self.attempts = []  # (brain, reply, tools) of brains that failed before the one that answered
+        self.gen = getattr(engine, "turn", 0)  # the engine's turn counter moves on when this request is interrupted
 
-    def say(self, sentence: str):
+    def say(self, sentence: str, last: bool = False):
+        """last: the reply's final sentence, which ends with how the user wants to be called ("Done, sir.")."""
+        if last:
+            sentence = with_address(sentence, " ".join(self.replies))
         self.replies.append(sentence)
-        self.engine.reply(sentence, self.id)
+        if getattr(self.engine, "turn", self.gen) == self.gen:  # a stopped reply stays stopped
+            self.engine.reply(sentence, self.id)
 
     def tool(self, name: str, args=None, call_id=None):
         self.tools.append({"name": name, "args": args or {}, "call_id": call_id})
@@ -996,11 +1086,13 @@ class ClaudeBrain:
 
     @staticmethod
     def available() -> bool:
-        if shutil.which("claude") is None:
+        if not brain_allowed("claude") or shutil.which("claude") is None:
             return False
         return CFG["claude_auth"] != "api_key" or bool(os.environ.get("ANTHROPIC_API_KEY"))
 
     def warm(self):
+        if not brain_allowed("claude"):  # last line of defence: local only never starts Claude
+            raise RuntimeError("local only is on: Claude is not used")
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 cmd = claude_cmd() + (["--resume", self.session_id] if self.session_id else [])
@@ -1067,7 +1159,7 @@ class ClaudeBrain:
                 if not ok:
                     log.error("claude turn failed: %s", str(ev)[:500])
                 break
-        stream.flush()
+        stream.flush(last=True)
         self.last_used = time.time()
         return ok
 
@@ -1112,17 +1204,19 @@ class LocalBrain:
 
     @staticmethod
     def available() -> bool:
-        if not CFG["local_enabled"]:
+        if not CFG["local_enabled"] or not brain_allowed("local"):
             return False
         try:
-            names = {m["name"] for m in requests.get(f"{OLLAMA}/api/tags", timeout=1).json().get("models", [])}
-        except (requests.RequestException, ValueError):
+            models = brain_http().get(f"{OLLAMA}/api/tags", timeout=1).json().get("models", [])
+        except (requests.RequestException, ValueError, AttributeError):
             return False
-        return CFG["local_model"] in names or f"{CFG['local_model']}:latest" in names
+        m = next((m for m in models if m.get("name") in (CFG["local_model"], f"{CFG['local_model']}:latest")), None)
+        # local only: a model Ollama runs on ollama.com (a cloud model, or a copy of one under another name) is out
+        return m is not None and not (CFG["local_only"] and (m.get("remote_host") or m.get("remote_model")))
 
     def warm(self):
         try:  # loads the model into memory so the first answer is quick
-            requests.post(f"{OLLAMA}/api/generate", json={"model": CFG["local_model"], "keep_alive": self.keep_alive,
+            brain_http().post(f"{OLLAMA}/api/generate", json={"model": CFG["local_model"], "keep_alive": self.keep_alive,
                                                           "options": self.options}, timeout=120)
         except requests.RequestException:
             pass
@@ -1148,7 +1242,7 @@ class LocalBrain:
                 body = {"model": CFG["local_model"], "messages": [{"role": "system", "content": system}] + trim_history(self.history),
                         "tools": self.tools, "stream": True, "keep_alive": self.keep_alive, "options": self.options}
                 content, calls = "", []
-                with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=(3, 180)) as r:
+                with brain_http().post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=(3, 180)) as r:
                     self.resp = r
                     r.raise_for_status()
                     for line in r.iter_lines():
@@ -1164,7 +1258,7 @@ class LocalBrain:
                         calls += m.get("tool_calls") or []
                         if d.get("done"):
                             break
-                stream.flush()
+                stream.flush(last=not calls)
                 self.history.append({"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})})
                 if not calls:
                     break
@@ -1210,19 +1304,21 @@ class ApiBrain:
 
     @staticmethod
     def available() -> bool:
-        return bool(CFG["api_base_url"] and CFG["api_model"])
+        return bool(CFG["api_base_url"] and CFG["api_model"]) and brain_allowed("api")
 
     def warm(self):
         pass  # remote APIs have nothing to load
 
     def _post(self, messages):
+        if not brain_allowed("api"):
+            raise RuntimeError("local only is on: this API server is not on your own network")
         body = {"model": CFG["api_model"], "messages": messages, "stream": True}
         if self.use_tools:
             body["tools"] = self.tools
         headers = {"Content-Type": "application/json"}
         if key := os.environ.get("JARVIS_API_KEY"):
             headers["Authorization"] = f"Bearer {key}"
-        return requests.post(CFG["api_base_url"].rstrip("/") + "/chat/completions", json=body, headers=headers,
+        return brain_http().post(CFG["api_base_url"].rstrip("/") + "/chat/completions", json=body, headers=headers,
                              stream=True, timeout=(5, 180))
 
     def ask(self, text: str, turn: Turn, lessons: list) -> bool:
@@ -1265,7 +1361,7 @@ class ApiBrain:
                                 c["id"] = tc.get("id") or c["id"]
                                 c["name"] = c["name"] or fn.get("name") or ""
                                 c["args"] += fn.get("arguments") or ""
-                stream.flush()
+                stream.flush(last=not calls)
                 ordered = [calls[i] for i in sorted(calls)]
                 msg = {"role": "assistant", "content": content}
                 if ordered:
@@ -1367,18 +1463,26 @@ class Engine:
             for f in CONFIRM_DIR.iterdir():  # questions left over from a previous run
                 f.unlink(missing_ok=True)
             self.available = {name: b.available() for name, b in self.brains.items()}
+            self._allowed_brain()
             if not self.available[self.brain] and any(self.available.values()):
                 self.brain = next(n for n, ok in self.available.items() if ok)
             emit("ready", brain=self.brain, available=self.available)
-            threading.Thread(target=self.brains[self.brain].warm, daemon=True).start()
+            if brain_allowed(self.brain):
+                threading.Thread(target=self.brains[self.brain].warm, daemon=True).start()
             threading.Thread(target=self._watch, daemon=True).start()
             self.ready.set()
-            self.speaker.say("Jarvis online.")
+            self.speaker.say(with_address("Jarvis online."))
             self.go_idle()
             self._hear_loop()
         except Exception as e:
             log.exception("boot failed")
             self.status("error", f"Jarvis failed to start: {e}")
+
+    def _allowed_brain(self):
+        """Local only: never sit on a brain it forbids (an old config, or a click before the engine was ready)."""
+        if not brain_allowed(self.brain):
+            allowed = [n for n in self.brains if brain_allowed(n)]
+            self.brain = next((n for n in allowed if self.available.get(n)), allowed[0] if allowed else self.brain)
 
     def _watch(self):
         """Brain availability (e.g. Ollama installed later) and voice prompts from the separate MCP server process."""
@@ -1406,6 +1510,7 @@ class Engine:
                 av = {name: b.available() for name, b in self.brains.items()}
                 if av != last_av:
                     self.available, last_av = av, av
+                    self._allowed_brain()
                     emit("brain", brain=self.brain, available=av)
 
     def _answer_file(self, ask: Path):
@@ -1430,7 +1535,7 @@ class Engine:
             emit("confirm", id=q["id"], action=action)
             try:
                 if self.speaker:
-                    self.speaker.say(f"Should I {action}? Say yes or no.")
+                    self.speaker.say(with_address(f"Should I {action}?") + " Say yes or no.")
                     self.speaker.wait_idle()
                 q["asked_at"] = time.time()  # only speech that starts after this counts (not the echo of the question)
                 self.status("awake", "Say yes or no")
@@ -1441,7 +1546,8 @@ class Engine:
             emit("confirm_end", id=q["id"], value=ok)
             if gen == self.turn:
                 if self.speaker:
-                    self.speaker.say("Okay." if ok else "Okay, I won't." if q["answer"] is False else "I didn't hear a yes, so I left it.")
+                    self.speaker.say(with_address("Okay." if ok else "Okay, I won't." if q["answer"] is False
+                                                  else "I didn't hear a yes, so I left it."))
                 self.status("thinking", "Working...")
             return ok
 
@@ -1486,7 +1592,7 @@ class Engine:
                 continue  # background talk without the wake word
             if not re.search(r"\w{2,}", command):  # just "Jarvis"
                 beep()
-                self.speaker.say("Yes?")
+                self.speaker.say(with_address("Yes?"))
                 self.wake()
                 continue
             self.run(command)
@@ -1523,19 +1629,19 @@ class Engine:
             tid, self.correction_for = self.correction_for, None
             self.memory.feedback(tid, rating=-1, correction=text)
             emit("transcript", id=uuid.uuid4().hex[:12], text=text)
-            self.speaker.say("Thanks, I'll remember that.")
+            self.speaker.say(with_address("Thanks, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
         if WRONG.match(text) and self.last_turn_id:
             self.memory.feedback(self.last_turn_id, rating=-1)
             emit("feedback_saved", id=self.last_turn_id, rating=-1)
             self.correction_for = self.last_turn_id
-            self.speaker.say("Sorry about that. What should I have done?")
+            self.speaker.say(with_address("Sorry about that. What should I have done?"))
             return self.wake("Tell me what I should have done")
         if m := REMEMBER.match(text):
             self.memory.add_lesson(m.group(1).rstrip(". "))
             emit("transcript", id=uuid.uuid4().hex[:12], text=text)
-            self.speaker.say("Got it, I'll remember that.")
+            self.speaker.say(with_address("Got it, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
         turn = Turn(self, text)
@@ -1557,10 +1663,12 @@ class Engine:
         self.status("thinking", "Thinking...")
         lessons = self.memory.lessons_for(turn.prompt)
         order = [self.brain] + [n for n in self.brains if n != self.brain]
-        ok, used, prev = False, self.brain, None
+        ok, used, prev = False, None, None
         for i, name in enumerate(order):
             if gen != self.turn:
                 break
+            if not brain_allowed(name):
+                continue  # local only: never asked, not even as a fallback
             if i and not self.brains[name].available():
                 continue  # not set up: try the next one
             if prev:  # the previous brain failed: keep its attempt as a "rejected" example, then try this one
@@ -1577,11 +1685,13 @@ class Engine:
             if ok:
                 break
         self.active = None
+        used = used or "none"  # local only skipped every brain: none of them saw the request
         if gen != self.turn:
             turn.record(used, "interrupted")
             return
         if not ok:
-            turn.say("Sorry, I couldn't get an answer.")
+            turn.say("Local only is on, and no local model or server on your network is ready. Check Settings."
+                     if prev is None and CFG["local_only"] else "Sorry, I couldn't get an answer.", last=True)
         rec = turn.record(used, "ok" if ok and not turn.attempts else "fallback" if ok else "failed")
         emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
         self.speaker.wait_idle()
@@ -1606,10 +1716,12 @@ class Engine:
             self.wake()
 
     def set_brain(self, name: str):
-        if name in self.brains:
+        if name in self.brains and brain_allowed(name):
             self.brain = name
             emit("brain", brain=name, available=self.available)
             threading.Thread(target=self.brains[name].warm, daemon=True).start()
+        else:  # refused (local only): tell the app, which already showed and saved the click
+            emit("brain", brain=self.brain, available=self.available)
 
     def set_mute(self, value: bool):
         self.muted = value
@@ -1677,11 +1789,13 @@ def prepare():
         emit("progress", step="tts", text="Voice ready", pct=100)
         if not CFG["local_enabled"]:
             emit("progress", step="local", text="Local model turned off", pct=100)
+        elif not brain_allowed("local"):
+            emit("progress", step="local", text="Local only: this Ollama address or cloud model isn't used", pct=100)
         elif LocalBrain.available():
             emit("progress", step="local", text=f"Local model {CFG['local_model']} ready", pct=100)
         else:
             emit("progress", step="local", text=f"Downloading local model {CFG['local_model']}...", pct=0)
-            with requests.post(f"{OLLAMA}/api/pull", json={"model": CFG["local_model"]}, stream=True, timeout=(5, 600)) as r:
+            with brain_http().post(f"{OLLAMA}/api/pull", json={"model": CFG["local_model"]}, stream=True, timeout=(5, 600)) as r:
                 r.raise_for_status()
                 for line in r.iter_lines():
                     d = json.loads(line)
@@ -1798,7 +1912,7 @@ def selftest(quick=False):
     CFG.update(saved)
     os.environ.pop("JARVIS_API_KEY")
     assert [t["name"] for t in turn.tools] == ["system_info"] and "RAM" in turn.tools[0]["result"], turn.tools
-    assert turn.replies == ["Memory use is fine.", "Anything else?"], turn.replies
+    assert turn.replies == ["Memory use is fine.", with_address("Anything else?")], turn.replies
     assert seen == [("Bearer test-key", "user"), ("Bearer test-key", "tool")], seen
     print("  tool call reassembled, tool ran, answer streamed", file=sys.stderr)
 
@@ -2004,7 +2118,7 @@ def selftest(quick=False):
         def ask(self, prompt, turn, lessons):
             self.asked += 1
             if self.answer:
-                turn.say(self.answer)
+                turn.say(self.answer, last=True)  # like a real brain's final flush
             return bool(self.answer)
 
         def cancel(self):
@@ -2022,10 +2136,116 @@ def selftest(quick=False):
         assert brains["local"].asked == 0, "unavailable brain was asked"
         if expect:  # claude's failed try is kept as a rejected example, then api answers
             assert [a[0] for a in turn.attempts] == ["claude"], turn.attempts
-            assert brains["api"].asked == 1 and turn.replies[-1] == "api", turn.replies
+            assert brains["api"].asked == 1 and turn.replies[-1] == with_address("api"), turn.replies
         else:
-            assert brains["api"].asked == 0 and turn.replies[-1] == "Sorry, I couldn't get an answer.", turn.replies
+            assert brains["api"].asked == 0 and turn.replies[-1] == with_address("Sorry, I couldn't get an answer."), turn.replies
     print("  claude failed, local not set up, api answered", file=sys.stderr)
+
+    print("address: replies end with how the user wants to be called", file=sys.stderr)
+    saved_name = CFG.get("address_as")
+    try:
+        CFG["address_as"] = "sir"
+        for text, said, want in [("Done.", "", "Done, sir."), ("Which one?", "", "Which one, sir?"), ("Opened it", "", "Opened it, sir."),
+                                 ("Yes sir, it's open.", "", "Yes sir, it's open."), ("Done.", "Right away, Sir.", "Done."),
+                                 ("Wait...", "", "Wait, sir..."), ("Desire is here.", "", "Desire is here, sir.")]:
+            assert with_address(text, said) == want, (text, with_address(text, said))
+        spoken = []
+        fake_eng = types.SimpleNamespace(reply=lambda s, i: spoken.append(s), on_tool=lambda n: None, turn=0)
+        t = Turn(fake_eng, "open notes")
+        st = SentenceStream(t.say)
+        st.feed("On it. ")
+        st.flush()  # before a tool call
+        assert spoken == ["On it."], spoken
+        st.feed("Opened Notepad. It")
+        assert spoken == ["On it.", "Opened Notepad."], "a sentence is spoken as soon as the next one starts"
+        st.feed("'s ready.\n")
+        st.flush(last=True)
+        assert spoken[-1] == "It's ready, sir." and t.replies[-1] == spoken[-1], spoken
+        t2 = Turn(fake_eng, "tell me a story")
+        t2.say("Once upon a time.")
+        fake_eng.turn += 1  # the user said stop
+        t2.say("The end.", last=True)
+        assert spoken[-1] == "Once upon a time.", "nothing from a stopped reply is spoken after the stop"
+        assert "'sir'" in prompts()[0] and "'sir'" in prompts()[1]
+        CFG["address_as"] = ""
+        assert with_address("Done.") == "Done." and "Address the user" not in prompts()[1]
+    finally:
+        CFG["address_as"] = saved_name
+    print("  'Done.' -> 'Done, sir.', said once per reply, off when blank", file=sys.stderr)
+
+    print("local only: Claude never asked, cloud servers refused, own network allowed", file=sys.stderr)
+    for url, own in [("http://localhost:11434", True), ("127.0.0.1:8000", True), ("http://[::1]:1234/v1", True),
+                     ("http://192.168.1.20:8000/v1", True), ("http://10.0.0.5/v1", True), ("http://172.20.0.2/v1", True),
+                     ("http://100.101.102.103:11434", True), ("http://spark.local:11434", True),
+                     ("http://gpu-box:8000/v1", True), ("https://api.openai.com/v1", False), ("https://8.8.8.8/v1", False),
+                     ("http://172.32.0.1/v1", False), ("https://openrouter.ai/api/v1", False), ("", False),
+                     ("http://localhost.example.com/v1", False), ("http://[2606:4700::1111]/v1", False),
+                     ("http://134744072:8000/v1", False), ("http://0x08080808/v1", False), ("http://127.1:11434", True),
+                     ("http://evil.com\\@localhost/v1", False), ("http://user@localhost/v1", False),
+                     ("http://[::ffff:8.8.8.8]/v1", False), ("http://[::ffff:192.168.1.5]/v1", True),
+                     ("http://[fe80::1%25eth0]:11434", True), ("http://gpu_box:8000/v1", True),
+                     ("http://198.18.0.1/v1", False), ("http://[64:ff9b:1::808:808]/v1", False),
+                     ("http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/v1", False), ("http://[fd00::5]:8000/v1", True)]:
+        assert on_own_network(url) == own, url
+    saved = {k: CFG[k] for k in ("local_only", "api_base_url", "api_model", "local_model")}
+    try:
+        CFG.update(local_only=True, api_base_url="https://api.openai.com/v1")
+        assert not brain_allowed("claude") and not brain_allowed("api") and not ClaudeBrain.available()
+        assert brain_allowed("local") == on_own_network(OLLAMA)
+        CFG.update(api_base_url="http://localhost:11434/v1", api_model="gpt-oss:120b-cloud", local_model="qwen3:cloud")
+        assert not brain_allowed("api") and not brain_allowed("local"), "Ollama cloud models are not local"
+        CFG.update(api_base_url="https://api.openai.com/v1", api_model=saved["api_model"], local_model=saved["local_model"])
+        assert brain_http() is _LOCKED_HTTP and not _LOCKED_HTTP.trust_env, "local only: no proxies from the environment"
+        import http.server
+        import socketserver
+
+        class Bounce(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(307)
+                self.send_header("Location", "http://127.0.0.1:9/elsewhere")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        with socketserver.TCPServer(("127.0.0.1", 0), Bounce) as srv:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                brain_http().post(f"http://127.0.0.1:{srv.server_address[1]}/v1/chat/completions", json={}, timeout=5)
+                raise AssertionError("local only followed a redirect")
+            except requests.TooManyRedirects:
+                pass
+            finally:
+                srv.shutdown()
+        eng = types.SimpleNamespace(brain="claude", brains={"claude": 0, "local": 0, "api": 0}, available={})
+        Engine._allowed_brain(eng)
+        assert eng.brain == "local", "a stale brain='claude' must not survive local only, even with nothing up yet"
+        try:
+            ClaudeBrain().warm()
+            raise AssertionError("local only started Claude")
+        except RuntimeError:
+            pass
+        for local_ready, expect in [(True, "local"), (False, None)]:
+            brains = {"claude": StubBrain(True, "claude"), "local": StubBrain(local_ready, "local"),
+                      "api": StubBrain(True, "api")}
+            fake = types.SimpleNamespace(brain="claude", brains=brains, turn=0, active=None, status=lambda *a: None,
+                                         memory=types.SimpleNamespace(lessons_for=lambda p: []), reply=lambda *a: None,
+                                         on_tool=lambda n: None, speaker=types.SimpleNamespace(wait_idle=lambda: None),
+                                         wake=lambda *a: None, last_turn_id=None)
+            turn, logged = Turn(fake, "hello"), []
+            turn.record = lambda brain, outcome: logged.append(brain) or {"outcome": outcome, "flags": [], "brain": brain}
+            Engine._ask(fake, turn, 0)
+            assert brains["claude"].asked == 0 and brains["api"].asked == 0, "local only asked a cloud brain"
+            if expect and brain_allowed("local"):
+                assert brains["local"].asked == 1 and turn.replies[-1] == with_address("local"), turn.replies
+            elif not expect:
+                assert brains["local"].asked == 0 and turn.replies[-1].startswith("Local only is on"), turn.replies
+                assert logged == ["none"], f"a turn no brain saw was logged as {logged}"
+        CFG["local_only"] = False
+        assert brain_allowed("claude") and brain_allowed("api"), "local only off must allow every brain"
+    finally:
+        CFG.update(saved)
+    print("  claude and a cloud API skipped, the local model answered", file=sys.stderr)
 
     if not quick and LocalBrain.available():
         print(f"brain: local model {CFG['local_model']} with a tool call", file=sys.stderr)

@@ -131,7 +131,7 @@ function engineEnv() {
   delete env.ANTHROPIC_API_KEY;
   delete env.JARVIS_API_KEY;
   const c = config() || {};
-  if (c.claude_auth === 'api_key') { const k = secret('anthropic'); if (k) env.ANTHROPIC_API_KEY = k; }
+  if (c.claude_auth === 'api_key' && !c.local_only) { const k = secret('anthropic'); if (k) env.ANTHROPIC_API_KEY = k; }
   const k = secret('api');
   if (k) env.JARVIS_API_KEY = k;
   return env;

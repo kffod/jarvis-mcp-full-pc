@@ -28,9 +28,9 @@ function setBrain(b, available) {
     btn.setAttribute('aria-checked', on);
     btn.disabled = avail[name] === false && !on;
     btn.title = avail[name] === false ? {
-      claude: 'Claude Code not found or no API key (Settings)',
+      claude: 'Claude Code not found, no API key, or Local only is on (Settings)',
       local: 'Local model not installed, turned off, or its server is unreachable (Settings)',
-      api: 'No API provider set up (Settings)',
+      api: 'No API provider set up, or Local only is on and the server is not on your network (Settings)',
     }[name] : '';
   }
 }

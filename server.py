@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import ImageGrab
 
-mcp = MCPServer("pc-control", version="1.1.0")  # without version= mcp 2.x reports an empty version
+mcp = MCPServer("pc-control", version="1.1.1")  # without version= mcp 2.x reports an empty version
 _one_tool_at_a_time = threading.Lock()  # mcp 2.x runs plain def tools in parallel threads; two yes/no questions must not overlap
 
 IS_WIN, IS_MAC, IS_LINUX = sys.platform == "win32", sys.platform == "darwin", sys.platform.startswith("linux")

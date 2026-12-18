@@ -162,8 +162,8 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 |---|---|
 | 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Claude Desktop, Ollama, and anything missing on this system |
 | 2. Performance | Preset, which GPU, and under Advanced: speech model and device, voice engine and device, local model, context, GPU layers, keep-alive |
-| 3. Brain | Default brain. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models) and key |
-| 4. Voice & mic | Microphone, voice, how long it keeps listening after a reply |
+| 3. Brain | **Local only** switch. Default brain. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models) and key |
+| 4. Voice & mic | Microphone, voice, what Jarvis calls you ("sir" by default, so replies end like "Done, sir."; leave it blank for nothing), how long it keeps listening after a reply |
 | 5. Install | **Download and set up** everything above, with progress. Add pc-control to Claude Desktop / Claude Code. Desktop shortcut, start at login |
 
 **Open Jarvis later:** from the Start menu, Applications or your app menu, or the desktop shortcut. Closing the window keeps it running in the tray / menu bar (click the icon to bring it back); **Quit Jarvis** in its menu exits it.
@@ -206,6 +206,8 @@ npm start
 | **API / server** | Any OpenAI-compatible `/v1/chat/completions` endpoint with streaming and tool calls | Your existing API keys, or your own GPU server |
 
 Order of fallback: your default brain first, then the others that are set up. A failed attempt is logged so it can become training data.
+
+**Local only.** Turn on **Local only** on the Brain page of the setup wizard to keep every request on your own hardware. Jarvis then never uses Claude, not even as a backup, and uses the local model or an API server only when its address is on this computer or your own network: `localhost`, private addresses such as `192.168.x.x` or `10.x.x.x`, VPN addresses such as Tailscale's `100.x.x.x`, and names like `spark.local` or `gpu-box`. Internet addresses are never used, and neither are Ollama's cloud models (names ending in `-cloud`), which run on ollama.com. The local model doesn't get the screenshot and mouse tools, so Jarvis can't see the screen or use the mouse in this mode. Setup still needs the internet once, to download the models.
 
 ### Big hardware: DGX Spark, GPU servers, multi-GPU boxes
 
@@ -362,6 +364,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 | Speech recognition is slow | Use a smaller Whisper model, or move it to the GPU in Settings → Advanced |
 | GPU out of memory | Use the system voice, set the local model to "processor only", or pick a smaller local model |
 | Local brain greyed out | Ollama isn't running, the model isn't pulled, or the remote address is unreachable |
+| Claude or API greyed out with Local only on | Expected: Local only allows only servers on this computer or your own network. Turn it off in Settings → Brain to use them |
 | A setup step failed | The wizard shows the error and what to do. Fix it, then press the button again |
 | Electron failed to install (`install.ps1`) | Delete `jarvis-app\node_modules` and run the installer again |
 | Anything else | Read `engine.log` in Jarvis's folder, then [open an issue](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose) |
@@ -371,7 +374,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 Jarvis gives an AI control of your computer. Treat it like giving someone your keyboard.
 
 - Destructive actions need a "yes" (spoken, typed or clicked). The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Jarvis at content you don't trust (web pages, emails) and then ask it to act on that content.
-- Conversation logs and the lessons file stay on your computer. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, set up only the local brain.
+- Conversation logs and the lessons file stay on your computer. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, turn on **Local only** (see [Brains](#brains)): Jarvis then never sends a request to Claude or an internet API.
 - The installers are not code-signed yet. Download them only from this repository's releases, and check them against `SHA256SUMS.txt`.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

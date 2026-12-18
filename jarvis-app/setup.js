@@ -19,6 +19,31 @@ const localGb = () => (parseFloat((cfg.local_model.match(/(\d+(?:\.\d+)?)b/i) ||
 
 let hw = null, cfg = null, step = 0, shownStep = -1, hasKeys = {}, newKeys = {}, prepared = false, info = {};
 const isLocalHost = h => /\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(h || 'http://localhost');
+// "Local only" allows this computer and the user's own network. The engine decides (on_own_network in
+// jarvis_engine.py); this copy only drives the hints and buttons here.
+function onOwnNetwork(url) {
+  url = String(url || '').trim();
+  if (!url || /[\\@]/.test(url.split(/[/?#]/, 3).slice(0, 3).join('/'))) return false; // user@host, backslashes: refused
+  let host;
+  try { host = new URL(/:\/\//.test(url) ? url : `http://${url}`).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, ''); } catch { return false; }
+  if (!host) return false;
+  const mapped = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/); // [::ffff:192.168.1.5] -> 192.168.1.5
+  if (mapped) { const [x, y] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)]; host = `${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`; }
+  const v4 = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return host === '0.0.0.0' || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+  }
+  if (host.includes(':')) return host === '::1' || /^f[cd]|^fe[89ab]/.test(host);
+  return host === 'localhost' || !host.includes('.') || /\.(localhost|local|lan|home\.arpa|internal)$/.test(host);
+}
+// Ollama "cloud" models (gpt-oss:120b-cloud, ...) run on ollama.com, so Local only refuses them (CLOUD_MODEL in the engine)
+const isCloudModel = m => /[-:]cloud$/i.test(String(m || '').trim());
+const brainBlocked = b => cfg.local_only && (b === 'claude'
+  || (b === 'api' && (!onOwnNetwork(cfg.api_base_url) || isCloudModel(cfg.api_model)))
+  || (b === 'local' && (!onOwnNetwork(cfg.ollama_host) || isCloudModel(cfg.local_model))));
+// a brain Local only allows that is also set up
+const usable = b => !brainBlocked(b) && (b === 'local' ? cfg.local_enabled : b === 'api' ? !!(cfg.api_base_url && cfg.api_model) : true);
 // OpenAI-compatible endpoints: cloud APIs, or a model server on your own hardware (DGX Spark, GPU box)
 const PROVIDERS = [
   ['OpenAI', 'https://api.openai.com/v1'], ['Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'],
@@ -139,9 +164,9 @@ const showCodeMcp = () => hw.claude_cli || seq.tasks.some(t => t.id === 'claude'
 function planTasks() {
   const tasks = [];
   if (cfg.local_enabled && isLocalHost(cfg.ollama_host) && !hw.ollama.installed) tasks.push({ id: 'ollama', label: 'Ollama (runs the local model)' });
-  if (cfg.brain === 'claude' && !hw.claude_cli) tasks.push({ id: 'claude', label: 'Claude Code (lets Jarvis use Claude)' });
+  if (cfg.brain === 'claude' && !cfg.local_only && !hw.claude_cli) tasks.push({ id: 'claude', label: 'Claude Code (lets Jarvis use Claude)' });
   tasks.push({ id: 'models', label: 'Speech recognition, voice and local model' });
-  if (hw.claude_desktop.length || hw.claude_cli || tasks.some(t => t.id === 'claude')) tasks.push({ id: 'mcp', label: 'Let Claude control this computer (pc-control)' });
+  if (!cfg.local_only && (hw.claude_desktop.length || hw.claude_cli || tasks.some(t => t.id === 'claude'))) tasks.push({ id: 'mcp', label: 'Let Claude control this computer (pc-control)' });
   return tasks.map(t => ({ ...t, status: 'waiting', error: '', log: '', logId: `log_${t.id}`, progress: {} }));
 }
 const RUNNERS = {
@@ -232,7 +257,7 @@ function taskHtml(task, i) {
     <pre class="log" id="${task.logId}"${task.log ? '' : ' hidden'}>${esc(task.log)}</pre></div>`;
 }
 function signInCard() {
-  if (cfg.brain !== 'claude' || cfg.claude_auth !== 'subscription' || !hw.claude_cli) return '';
+  if (cfg.brain !== 'claude' || cfg.local_only || cfg.claude_auth !== 'subscription' || !hw.claude_cli) return '';
   if (!seq.claudeInstalled && info.claudeSignedIn) return '';
   return `<div class="card"><b>Sign in to Claude</b>
     <p class="small muted">Claude Code needs a one-time sign-in with your Claude account. A terminal window opens; follow the steps there, then come back.</p>
@@ -291,12 +316,22 @@ const pages = [
     const remote = !isLocalHost(cfg.ollama_host);
     return `<h1>Brain</h1>
       <p class="lead">Who answers your requests. If the chosen one can't, Jarvis automatically asks the next one that is set up.</p>
+      <label class="radio${cfg.local_only ? ' on' : ''}" style="margin-bottom:18px"><input type="checkbox" id="localOnly"${cfg.local_only ? ' checked' : ''}>
+        <span><b>Local only</b><small>Jarvis never uses Claude or a cloud API, not even as a backup. Only the local model and model servers on this computer or your own network answer. Setup still downloads the models once.</small></span></label>
       <h3>Default</h3>
-      <div class="seg" id="brainSeg" style="margin-bottom:18px">
-        ${[['claude', 'Claude'], ['local', 'Local model'], ['api', 'API / server']].map(([v, l]) => `<button type="button" data-b="${v}" class="${cfg.brain === v ? 'on' : ''}">${l}</button>`).join('')}
+      <div class="seg" id="brainSeg" style="margin-bottom:${cfg.local_only ? 8 : 18}px">
+        ${[['claude', 'Claude'], ['local', 'Local model'], ['api', 'API / server']].map(([v, l]) => `<button type="button" data-b="${v}" class="${cfg.brain === v ? 'on' : ''}"${brainBlocked(v) ? ' disabled' : ''}>${l}</button>`).join('')}
       </div>
+      ${cfg.local_only ? `<p class="small muted" style="margin:0 0 ${usable('local') || usable('api') ? 18 : 6}px">${[
+        'Claude is off.',
+        cfg.api_base_url && !onOwnNetwork(cfg.api_base_url) ? 'The API address below is on the internet, so it is not used.' : '',
+        cfg.api_base_url && isCloudModel(cfg.api_model) ? 'The API model is an Ollama cloud model, so it is not used.' : '',
+        cfg.local_enabled && !onOwnNetwork(cfg.ollama_host) ? 'The Ollama address is not on your own network, so the local model is not used.' : '',
+        cfg.local_enabled && isCloudModel(cfg.local_model) ? 'The local model is an Ollama cloud model (it runs on ollama.com), so it is not used.' : '',
+      ].filter(Boolean).join(' ')}</p>
+      ${usable('local') || usable('api') ? '' : '<p class="small err" style="margin:0 0 18px">Nothing can answer yet: turn on the local model below, or set an API server on your own network.</p>'}` : ''}
 
-      <h3>Claude</h3>
+      ${cfg.local_only ? '' : `<h3>Claude</h3>
       ${hw.claude_cli ? '' : '<p class="small muted">Claude Code is not installed yet. Both options below use it: with Claude as the default brain, setup installs it on the last step.</p>'}
       <label class="radio${cfg.claude_auth === 'subscription' ? ' on' : ''}"><input type="radio" name="auth" value="subscription"${cfg.claude_auth === 'subscription' ? ' checked' : ''}>
         <span><b>Claude subscription</b><small>Uses the Claude Code sign-in on this computer. Usage counts toward your plan.</small></span></label>
@@ -304,6 +339,7 @@ const pages = [
         <span><b>Anthropic API key</b><small>Pay per request with your own key. Stored encrypted on this computer, never in the config file.</small></span></label>
       ${cfg.claude_auth === 'api_key' ? `<div style="margin:0 0 10px">${keyBox('anthropic', 'Anthropic API key', 'Key from console.anthropic.com')}</div>` : ''}
       <label class="field" style="margin-bottom:18px">Claude model<select id="claudeModel">${[['sonnet', 'Sonnet: balanced (recommended)'], ['haiku', 'Haiku: fastest and cheapest'], ['opus', 'Opus: smartest, slower']].map(([v, l]) => opt(v, l, cfg.claude_model === v)).join('')}</select></label>
+      `}
 
       <h3>Local model (Ollama)</h3>
       <label class="check"><input type="checkbox" id="localOn"${cfg.local_enabled ? ' checked' : ''}> Use a local model (${esc(cfg.local_model)}): private, works offline, backs the others up</label>
@@ -331,6 +367,7 @@ const pages = [
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <label class="field">Microphone<select id="mic">${hw.mics.map(m => opt(m, m, m === cfg.mic)).join('')}</select></label>
         <label class="field">${cfg.tts_engine === 'xtts' ? 'Neural voice' : SYS_VOICE}<select id="voice">${voices.map(v => opt(v, v, v.toLowerCase().includes(String(cfg.voice).toLowerCase()))).join('')}</select></label>
+        <label class="field">Jarvis calls you<input id="addressAs" maxlength="40" value="${esc(cfg.address_as ?? 'sir')}" placeholder="Blank: no name. Or sir, madam, boss, your name"></label>
         <label class="field">Keep listening after a reply without the wake word: <b id="fuVal">${cfg.follow_up_seconds} s</b>
           <input type="range" id="followUp" min="0" max="15" step="1" value="${cfg.follow_up_seconds}"></label>
       </div>`;
@@ -380,14 +417,27 @@ const binders = [
     renderMeter();
   },
   () => {
-    $('brainSeg').onclick = e => { const b = e.target.closest('button'); if (b) { cfg.brain = b.dataset.b; render(); } };
+    $('brainSeg').onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) { cfg.brain = b.dataset.b; render(); } };
+    $('localOnly').onchange = e => {
+      cfg.local_only = e.target.checked;
+      if (cfg.local_only && brainBlocked(cfg.brain)) {
+        // move to a brain that is allowed and set up (a LAN server stays the choice); else turn the local model on
+        cfg.brain = ['local', 'api'].find(usable) || 'local';
+        if (cfg.brain === 'local') cfg.local_enabled = true;
+      }
+      render();
+    };
     for (const r of document.querySelectorAll('input[name=auth]')) r.onchange = () => { cfg.claude_auth = r.value; render(); };
     for (const name of ['anthropic', 'api']) if ($(`key_${name}`)) $(`key_${name}`).oninput = e => { newKeys[name] = e.target.value.trim() || undefined; };
     for (const b of document.querySelectorAll('[data-forget]')) b.onclick = () => { newKeys[b.dataset.forget] = ''; render(); };
-    $('claudeModel').onchange = e => { cfg.claude_model = e.target.value; };
-    $('localOn').onchange = e => { cfg.local_enabled = e.target.checked; if (!cfg.local_enabled && cfg.brain === 'local') cfg.brain = 'claude'; render(); };
+    if ($('claudeModel')) $('claudeModel').onchange = e => { cfg.claude_model = e.target.value; };
+    $('localOn').onchange = e => {
+      cfg.local_enabled = e.target.checked;
+      if (!cfg.local_enabled && cfg.brain === 'local') cfg.brain = cfg.local_only ? 'api' : 'claude'; // the warning shows when api isn't set up
+      render();
+    };
     if ($('olWhere')) $('olWhere').onchange = e => { cfg.ollama_host = e.target.value === 'pc' ? 'http://localhost:11434' : ''; render(); if ($('olHost') && !$('olHost').disabled) $('olHost').focus(); };
-    if ($('olHost')) $('olHost').onchange = e => { cfg.ollama_host = e.target.value.trim(); };
+    if ($('olHost')) $('olHost').onchange = e => { cfg.ollama_host = e.target.value.trim(); if (cfg.local_only) render(); };
     $('provider').onchange = e => {
       const p = PROVIDERS.find(([n]) => n === e.target.value);
       cfg.api_provider = p ? p[0] : '';
@@ -395,8 +445,8 @@ const binders = [
       if (!p) cfg.api_model = '';
       render();
     };
-    $('apiBase').onchange = e => { cfg.api_base_url = e.target.value.trim(); };
-    $('apiModel').onchange = e => { cfg.api_model = e.target.value.trim(); };
+    $('apiBase').onchange = e => { cfg.api_base_url = e.target.value.trim(); if (cfg.local_only) render(); };
+    $('apiModel').onchange = e => { cfg.api_model = e.target.value.trim(); if (cfg.local_only) render(); };
     $('loadModels').onclick = async () => {
       cfg.api_base_url = $('apiBase').value.trim();
       if (!cfg.api_base_url) { $('modelMsg').textContent = 'Enter the base URL first.'; return; }
@@ -412,6 +462,7 @@ const binders = [
   () => {
     if ($('mic')) $('mic').onchange = e => { cfg.mic = e.target.value; };
     if ($('voice')) $('voice').onchange = e => { cfg.voice = e.target.value; };
+    $('addressAs').onchange = e => { cfg.address_as = e.target.value.trim(); };
     $('followUp').oninput = e => { cfg.follow_up_seconds = Number(e.target.value); $('fuVal').textContent = `${e.target.value} s`; };
   },
   () => {

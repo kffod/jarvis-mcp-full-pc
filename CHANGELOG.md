@@ -2,6 +2,14 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.1] - 2026-12-18
+
+Jarvis can now run strictly on your own hardware, and it calls you "sir".
+
+### Added
+- **Local only** switch on the setup wizard's Brain page. When it's on, Jarvis never uses Claude, not even as a backup, and uses the local model or an API server only when its address is on this computer or your own network (localhost, private and VPN addresses, `.local` names), and never an Ollama cloud model. The Claude Code install step, the Claude sign-in and the pc-control registration for Claude are skipped. The engine enforces the setting itself, so a stale brain choice in `config.json` can't start Claude.
+- **Jarvis calls you "sir"**: every reply ends with it ("Done, sir.", "Which one, sir?"), and so do Jarvis's own phrases ("Jarvis online, sir."). Change it to anything, or leave it blank, on the setup wizard's Voice page (`address_as` in `config.json`). Every brain is asked to say it, and Jarvis adds it to the reply's last sentence when a model forgets.
+
 ## [1.1.0] - 2026-12-18
 
 Jarvis now runs on Windows, macOS and Linux, and installs itself on a brand-new computer.
@@ -80,6 +88,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.1.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.0
 [1.0.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.1
 [1.0.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.0
