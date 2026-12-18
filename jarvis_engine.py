@@ -412,6 +412,7 @@ if __name__ == "__main__" and "--detect" in sys.argv:
 
 import asyncio
 import collections
+import difflib
 import logging
 import queue
 import tempfile
@@ -566,6 +567,89 @@ class SentenceStream:
         self.buf = ""
 
 
+# ---------------- own-voice echo ----------------
+# With speakers instead of a headset the mic also hears Jarvis. Whisper writes that echo down a little wrong
+# ("Online, served." for "online, sir"), and it can come mixed with the user's own words.
+
+GREETING = "Jarvis online."  # it says its own wake word: one more reason to filter the echo
+ECHO_TAIL = 0.6  # speakers (Bluetooth most of all) lag the voice: speech starting this soon after Jarvis stopped is echo
+_ECHO_WORD = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*")
+
+
+def _echo_words(text: str) -> list:
+    """[(word lower-cased without apostrophes, start, end)] so the user's part can be cut out of the original text."""
+    return [(m.group().lower().replace("'", ""), m.start(), m.end()) for m in _ECHO_WORD.finditer(text)]
+
+
+def strip_echo(heard: str, said: list, overlapped: bool) -> str:
+    """The user's own words in ``heard``; "" when it is only Jarvis's voice coming back through the mic.
+    said: the sentences Jarvis spoke around then. overlapped: the speech began while Jarvis was talking, so the echoed
+    words are cut out and the rest is kept ("Open Chrome. Done, sir." -> "Open Chrome"). Otherwise the user spoke
+    after Jarvis had finished, and only a near-copy of one of its sentences is dropped."""
+    words = _echo_words(heard)
+    heard_w = [w for w, _, _ in words]
+    if not heard_w or not said:
+        return heard
+    if not overlapped:
+        for sentence in said:
+            ratio = difflib.SequenceMatcher(None, heard_w, [w for w, _, _ in _echo_words(sentence)], autojunk=False).ratio()
+            if len(heard_w) >= 2 and ratio >= 0.8:  # "online sir" for "Jarvis online, sir."
+                return ""
+        return heard
+    if WAKE.match(heard) and not any(WAKE.match(sentence) for sentence in said):
+        return heard  # the user calling Jarvis over its voice: its sentences don't start with its name (bar the greeting)
+    if len(heard_w) <= 2:  # a word or two ("yes", "Chrome"): never echo for one word picked out of a longer sentence
+        # ("Say yes or no.", "Safari or Chrome, sir?"), only as a whole short sentence or two words in Jarvis's order
+        h = " ".join(heard_w)
+        sents = [[w for w, _, _ in _echo_words(x)] for y in said for x in re.split(r"(?<=[.!?])\s+", y)]
+        def near(a):
+            return difflib.SequenceMatcher(None, h, " ".join(a)).ratio() >= 0.75
+        if any(near(x) for x in sents if x):
+            return ""  # "Okay, sir." / "Done."
+        if STOP.search(h) or WAKE.match(heard) or server.parse_yes_no(h) is not None:
+            return heard
+        address = [w for w, _, _ in _echo_words(str(CFG.get("address_as") or ""))]
+        # the mic often drops the middle ("online ... sir"): any two of a sentence's words, in its order
+        pairs = len(heard_w) == 2 and any(near([x[i], x[j]]) for x in sents for i in range(len(x)) for j in range(i + 1, len(x)))
+        return "" if pairs or (address and heard_w == address[-1:]) else heard  # "Online, served." / a stray "Sir"
+    # shortcut: numbers and contractions aren't normalised ("three forty five" vs Whisper's "3:45"); add if echo slips by
+    spoken = [w for sentence in said for w, _, _ in _echo_words(sentence)]
+    vocab = set(spoken)
+    # a near spelling counts as the same word: Whisper mishears the echo ("assists" for "assist")
+    mapped = [w if w in vocab or len(w) < 4 else (difflib.get_close_matches(w, vocab, 1, 0.8) or [w])[0] for w in heard_w]
+    # line the heard words up with what Jarvis said; "insert" = spoken words the mic didn't catch
+    ops = [op for op in difflib.SequenceMatcher(None, mapped, spoken, autojunk=False).get_opcodes() if op[0] != "insert"]
+    # a run of 2+ words in Jarvis's order is echo; one shared word in a longer sentence could be chance
+    echo = [tag == "equal" and i2 - i1 >= 2 for tag, i1, i2, _, _ in ops]
+    grew = True
+    while grew:  # 1-2 words next to echo, standing where Jarvis said other words, are echo misheard ("could" / "can")
+        grew = False
+        for k, (tag, i1, i2, _, _) in enumerate(ops):
+            seg = " ".join(heard_w[i1:i2])
+            if echo[k] or tag == "delete" or i2 - i1 > 2 or STOP.search(seg) or WAKE.match(seg) \
+                    or server.parse_yes_no(seg) is not None:
+                continue  # "delete": words Jarvis never said, the user's own; stop / Jarvis / yes / no stay the user's
+            if (k and echo[k - 1]) or (k + 1 < len(ops) and echo[k + 1]):
+                echo[k] = grew = True
+    covered = [False] * len(mapped)
+    for is_echo, (_, i1, i2, _, _) in zip(echo, ops):
+        if is_echo:
+            covered[i1:i2] = [True] * (i2 - i1)
+    if sum(covered) < 0.5 * len(mapped):
+        return heard  # mostly the user, talking over Jarvis
+    runs, start = [], None
+    for i, c in enumerate(covered + [True]):
+        if not c and start is None:
+            start = i
+        elif c and start is not None:
+            runs.append((start, i))
+            start = None
+    rest = " ".join(heard[words[a][1]:words[b - 1][2]] for a, b in runs)
+    if sum(b - a for a, b in runs) >= 2 or STOP.search(rest) or WAKE.match(rest) or server.parse_yes_no(rest) is not None:
+        return rest
+    return ""  # a stray word left over from the echo
+
+
 # ---------------- learning ----------------
 
 def _words(text: str) -> set:
@@ -657,7 +741,24 @@ class Memory:
         training/preferences.jsonl: prompt + chosen + rejected, from fallbacks (the other brain fixed it).
         training/failures.jsonl: everything that went wrong, to review. (Downvote corrections become lessons.)"""
         sft, prefs, fails = [], [], []
-        for t in self.turns.values():
+        prev, greeting = None, with_address(GREETING)
+        for t in sorted(self.turns.values(), key=lambda t: t.get("ts", 0)):
+            # logged before the echo guard: a request that repeats Jarvis's previous reply is its own voice, not a user
+            said = [greeting] + ([prev["reply"]] if prev and t.get("ts", 0) - prev.get("ts", 0) < 30 else [])
+            said = [y for y in said if y]
+            said += [x for y in said for x in re.split(r"(?<=[.!?])\s+", y)]
+            heard = [w for w, _, _ in _echo_words(t["prompt"])]
+            # no audio timing in the log, so be strict: a near-copy of its reply or one of its sentences, a short echo,
+            # or 4+ of its words in a row; a follow-up reusing a few ("pause the music on Spotify" after "Playing
+            # music on Spotify") is the user's
+            echo = strip_echo(t["prompt"], said, overlapped=False) == "" or (
+                len(heard) <= 2 and strip_echo(t["prompt"], said, overlapped=True) == "") or any(
+                difflib.SequenceMatcher(None, heard, w := [x for x, _, _ in _echo_words(y)], autojunk=False)
+                .find_longest_match(0, len(heard), 0, len(w)).size >= 4 for y in said)
+            prev = t
+            if echo:
+                fails.append({**t, "flags": [*t.get("flags", []), "echo"]})
+                continue
             msgs = [{"role": "system", "content": LOCAL_PROMPT}, {"role": "user", "content": t["prompt"]}]
             for tool in t.get("tools", []):
                 msgs.append({"role": "assistant", "content": "",
@@ -806,7 +907,7 @@ class Listener(threading.Thread):
             h = c = np.zeros((1, 1, 128), dtype=np.float32)
             context = np.zeros(64, dtype=np.float32)
             preroll = collections.deque(maxlen=10)  # ~0.3 s kept before speech starts so the first syllable isn't cut
-            speech, silence, voiced, n = [], 0, 0, 0
+            speech, silence, voiced, n, lead = [], 0, 0, 0, 0  # lead: pre-roll frames at the start of speech
             while not self.engine.muted:
                 raw = read()
                 if len(raw) < FRAME * 2:
@@ -831,11 +932,11 @@ class Listener(threading.Thread):
                     silence = 0 if is_speech else silence + 1
                     if silence >= END_SILENCE_FRAMES or len(speech) > 30 * SR // FRAME:
                         if voiced >= 8:  # at least ~0.25 s of actual speech
-                            started = time.time() - len(speech) * FRAME / SR
+                            started = time.time() - (len(speech) - lead) * FRAME / SR  # when the voice began
                             self.utterances.put((started, np.concatenate(speech)))
                         speech, silence, voiced = [], 0, 0
                 elif is_speech:
-                    speech, voiced = [*preroll, frame], 1
+                    speech, voiced, lead = [*preroll, frame], 1, len(preroll)
                 else:
                     preroll.append(frame)
             emit("level", v=0)
@@ -917,6 +1018,12 @@ class _Voice:
         self.pending = 0
         self.lock = threading.Lock()
         self.text_q = queue.Queue()
+        self.said = collections.deque(maxlen=40)  # [text, start, end] spoken aloud: to tell its echo from the user
+
+    def _speaking(self, text: str) -> list:
+        entry = [text, time.time(), float("inf")]  # the end is set when it has played
+        self.said.append(entry)
+        return entry
 
     @property
     def busy(self):
@@ -991,10 +1098,12 @@ class XttsVoice(_Voice):
             gen, text, clip, seconds = self.play_q.get()
             if gen == self.gen:
                 self.on_play(text)
+                entry = self._speaking(text)
                 play_audio(clip, 24000)
                 end = time.time() + seconds + 0.05
                 while time.time() < end and gen == self.gen:
                     time.sleep(0.03)
+                entry[2] = time.time()
             if isinstance(clip, Path):
                 clip.unlink(missing_ok=True)
             self._done()
@@ -1034,10 +1143,12 @@ class SystemVoice(_Voice):
             gen, text = self.text_q.get()
             if gen == self.gen and (cmd := tts_command(text, voice)):
                 self.on_play(text)
+                entry = self._speaking(text)
                 try:
                     self._speak(*cmd, gen)
                 except (OSError, subprocess.SubprocessError):
                     log.exception("system voice failed for %r", text)
+                entry[2] = time.time()
             self._done()
 
     def _speak(self, argv: list, data, gen: int):
@@ -1065,11 +1176,13 @@ class SystemVoice(_Voice):
             gen, text = self.text_q.get()
             if gen == self.gen:
                 self.on_play(text)
+                entry = self._speaking(text)
                 voice.Speak(text, 1)  # async, so an interrupt can cut it off
                 while not voice.WaitUntilDone(50):
                     if gen != self.gen:
                         voice.Speak("", 3)  # async + purge
                         break
+                entry[2] = time.time()
             self._done()
 
 
@@ -1471,7 +1584,7 @@ class Engine:
                 threading.Thread(target=self.brains[self.brain].warm, daemon=True).start()
             threading.Thread(target=self._watch, daemon=True).start()
             self.ready.set()
-            self.speaker.say(with_address("Jarvis online."))
+            self.speaker.say(with_address(GREETING))
             self.go_idle()
             self._hear_loop()
         except Exception as e:
@@ -1577,6 +1690,12 @@ class Engine:
             log.info("heard: %r (busy=%s)", text, self.busy)
             if not text or self.muted:
                 continue
+            own = self.without_echo(text, started, len(audio) / SR)
+            if own != text:
+                log.info("own voice: %r -> %r", text, own)
+                if not own:
+                    continue  # only Jarvis's echo: never answer itself
+                text = own
             if self.hear_answer(text, started):
                 continue
             wake = WAKE.match(text)
@@ -1596,6 +1715,15 @@ class Engine:
                 self.wake()
                 continue
             self.run(command)
+
+    def without_echo(self, text: str, started: float, seconds: float) -> str:
+        """The user's words in what the mic heard, with Jarvis's own voice (from the speakers) taken out."""
+        said = list(self.speaker.said) if self.speaker else []
+        ended = started + seconds
+        overlapped = any(s <= ended and started <= e + ECHO_TAIL for _, s, e in said)
+        if overlapped:  # began, or ran on, while Jarvis was talking
+            return strip_echo(text, [t for t, s, e in said if s <= ended and started <= e + ECHO_TAIL], True)
+        return strip_echo(text, [t for t, s, e in said if e >= started - 8], False)
 
     def hear_answer(self, text: str, started: float) -> bool:
         """While a risky tool waits for a yes or no, speech is its answer, not a new request. Returns True if consumed."""
@@ -2172,6 +2300,60 @@ def selftest(quick=False):
     finally:
         CFG["address_as"] = saved_name
     print("  'Done.' -> 'Done, sir.', said once per reply, off when blank", file=sys.stderr)
+
+    print("echo: Jarvis never answers its own voice coming back through the mic", file=sys.stderr)
+    for heard, said, own in [  # heard while Jarvis was talking (speakers, no headset)
+        ("online sir", "Jarvis online, sir.", ""),  # its greeting, wake word and all
+        ("Sorry, I couldn't get an answer so...", "Sorry, I couldn't get an answer, sir.", ""),
+        ("Online, served.", "Online and ready, sir.", ""),  # misheard echo
+        ("What could I do for you?", "Ready, sir. What can I do for you?", ""),
+        ("App store opens up", "App Store opened, sir.", ""),
+        ("Open Notes. Done sir", "Done, sir.", "Open Notes"),  # the user's words before the echo are kept
+        ("It is open sir. Would you like more? Wait wait wait.", "It is open, sir. Would you like more?", "Wait wait wait"),
+        ("Standing by sir tell me what to do okay stop stop", "Standing by, sir. Tell me what to do.", "okay stop stop"),
+        ("stop", "Here is a long story about the weather.", "stop"),  # talking over Jarvis
+        ("Jarvis close Safari and Mail", "You have Notes, Safari and Mail open, sir.", "Jarvis close Safari and Mail"),
+        ("yes", "Should I close Notes, sir? Say yes or no.", "yes"),  # a quick answer, not echo of one word
+        ("Chrome", "Which browser, Safari or Chrome, sir?", "Chrome"),
+        ("close notes", "Notes is open, sir.", "close notes"),
+        ("Okay sir", "Okay, sir.", ""),
+        ("Open Safari please", "The weather today is sunny and warm, sir.", "Open Safari please"),
+    ]:
+        assert strip_echo(heard, [said], True) == own, (heard, strip_echo(heard, [said], True))
+    for heard, said, own in [  # said after Jarvis had finished: only a near-copy is dropped
+        ("Yes, open the App Store", "Would you like me to open the App Store for you?", "Yes, open the App Store"),
+        ("yes", "Should I close Notes, sir? Say yes or no.", "yes"),
+        ("Standing by, sir.", "Standing by, sir.", ""),
+    ]:
+        assert strip_echo(heard, [said], False) == own, (heard, strip_echo(heard, [said], False))
+    t0 = time.time() - 30
+    talk = types.SimpleNamespace(speaker=types.SimpleNamespace(said=collections.deque(
+        [["Opening Notes, sir.", t0, t0 + 1.5], ["Anything else, sir?", t0 + 1.6, t0 + 3.0]])))
+    assert Engine.without_echo(talk, "Opening notes sir anything else", t0 + 0.4, 2.0) == ""  # during its speech
+    assert Engine.without_echo(talk, "Anything else sir", t0 + 3.3, 0.8) == ""  # speaker lag after it stopped
+    assert Engine.without_echo(talk, "Open Safari", t0 + 6.0, 1.0) == "Open Safari"  # the user, afterwards
+    assert Engine.without_echo(talk, "Anything else, sir?", t0 + 6.0, 1.0) == ""  # a near-copy, even afterwards
+    assert Engine.without_echo(types.SimpleNamespace(speaker=None), "hello", t0, 1.0) == "hello"
+    mem = Memory(Path(tempfile.mkdtemp()))
+    mem.record({"id": "e0", "ts": 50, "brain": "local", "prompt": "online sir", "reply": "Ready, sir.",
+                "tools": [], "outcome": "ok", "flags": []})  # heard its own greeting
+    mem.record({"id": "e1", "ts": 100, "brain": "local", "prompt": "is it open", "reply": "App Store is open, sir.",
+                "tools": [], "outcome": "ok", "flags": []})
+    mem.record({"id": "e2", "ts": 104, "brain": "local", "prompt": "App store is open sir", "reply": "Yes, sir.",
+                "tools": [], "outcome": "ok", "flags": []})
+    ex = mem.export()
+    sft = [json.loads(l) for l in (Path(ex["dir"]) / "sft.jsonl").read_text(encoding="utf-8").splitlines()]
+    fails = [json.loads(l) for l in (Path(ex["dir"]) / "failures.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [m["messages"][1]["content"] for m in sft] == ["is it open"], "an echo turn is not a training example"
+    mem.record({"id": "e3", "ts": 200, "brain": "local", "prompt": "play some music on Spotify",
+                "reply": "Playing music on Spotify, sir.", "tools": [], "outcome": "ok", "flags": []})
+    mem.record({"id": "e4", "ts": 210, "brain": "local", "prompt": "pause the music on Spotify", "reply": "Paused, sir.",
+                "tools": [], "outcome": "ok", "flags": []})
+    ex = mem.export()
+    sft = [json.loads(l) for l in (Path(ex["dir"]) / "sft.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "pause the music on Spotify" in [m["messages"][1]["content"] for m in sft], "a real follow-up stays"
+    assert [f["id"] for f in fails] == ["e0", "e2"] and all("echo" in f["flags"] for f in fails), fails
+    print("  echoes dropped, the user's own words kept, training export skips echo turns", file=sys.stderr)
 
     print("local only: Claude never asked, cloud servers refused, own network allowed", file=sys.stderr)
     for url, own in [("http://localhost:11434", True), ("127.0.0.1:8000", True), ("http://[::1]:1234/v1", True),

@@ -2,6 +2,14 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.2] - 2026-12-18
+
+Jarvis no longer answers its own voice.
+
+### Fixed
+- **Own-voice echo** (macOS, and any computer using speakers instead of a headset): the microphone picked up Jarvis's reply, and Jarvis answered it as a new request, over and over ("Sorry, I couldn't get an answer, sir" heard and answered again; its greeting "Jarvis online, sir" even woke it up). Jarvis now remembers what it said and when. Speech that starts while it is talking (or within a moment after, for speaker lag) has Jarvis's words taken out, so only the user's own words count: "Open Notes. Done, sir." becomes "Open Notes", and a plain echo is ignored. Speech after it finished is ignored only when it repeats one of Jarvis's sentences. This tolerates speech-recognition mistakes ("Online, served." for "online, sir"). "Stop", the wake word and quick answers ("yes", "Chrome") are always kept, even when they repeat a word Jarvis just said.
+- **Training export** leaves out those echo turns: a request that repeats Jarvis's previous reply, or its greeting, goes to `failures.jsonl` with an `echo` flag instead of `sft.jsonl`. Export again to clean data logged with an older version.
+
 ## [1.1.1] - 2026-12-18
 
 Jarvis can now run strictly on your own hardware, and it calls you "sir".
@@ -88,6 +96,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.1.2]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.2
 [1.1.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.0
 [1.0.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.0.1

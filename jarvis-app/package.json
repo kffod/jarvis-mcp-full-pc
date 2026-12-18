@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "productName": "Jarvis",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Hands-free voice assistant that controls your PC with Claude, any OpenAI-compatible API or a local model",
   "author": "kffod",
   "license": "MIT",

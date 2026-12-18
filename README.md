@@ -361,6 +361,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 | Mouse, keyboard or window tools do nothing | macOS: turn on Jarvis under Privacy & Security → Accessibility. Linux on Wayland: only X11 / Xwayland apps can be controlled |
 | Screenshots are black or empty (macOS) | Turn on Jarvis under Privacy & Security → Screen & System Audio Recording, then restart Jarvis |
 | "Jarvis is damaged and can't be opened" (macOS) | Run `xattr -dr com.apple.quarantine /Applications/Jarvis.app`, or install with the one-command install |
+| Jarvis answers its own voice | Fixed in 1.1.2: it ignores its own echo from the speakers. If it still happens, turn the speaker volume down or use a headset; `engine.log` shows each ignored echo as `own voice: ...` |
 | Speech recognition is slow | Use a smaller Whisper model, or move it to the GPU in Settings → Advanced |
 | GPU out of memory | Use the system voice, set the local model to "processor only", or pick a smaller local model |
 | Local brain greyed out | Ollama isn't running, the model isn't pulled, or the remote address is unreachable |

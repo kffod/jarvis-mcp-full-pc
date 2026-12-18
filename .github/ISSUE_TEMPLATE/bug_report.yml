@@ -30,7 +30,7 @@ body:
     id: versions
     attributes:
       label: System, Jarvis version and how you installed it
-      placeholder: e.g. Windows 11 24H2 / macOS 15.4 / Ubuntu 24.04 Wayland, Jarvis 1.1.1, from the .exe / .dmg / .deb / AppImage / install.ps1
+      placeholder: e.g. Windows 11 24H2 / macOS 15.4 / Ubuntu 24.04 Wayland, Jarvis 1.1.2, from the .exe / .dmg / .deb / AppImage / install.ps1
   - type: textarea
     id: log
     attributes:
