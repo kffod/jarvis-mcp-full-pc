@@ -5,6 +5,10 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ## [Unreleased]
 
 ### Fixed
+- **Confirmation cards no longer take an Enter as yes**: a "Should I …?" card put the keyboard on **Yes**, so pressing Enter in the message box as it appeared approved the action. **No** now has the focus, and **Yes** is shown as the risky choice.
+- **The recommended preset fits the card**: a 4 GB card was recommended Balanced, and the next page showed "5.1 of 4 GB". The recommendation and the memory meter now use one estimate, presets are labelled by what they really need (**Balanced: 6 GB+**, **Performance: 10 GB+**), GPU presets are only offered with an NVIDIA card, and the Apple preset only on M-series Macs.
+- **Neural voice without a working GPU**: a config copied from another computer, or a broken graphics driver, stopped Jarvis at start. It now uses the system voice and says so in the chat. Without any config, the engine no longer assumes an NVIDIA card.
+- **"Own server" saved a made-up address** (`http://YOUR-SERVER:8000/v1`) as the Base URL. It is now only the box's example text, and an address saved that way is cleared.
 - **Overwriting a file can't wipe it any more**: `write_file` writes beside the file and then swaps it in, so a failed or interrupted write leaves the old file whole instead of empty or half-written.
 - **Command timeouts on Windows**: a command that started another program (`ping -n 30 …`) held the call until that program ended, even past the timeout (a 2 s timeout took 14 s), and the program kept running. The whole command is now stopped on time, as on macOS and Linux.
 - **Command output on Windows** came back garbled for accented and non-Latin text ("héllo" as "h‚llo"): PowerShell now writes UTF-8.
@@ -13,6 +17,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **No display (SSH, servers)**: opening a file or app said "Opened" although nothing could open, so Jarvis told you it was done. It now says there is no display and points to the command tools.
 
 ### Changed
+- **Setup: one-click fixes when the card is too full**: the memory meter offers **Use the system voice**, **Smaller local model** and **Local model on the processor** for whatever is on the GPU. **Finish without downloading** is no longer styled as the main button.
 - **Commands before clicking**: every brain is told to do a job with a shell command or a file tool whenever one can, and to use windows, keys and the mouse only for work that is really inside an app. A command takes a moment where the screen takes many steps, and it doesn't break when a window moves.
 
 ### Added
