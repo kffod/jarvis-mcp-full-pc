@@ -254,6 +254,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `delete_path` | Delete (to the Recycle Bin or Trash) | Yes |
 | `move_path` | Move or rename (never overwrites) | |
 | `open_item` | Open apps, files, folders, URLs | |
+| `web_fetch` | Fetch a web page and return its readable text, tables and links (no browser window); long pages come in parts | Yes, for addresses on this computer or your own network |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |

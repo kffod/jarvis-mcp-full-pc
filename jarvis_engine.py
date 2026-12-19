@@ -534,8 +534,8 @@ def prompts(system: str = sys.platform) -> tuple:
     local = (
         f"You are Jarvis, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
         "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
-        "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
-        "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
+        "files and websites, web_fetch to read or pull data from a web page, system_info for battery, memory, disk and "
+        "CPU, list_processes for running programs, window to list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
         f"and run_command ({shell}) for anything else. Prefer run_command and the file tools over keys and windows "
         f"whenever both would work: they are faster and more reliable. {SPOKEN_STYLE}")
     if name := str(CFG.get("address_as") or "").strip():
@@ -2314,6 +2314,66 @@ def selftest(quick=False):
     assert server.mouse_scroll("sideways").startswith("Error") and server.mouse_scroll("down", 0).startswith("Error")
     assert server.mouse_drag(1, 1, 2, 2, scale=9).startswith("Error") and server.mouse_move(1, 1, scale=-1).startswith("Error")
     assert {"window", "press_keys", "type_text"} <= set(LOCAL_TOOLS) and not {t for t in LOCAL_TOOLS if t.startswith("mouse")}
+
+    print("web_fetch: readable text, tables, links; own-network addresses ask first; redirects checked", file=sys.stderr)
+    page_html = ("<html><head><title> Test  page </title><script>var x = 1;</script></head><body>"
+                 "<nav><a href='/menu'>Menu</a></nav><main><h1>Hello</h1><p>First   paragraph with a "
+                 "<a href='/docs'>docs link</a>.</p><ul><li>one</li><li>two</li></ul>"
+                 "<table><tr><th>Name</th><th><h3>Size</h3></th></tr><tr><td>a|b</td><td>2</td></tr></table>"
+                 "<p>" + "Filler text. " * 20 + "</p></main><footer>Copyright</footer></body></html>")
+    p = server._PageText("http://example.test/dir/")
+    p.feed(page_html)
+    title, text, tables, links = p.result()
+    assert title == "Test page" and text.startswith("# Hello\n\nFirst paragraph with a docs link.\n\n- one\n- two"), text
+    assert "two\n\n| Name | Size |\n| a\\|b | 2 |\n\nFiller" in text, "the table sits where the page has it"
+    assert "##" not in text and not {"Menu", "Copyright", "var x"} & set(text.split()), text
+    fake = server._PageText("http://x.test/")
+    fake.feed("<p>a \x009\x00 b</p>")  # a page can't fake a table marker
+    assert fake.result()[1] == "a 9 b"
+    assert tables == [[["Name", "Size"], ["a|b", "2"]]] and links == [("docs link", "http://example.test/docs")], (tables, links)
+    assert server._table_text(tables[0]) == "| Name | Size |\n| a\\|b | 2 |"
+    lay = server._PageText("http://x.test/")
+    lay.feed("<table><tr><td>" + "Long layout cell. " * 30 + "</td></tr></table>")
+    assert lay.result()[1].startswith("Long layout cell.") and not lay.tables, "a layout table is page text"
+    assert server._own_address("127.0.0.1") and server._own_address("192.168.1.1") and not server._own_address("8.8.8.8")
+    assert server.web_fetch("file:///etc/passwd").startswith("Error: only http") and server.web_fetch("http://").startswith("Error")
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            code, ctype, body = {"/page": (200, "text/html; charset=utf-8", page_html.encode()),
+                                 "/long": (200, "text/plain", ("word " * 400).encode()),
+                                 "/pic": (200, "image/png", b"\x89PNG")}.get(self.path, (404, "text/plain", b"no"))
+            if self.path == "/r":
+                code, ctype, body = 302, "text/plain", b""
+            self.send_response(code)
+            if self.path == "/r":
+                self.send_header("Location", "/page")
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{site.server_address[1]}"
+    try:
+        asked = []
+        server.confirm_hook = lambda action: asked.append(action) or False
+        assert server.web_fetch(base + "/page").startswith("NOT DONE") and "own network" in asked[0], "own network: asks first"
+        server.confirm_hook = lambda action: asked.append(action) or True
+        got = server.web_fetch(base + "/r")  # redirect followed (same host: asked once), final URL reported
+        assert f"URL: {base}/page" in got and "# Hello" in got and "| Name | Size |" in got and f"- docs link: {base}/docs" in got, got
+        assert len(asked) == 2, asked
+        assert len(server.web_fetch(base + "/page", max_chars=50).split("\n\n", 1)[1]) == 50, "max_chars bounds it all"
+        part = server.web_fetch(base + "/long", max_chars=100)
+        assert "start=100 for more" in part.split("\n\n")[0] and server.web_fetch(base + "/long", start=1990).endswith("word"), part
+        assert server.web_fetch(base + "/pic").startswith("Not a text page") and "HTTP 404" in server.web_fetch(base + "/nope")
+    finally:
+        server.confirm_hook = None
+        site.shutdown()
+    assert "web_fetch" in LOCAL_TOOLS
 
     print("confirmations: risky tools ask through Jarvis; answer by voice, typing or the app's buttons", file=sys.stderr)
     assert server.parse_yes_no("Yes, go ahead") is True and server.parse_yes_no("no, don't") is False
