@@ -122,7 +122,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 ## Why Jarvis
 
 - **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis", barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
-- **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this computer or on another box like a **DGX Spark**. If one brain fails, the next one takes over automatically.
+- **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this computer or on another box like a **DGX Spark**. If the default brain can't answer, the backups you tick take over, in order. Setup finds LM Studio, llama.cpp and vLLM servers already running on this computer, and its **Test** button says whether a model can use tools (which is how Jarvis controls the computer).
 - **Fits your hardware.** The setup wizard detects your GPUs, VRAM, RAM and microphones and picks the biggest preset its VRAM estimate says fits (CPU only, 6 GB+ GPU, 10 GB+ GPU, Apple Silicon). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
 - **Full computer control, with guardrails.** Shell (PowerShell on Windows, your login shell on macOS and Linux), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. The delete tool uses the Recycle Bin or Trash.
 - **Learns from its mistakes.** Every request is logged on your computer. Failures are flagged automatically (tool errors, refusals, fallbacks, interruptions, asking again). 👍/👎, "thanks" and "that's wrong" turn into lessons that shape later answers, and one click exports **fine-tuning data** (SFT + preference pairs) for your local model.
@@ -163,7 +163,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 |---|---|
 | 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Claude Desktop, Ollama, and anything missing on this system |
 | 2. Performance | Preset, which GPU, and under Advanced: speech model and device, voice engine and device, local model, context, GPU layers, keep-alive |
-| 3. Brain | **Local only** switch. Default brain. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models) and key |
+| 3. Brain | **Local only** switch. Default brain, and which others are **backups**; only brains in use show their settings. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models, or pick a server found running on this computer) and key. **Test** checks the address, the model and tool support |
 | 4. Voice & mic | Microphone, voice, what Jarvis calls you ("sir" by default, so replies end like "Done, sir."; leave it blank for nothing), how long it keeps listening after a reply |
 | 5. Install | **Download and set up** everything above, with progress. Add pc-control to Claude Desktop / Claude Code. Desktop shortcut, start at login |
 
@@ -230,7 +230,7 @@ vllm serve Qwen/Qwen2.5-32B-Instruct --enable-auto-tool-choice --tool-call-parse
 # Llama 3.x: --tool-call-parser llama3_json
 ```
 
-Base URL `http://<server>:8000/v1`. Press **Load** next to the Model box to list what the server serves. The API key can stay blank for most self-hosted servers. If a server can't do tool calls, Jarvis falls back to chat-only answers for that brain.
+Base URL `http://<server>:8000/v1`. Press **Load** next to the Model box to list what the server serves. The API key can stay blank for most self-hosted servers. If a server can't do tool calls, Jarvis falls back to chat-only answers for that brain; **Test** tells you before you start (on llama.cpp, start `llama-server` with `--jinja` for tool calls). Local models with less than 8K context get the core tools only, so the tool list fits.
 
 ## Hardware presets
 

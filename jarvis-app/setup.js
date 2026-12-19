@@ -56,6 +56,22 @@ const PROVIDERS = [
   ['LM Studio', 'http://localhost:1234/v1'], ['llama.cpp server', 'http://localhost:8080/v1'],
   ['Ollama (OpenAI mode)', 'http://localhost:11434/v1'], ['Other OpenAI-compatible endpoint', ''],
 ];
+// Brains: the default answers; the ticked backups are asked in BRAIN_ORDER when it can't (fallback_order in the engine)
+const BRAIN_ORDER = ['claude', 'local', 'api'];
+const BRAIN_NAMES = { claude: 'Claude', local: 'Local model (Ollama)', api: 'API or model server' };
+const BRAIN_BLURBS = {
+  claude: "Anthropic's Claude through Claude Code: the most capable, and it can see the screen.",
+  local: 'A model running in Ollama: private, and it works offline.',
+  api: 'Any OpenAI-compatible endpoint: cloud providers, or models you host yourself (LM Studio, llama.cpp, vLLM, NVIDIA NIM, SGLang).',
+};
+const tests = {}; // the Test buttons' last verdicts, kept across re-renders
+let apiModels = []; // models the API server listed (Load, or a server found running on this computer)
+const inChain = b => cfg.brain === b || cfg.backups.includes(b);
+// the local model is used when it is the default or a backup: Ollama's install, the download and the GPU estimate follow
+const syncLocal = () => { cfg.local_enabled = inChain('local'); };
+const setBackup = (b, on) => { cfg.backups = BRAIN_ORDER.filter(x => (x === b ? on : cfg.backups.includes(x))); syncLocal(); };
+// configs from before backups existed: what was set up then (a Claude not installed was skipped anyway)
+const initialBackups = () => BRAIN_ORDER.filter(b => (b === 'claude' ? hw.claude_cli : b === 'local' ? cfg.local_enabled : !!(cfg.api_base_url && cfg.api_model)));
 const opts = { desktopShortcut: false, startAtLogin: false };
 const mcpOpts = { desktop: true, code: true };
 // Windows: the Setup.exe makes the shortcut; a source install has none. Linux: an app-menu entry (the .deb has its own).
@@ -187,7 +203,7 @@ const showCodeMcp = () => hw.claude_cli || seq.tasks.some(t => t.id === 'claude'
 function planTasks() {
   const tasks = [];
   if (cfg.local_enabled && isLocalHost(cfg.ollama_host) && !hw.ollama.installed) tasks.push({ id: 'ollama', label: 'Ollama (runs the local model)' });
-  if (cfg.brain === 'claude' && !cfg.local_only && !hw.claude_cli) tasks.push({ id: 'claude', label: 'Claude Code (lets Jarvis use Claude)' });
+  if (inChain('claude') && !cfg.local_only && !hw.claude_cli) tasks.push({ id: 'claude', label: 'Claude Code (lets Jarvis use Claude)' });
   tasks.push({ id: 'models', label: 'Speech recognition, voice and local model' });
   if (!cfg.local_only && (hw.claude_desktop.length || hw.claude_cli || tasks.some(t => t.id === 'claude'))) tasks.push({ id: 'mcp', label: 'Let Claude control this computer (pc-control)' });
   return tasks.map(t => ({ ...t, status: 'waiting', error: '', log: '', logId: `log_${t.id}`, progress: {} }));
@@ -280,7 +296,7 @@ function taskHtml(task, i) {
     <pre class="log" id="${task.logId}"${task.log ? '' : ' hidden'}>${esc(task.log)}</pre></div>`;
 }
 function signInCard() {
-  if (cfg.brain !== 'claude' || cfg.local_only || cfg.claude_auth !== 'subscription' || !hw.claude_cli) return '';
+  if (!inChain('claude') || cfg.local_only || cfg.claude_auth !== 'subscription' || !hw.claude_cli) return '';
   if (!seq.claudeInstalled && info.claudeSignedIn) return '';
   return `<div class="card"><b>Sign in to Claude</b>
     <p class="small muted">Claude Code needs a one-time sign-in with your Claude account. A terminal window opens; follow the steps there, then come back.</p>
@@ -337,8 +353,46 @@ const pages = [
         placeholder="${hasKeys[name] && newKeys[name] !== '' ? 'A key is saved. Type to replace it.' : placeholder}">
       ${hasKeys[name] && newKeys[name] !== '' ? `<button type="button" class="danger" data-forget="${name}">Remove</button>` : ''}</span></label>`;
     const remote = !isLocalHost(cfg.ollama_host);
+    const testRow = kind => `<div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+      <button type="button" data-test="${kind}">Test</button><span class="small ${tests[kind]?.cls || 'muted'}" id="test_${kind}">${esc(tests[kind]?.text || '')}</span></div>`;
+    const body = {
+      claude: () => `${hw.claude_cli ? '' : '<p class="small muted">Claude Code is not installed yet: setup installs it on the last step.</p>'}
+        <label class="radio${cfg.claude_auth === 'subscription' ? ' on' : ''}" style="margin-top:10px"><input type="radio" name="auth" value="subscription"${cfg.claude_auth === 'subscription' ? ' checked' : ''}>
+          <span><b>Claude subscription</b><small>Uses the Claude Code sign-in on this computer. Usage counts toward your plan.</small></span></label>
+        <label class="radio${cfg.claude_auth === 'api_key' ? ' on' : ''}"><input type="radio" name="auth" value="api_key"${cfg.claude_auth === 'api_key' ? ' checked' : ''}>
+          <span><b>Anthropic API key</b><small>Pay per request with your own key. Stored encrypted on this computer, never in the config file.</small></span></label>
+        ${cfg.claude_auth === 'api_key' ? `<div style="margin:0 0 10px">${keyBox('anthropic', 'Anthropic API key', 'Key from console.anthropic.com')}</div>` : ''}
+        <label class="field">Claude model<select id="claudeModel">${[['sonnet', 'Sonnet: balanced (recommended)'], ['haiku', 'Haiku: fastest and cheapest'], ['opus', 'Opus: smartest, slower']].map(([v, l]) => opt(v, l, cfg.claude_model === v)).join('')}</select></label>`,
+      local: () => `<div class="grid2" style="margin-top:10px">
+          <label class="field">Runs on<select id="olWhere">${opt('pc', 'This computer', !remote)}${opt('remote', 'Another machine (DGX Spark, GPU server...)', remote)}</select></label>
+          <label class="field">Ollama address<input id="olHost" value="${esc(cfg.ollama_host)}" placeholder="http://spark.local:11434"${remote ? '' : ' disabled'}></label>
+        </div>
+        ${remote ? '<p class="small muted">On that machine, start Ollama with OLLAMA_HOST=0.0.0.0 so this computer can reach it. The model is downloaded there, and its memory settings apply there. A 128 GB DGX Spark can run 70B-class models.</p>' : ''}
+        <p class="small muted" style="margin:8px 0 0">Model: <b>${esc(cfg.local_model)}</b>. Pick another under Performance, Advanced.</p>
+        ${testRow('local')}`,
+      api: () => `<div class="grid2" style="margin-top:10px">
+          <label class="field">Provider<select id="provider">${opt('', 'Choose…', !cfg.api_provider)}${PROVIDERS.map(([n]) => opt(n, n, cfg.api_provider === n)).join('')}</select></label>
+          <label class="field">Base URL<input id="apiBase" value="${esc(cfg.api_base_url)}" placeholder="${esc(PROVIDERS.find(([n]) => n === cfg.api_provider)?.[2] || 'https://.../v1')}"></label>
+          <label class="field">Model
+            <span style="display:flex;gap:8px"><input id="apiModel" list="apiModels" style="flex:1" value="${esc(cfg.api_model)}" placeholder="model id"><button type="button" id="loadModels">Load</button></span>
+            <datalist id="apiModels">${apiModels.map(m => `<option value="${esc(m)}">`).join('')}</datalist><span class="small" id="modelMsg"></span></label>
+          ${keyBox('api', 'API key (blank for most own servers)', 'Provider API key')}
+        </div>
+        ${testRow('api')}`,
+    };
+    // model servers already running here (LM Studio, llama.cpp, vLLM): one click fills in the API settings
+    const found = hw.servers?.length ? `<p class="small" style="margin:8px 0 0">Running on this computer:
+      ${hw.servers.map((s, i) => `<button type="button" data-server="${i}" style="margin:4px 6px 0 0">${esc(s.name)} · ${s.models.length} model${s.models.length === 1 ? '' : 's'}</button>`).join('')}</p>` : '';
+    const card = b => `<div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${BRAIN_NAMES[b]}</b>
+        ${cfg.brain === b ? '<span class="badge">Default</span>'
+          : `<label class="check" style="margin:0"><input type="checkbox" data-backup="${b}"${cfg.backups.includes(b) ? ' checked' : ''}${brainBlocked(b) ? ' disabled' : ''}> Backup</label>`}</div>
+      <p class="small muted" style="margin:4px 0 0">${BRAIN_BLURBS[b]}</p>
+      ${b === 'api' ? found : ''}
+      ${inChain(b) ? body[b]() : ''}</div>`;
+    const shown = [cfg.brain, ...BRAIN_ORDER.filter(b => b !== cfg.brain)].filter(b => !(cfg.local_only && b === 'claude'));
     return `<h1>Brain</h1>
-      <p class="lead">Who answers your requests. If the chosen one can't, Jarvis automatically asks the next one that is set up.</p>
+      <p class="lead">Who answers your requests. If the default can't, Jarvis asks the backups you tick, in the order shown.</p>
       <label class="radio${cfg.local_only ? ' on' : ''}" style="margin-bottom:18px"><input type="checkbox" id="localOnly"${cfg.local_only ? ' checked' : ''}>
         <span><b>Local only</b><small>Jarvis never uses Claude or a cloud API, not even as a backup. Only the local model and model servers on this computer or your own network answer. Setup still downloads the models once.</small></span></label>
       <h3>Default</h3>
@@ -352,36 +406,8 @@ const pages = [
         cfg.local_enabled && !onOwnNetwork(cfg.ollama_host) ? 'The Ollama address is not on your own network, so the local model is not used.' : '',
         cfg.local_enabled && isCloudModel(cfg.local_model) ? 'The local model is an Ollama cloud model (it runs on ollama.com), so it is not used.' : '',
       ].filter(Boolean).join(' ')}</p>
-      ${usable('local') || usable('api') ? '' : '<p class="small err" style="margin:0 0 18px">Nothing can answer yet: turn on the local model below, or set an API server on your own network.</p>'}` : ''}
-
-      ${cfg.local_only ? '' : `<h3>Claude</h3>
-      ${hw.claude_cli ? '' : '<p class="small muted">Claude Code is not installed yet. Both options below use it: with Claude as the default brain, setup installs it on the last step.</p>'}
-      <label class="radio${cfg.claude_auth === 'subscription' ? ' on' : ''}"><input type="radio" name="auth" value="subscription"${cfg.claude_auth === 'subscription' ? ' checked' : ''}>
-        <span><b>Claude subscription</b><small>Uses the Claude Code sign-in on this computer. Usage counts toward your plan.</small></span></label>
-      <label class="radio${cfg.claude_auth === 'api_key' ? ' on' : ''}"><input type="radio" name="auth" value="api_key"${cfg.claude_auth === 'api_key' ? ' checked' : ''}>
-        <span><b>Anthropic API key</b><small>Pay per request with your own key. Stored encrypted on this computer, never in the config file.</small></span></label>
-      ${cfg.claude_auth === 'api_key' ? `<div style="margin:0 0 10px">${keyBox('anthropic', 'Anthropic API key', 'Key from console.anthropic.com')}</div>` : ''}
-      <label class="field" style="margin-bottom:18px">Claude model<select id="claudeModel">${[['sonnet', 'Sonnet: balanced (recommended)'], ['haiku', 'Haiku: fastest and cheapest'], ['opus', 'Opus: smartest, slower']].map(([v, l]) => opt(v, l, cfg.claude_model === v)).join('')}</select></label>
-      `}
-
-      <h3>Local model (Ollama)</h3>
-      <label class="check"><input type="checkbox" id="localOn"${cfg.local_enabled ? ' checked' : ''}> Use a local model (${esc(cfg.local_model)}): private, works offline, backs the others up</label>
-      ${cfg.local_enabled ? `<div class="grid2" style="margin:8px 0 6px">
-        <label class="field">Runs on<select id="olWhere">${opt('pc', 'This computer', !remote)}${opt('remote', 'Another machine (DGX Spark, GPU server...)', remote)}</select></label>
-        <label class="field">Ollama address<input id="olHost" value="${esc(cfg.ollama_host)}" placeholder="http://spark.local:11434"${remote ? '' : ' disabled'}></label>
-      </div>
-      ${remote ? '<p class="small muted" style="margin:0 0 18px">On that machine, start Ollama with OLLAMA_HOST=0.0.0.0 so this computer can reach it. The model is downloaded there, and its memory settings apply there. A 128 GB DGX Spark can run 70B-class models.</p>' : '<div style="margin-bottom:18px"></div>'}` : '<div style="margin-bottom:18px"></div>'}
-
-      <h3>Any API or model server</h3>
-      <p class="small muted" style="margin:0 0 10px">Any OpenAI-compatible endpoint: cloud providers, or models you host yourself (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio) on a DGX Spark or GPU server.</p>
-      <div class="grid2">
-        <label class="field">Provider<select id="provider">${opt('', 'Not used', !cfg.api_base_url)}${PROVIDERS.map(([n]) => opt(n, n, cfg.api_provider === n)).join('')}</select></label>
-        <label class="field">Base URL<input id="apiBase" value="${esc(cfg.api_base_url)}" placeholder="${esc(PROVIDERS.find(([n]) => n === cfg.api_provider)?.[2] || 'https://.../v1')}"></label>
-        <label class="field">Model
-          <span style="display:flex;gap:8px"><input id="apiModel" list="apiModels" style="flex:1" value="${esc(cfg.api_model)}" placeholder="model id"><button type="button" id="loadModels">Load</button></span>
-          <datalist id="apiModels"></datalist><span class="small" id="modelMsg"></span></label>
-        ${keyBox('api', 'API key (blank for most own servers)', 'Provider API key')}
-      </div>`;
+      ${usable('local') || usable('api') ? '' : '<p class="small err" style="margin:0 0 18px">Nothing can answer yet: tick the local model as a backup, or set an API server on your own network.</p>'}` : ''}
+      ${shown.map(card).join('')}`;
   },
   () => {
     const voices = cfg.tts_engine === 'xtts' ? hw.xtts_voices : hw.system_voices;
@@ -442,47 +468,82 @@ const binders = [
     renderMeter();
   },
   () => {
-    $('brainSeg').onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) { cfg.brain = b.dataset.b; render(); } };
+    $('brainSeg').onclick = e => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      const old = cfg.brain;
+      cfg.brain = b.dataset.b;
+      if (old !== cfg.brain) setBackup(old, true); // the old default stays in the chain, as a backup
+      syncLocal();
+      render();
+    };
+    for (const c of document.querySelectorAll('[data-backup]')) c.onchange = () => { setBackup(c.dataset.backup, c.checked); render(); };
     $('localOnly').onchange = e => {
       cfg.local_only = e.target.checked;
       if (cfg.local_only && brainBlocked(cfg.brain)) {
-        // move to a brain that is allowed and set up (a LAN server stays the choice); else turn the local model on
+        // move to a brain that is allowed and set up (a LAN server stays the choice); else the local model
         cfg.brain = ['local', 'api'].find(usable) || 'local';
-        if (cfg.brain === 'local') cfg.local_enabled = true;
       }
+      syncLocal();
       render();
     };
     for (const r of document.querySelectorAll('input[name=auth]')) r.onchange = () => { cfg.claude_auth = r.value; render(); };
     for (const name of ['anthropic', 'api']) if ($(`key_${name}`)) $(`key_${name}`).oninput = e => { newKeys[name] = e.target.value.trim() || undefined; };
     for (const b of document.querySelectorAll('[data-forget]')) b.onclick = () => { newKeys[b.dataset.forget] = ''; render(); };
     if ($('claudeModel')) $('claudeModel').onchange = e => { cfg.claude_model = e.target.value; };
-    $('localOn').onchange = e => {
-      cfg.local_enabled = e.target.checked;
-      if (!cfg.local_enabled && cfg.brain === 'local') cfg.brain = cfg.local_only ? 'api' : 'claude'; // the warning shows when api isn't set up
-      render();
-    };
-    if ($('olWhere')) $('olWhere').onchange = e => { cfg.ollama_host = e.target.value === 'pc' ? 'http://localhost:11434' : ''; render(); if ($('olHost') && !$('olHost').disabled) $('olHost').focus(); };
-    if ($('olHost')) $('olHost').onchange = e => { cfg.ollama_host = e.target.value.trim(); if (cfg.local_only) render(); };
-    $('provider').onchange = e => {
-      const p = PROVIDERS.find(([n]) => n === e.target.value);
-      cfg.api_provider = p ? p[0] : '';
-      cfg.api_base_url = p ? p[1] : '';
-      if (!p) cfg.api_model = '';
-      render();
-    };
-    $('apiBase').onchange = e => { cfg.api_base_url = e.target.value.trim(); if (cfg.local_only) render(); };
-    $('apiModel').onchange = e => { cfg.api_model = e.target.value.trim(); if (cfg.local_only) render(); };
-    $('loadModels').onclick = async () => {
-      cfg.api_base_url = $('apiBase').value.trim();
-      if (!cfg.api_base_url) { $('modelMsg').textContent = 'Enter the base URL first.'; return; }
-      $('modelMsg').className = 'small muted';
-      $('modelMsg').textContent = 'Loading…';
-      const r = await window.jarvis.invoke('list-models', { baseUrl: cfg.api_base_url, key: newKeys.api });
-      if (r.error) { $('modelMsg').className = 'small err'; $('modelMsg').textContent = `Couldn't list models: ${r.error}`; return; }
-      $('apiModels').innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join('');
-      $('modelMsg').className = 'small ok';
-      $('modelMsg').textContent = `${r.models.length} models found. Click the Model box to pick one.`;
-    };
+    if ($('olWhere')) $('olWhere').onchange = e => { cfg.ollama_host = e.target.value === 'pc' ? 'http://localhost:11434' : ''; delete tests.local; render(); if ($('olHost') && !$('olHost').disabled) $('olHost').focus(); };
+    if ($('olHost')) $('olHost').onchange = e => { cfg.ollama_host = e.target.value.trim(); delete tests.local; if (cfg.local_only) render(); };
+    if ($('provider')) {
+      $('provider').onchange = e => {
+        const p = PROVIDERS.find(([n]) => n === e.target.value);
+        cfg.api_provider = p ? p[0] : '';
+        cfg.api_base_url = p ? p[1] : '';
+        if (!p) cfg.api_model = '';
+        apiModels = [];
+        delete tests.api;
+        render();
+      };
+      $('apiBase').onchange = e => { cfg.api_base_url = e.target.value.trim(); delete tests.api; if (cfg.local_only) render(); };
+      $('apiModel').onchange = e => { cfg.api_model = e.target.value.trim(); delete tests.api; if (cfg.local_only) render(); };
+      $('loadModels').onclick = async () => {
+        cfg.api_base_url = $('apiBase').value.trim();
+        const msg = (cls, text) => { $('modelMsg').className = `small ${cls}`; $('modelMsg').textContent = text; };
+        if (!cfg.api_base_url) return msg('err', 'Enter the base URL first.');
+        if (cfg.local_only && !onOwnNetwork(cfg.api_base_url)) return msg('err', "Local only is on, so Jarvis doesn't contact this address.");
+        msg('muted', 'Loading…');
+        const r = await window.jarvis.invoke('list-models', { baseUrl: cfg.api_base_url, key: newKeys.api });
+        if (r.error) return msg('err', `Couldn't list models: ${r.error}`);
+        apiModels = r.models;
+        $('apiModels').innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join('');
+        msg('ok', `${r.models.length} models found. Click the Model box to pick one.`);
+      };
+    }
+    for (const b of document.querySelectorAll('[data-server]')) {
+      b.onclick = () => { // a server found running on this computer fills in the API settings
+        const s = hw.servers[Number(b.dataset.server)];
+        const p = PROVIDERS.find(([, url]) => url === s.base_url);
+        Object.assign(cfg, { api_provider: p ? p[0] : 'Other OpenAI-compatible endpoint', api_base_url: s.base_url,
+          api_model: s.models.includes(cfg.api_model) ? cfg.api_model : s.models[0] || '' });
+        apiModels = s.models;
+        if (cfg.brain !== 'api') setBackup('api', true);
+        delete tests.api;
+        render();
+      };
+    }
+    for (const b of document.querySelectorAll('[data-test]')) {
+      b.onclick = async () => { // updates only its message: a re-render would empty a key box that is being typed in
+        const kind = b.dataset.test;
+        const show = (cls, text) => { tests[kind] = { cls, text }; const el = $(`test_${kind}`); if (el) { el.className = `small ${cls}`; el.textContent = text; } };
+        if (kind === 'local' && isLocalHost(cfg.ollama_host) && !hw.ollama.installed) return show('warn', 'Ollama is not installed yet: setup installs it and downloads the model on the last step.');
+        b.disabled = true;
+        show('muted', 'Testing…');
+        const r = await window.jarvis.invoke('test-brain', kind === 'local'
+          ? { kind, url: cfg.ollama_host, model: cfg.local_model }
+          : { kind, url: cfg.api_base_url, model: cfg.api_model, key: newKeys.api });
+        b.disabled = false;
+        show(!r.ok ? 'err' : r.tools ? 'ok' : 'warn', r.text);
+      };
+    }
   },
   () => {
     if ($('mic')) $('mic').onchange = e => { cfg.mic = e.target.value; };
@@ -575,6 +636,8 @@ $('next').onclick = async () => {
     cfg = { ...hw.defaults };
     applyPreset(hw.recommended);
   }
+  if (!info.config || !Array.isArray(info.config.backups)) cfg.backups = initialBackups();
+  syncLocal();
   if (/YOUR-SERVER/.test(cfg.api_base_url)) cfg.api_base_url = ''; // example address older versions saved as real
   delete cfg.python; // chosen fresh at every start (see pythonPath in main.js), so an old path can't stick
   if (noXtts()) cfg.tts_engine = 'system';

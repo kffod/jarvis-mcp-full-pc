@@ -63,6 +63,7 @@ DEFAULTS = {
     "preset": _DEFAULT_PRESET, **PRESETS[_DEFAULT_PRESET][1],
     "brain": "claude", "claude_auth": "subscription", "claude_model": "sonnet", "local_enabled": True,
     "local_only": False,  # never Claude; local and API brains only on this computer or the user's own network
+    "backups": ["claude", "local", "api"],  # asked in this order when the default brain can't answer
     "ollama_host": "http://localhost:11434",  # or another machine, e.g. a DGX Spark: http://spark.local:11434
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
     "voice": "Damien Black", "mic": "", "follow_up_seconds": 8,
@@ -1834,6 +1835,12 @@ def brain_name(name: str) -> str:
     return {"claude": "Claude", "local": "the local model", "api": CFG["api_provider"] or "the API model"}[name]
 
 
+def fallback_order(default: str, backups) -> list:
+    """The default brain, then the backups the user picked, in their order (unknown names and repeats dropped)."""
+    known = ("claude", "local", "api")
+    return [default] + [b for i, b in enumerate(backups or []) if b in known and b != default and b not in backups[:i]]
+
+
 class Engine:
     def __init__(self):
         self.brains = {"claude": ClaudeBrain(), "local": LocalBrain(), "api": ApiBrain()}
@@ -2132,7 +2139,7 @@ class Engine:
         lessons = self.memory.lessons_for(turn.prompt)
         if turn.mood in STYLE_HINTS:
             lessons = [*lessons, STYLE_HINTS[turn.mood]]
-        order = [self.brain] + [n for n in self.brains if n != self.brain]
+        order = fallback_order(self.brain, CFG["backups"])
         ok, used, prev = False, None, None
         for i, name in enumerate(order):
             if gen != self.turn:
@@ -2776,6 +2783,9 @@ def selftest(quick=False):
         assert f"{need} GB+" in PRESETS[k][0] and recommend(card(need), "linux", "x86_64", DEFAULTS) in (k, "performance"), (k, need)
     assert preset_names([], "darwin", "x86_64") == ["light"] and preset_names(card(8), "darwin", "arm64") == ["apple", "light"]
     assert preset_names([], "win32", "AMD64") == ["light"]  # no CUDA card: the GPU presets aren't offered
+    assert fallback_order("api", ["local", "api", "claude"]) == ["api", "local", "claude"]
+    assert fallback_order("local", []) == ["local"] and fallback_order("claude", ["x", "api", "api"]) == ["claude", "api"]
+    assert fallback_order("claude", DEFAULTS["backups"]) == ["claude", "local", "api"], "old configs: same order as before"
     assert DEFAULTS["preset"] in ("apple", "light") and DEFAULTS["gpu_index"] is None  # no config: no GPU assumed
     win, mac, lin = (set(required_modules(s).values()) for s in ("win32", "darwin", "linux"))
     extra = {"pynput", "sounddevice", "mss", "send2trash"}
