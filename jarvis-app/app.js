@@ -4,7 +4,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const LABEL = { loading: 'Starting up', idle: 'Ready', awake: 'Listening', thinking: 'Working', speaking: 'Speaking', error: 'Problem', muted: 'Microphone off' };
 const THUMB_UP = '<svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 0 1 2.6 1.9L13 9h5.6a2 2 0 0 1 2 2.3l-1.3 7a2 2 0 0 1-2 1.7H7"/></svg>';
 const THUMB_DOWN = '<svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 0 1-2.6-1.9L11 15H5.4a2 2 0 0 1-2-2.3l1.3-7a2 2 0 0 1 2-1.7H17"/></svg>';
-const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not', failed: 'no answer', fallback: 'the other brain had to step in', interrupted: 'interrupted' };
+const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not', failed: 'no answer', fallback: 'the other brain had to step in', interrupted: 'interrupted', rephrased: 'you asked again' };
 
 let current = null;            // the Jarvis bubble being written: { id, el, text, chips }
 let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
@@ -156,6 +156,17 @@ function renderLearning(ev) {
     if (l.prompt) item.append(el('span', 'small dim', `From: “${l.prompt}”`));
     return item;
   }) : [el('p', 'small dim', 'Nothing yet. Say “Jarvis, remember that …”, add one above, or 👎 a reply.')]));
+  const p = ev.profile || { heard: 0, moods: {} };
+  const moods = Object.entries(p.moods).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} ${n}`).join(' · ');
+  const info = el('div', 'item');
+  const row = el('div', 'row');
+  const reset = el('button', 'ghost small', 'Reset');
+  reset.type = 'button';
+  reset.onclick = () => window.jarvis.send({ cmd: 'reset_profile' });
+  row.append(el('span', null, p.ready ? `Knows your normal voice (${p.heard} requests heard)`
+    : `Learning your normal voice: ${p.heard} of 8 requests. Until then it goes by your words.`), reset);
+  info.append(row, el('span', 'small dim', moods ? `Moods so far: ${moods}` : 'No requests yet.'));
+  $('profile').replaceChildren(info);
   $('failures').replaceChildren(...(ev.failures.length ? ev.failures.map(f => {
     const item = el('div', 'item');
     const row = el('div', 'row');

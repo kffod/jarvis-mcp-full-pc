@@ -370,6 +370,8 @@ const pages = [
         <label class="field">Jarvis calls you<input id="addressAs" maxlength="40" value="${esc(cfg.address_as ?? 'sir')}" placeholder="Blank: no name. Or sir, madam, boss, your name"></label>
         <label class="field">Keep listening after a reply without the wake word: <b id="fuVal">${cfg.follow_up_seconds} s</b>
           <input type="range" id="followUp" min="0" max="15" step="1" value="${cfg.follow_up_seconds}"></label>
+        <label class="radio${cfg.read_mood !== false ? ' on' : ''}"><input type="checkbox" id="readMood"${cfg.read_mood !== false ? ' checked' : ''}>
+          <span><b>Fit replies to how I sound</b><small>Jarvis learns your normal voice and notices when you sound rushed, tense or worried, then answers to suit. It stays on this computer; brains only get the reply style, never how you sound.</small></span></label>
       </div>`;
   },
   () => {
@@ -464,6 +466,7 @@ const binders = [
     if ($('voice')) $('voice').onchange = e => { cfg.voice = e.target.value; };
     $('addressAs').onchange = e => { cfg.address_as = e.target.value.trim(); };
     $('followUp').oninput = e => { cfg.follow_up_seconds = Number(e.target.value); $('fuVal').textContent = `${e.target.value} s`; };
+    $('readMood').onchange = e => { cfg.read_mood = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.read_mood); };
   },
   () => {
     if ($('runBtn')) {
