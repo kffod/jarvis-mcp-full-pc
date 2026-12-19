@@ -9,13 +9,14 @@ const SYS_VOICE = { win32: 'Windows voice', darwin: 'macOS voice' }[PLATFORM] ||
 const STEPS = ['Your computer', 'Performance', 'Brain', 'Voice & mic', 'Install'];
 const PRESET_TEXT = {
   light: `Speech recognition and voice run on the processor. ${SYS_VOICE}, small 1.5B local model. Works on any computer.`,
-  balanced: 'Accurate speech recognition and the natural neural voice on the graphics card, 3B local model. Best for 4 to 6 GB cards.',
-  performance: 'Most accurate speech recognition and a smarter 7B local model. Needs 8 GB or more of video memory.',
+  balanced: 'Accurate speech recognition and the natural neural voice on the graphics card, 3B local model. Best for 6 to 8 GB cards.',
+  performance: 'Most accurate speech recognition and a smarter 7B local model. Needs 10 GB or more of video memory.',
   apple: 'Made for M-series Macs: accurate speech recognition, the macOS voice, and a 3B local model on the Mac\'s graphics chip.',
 };
-const STT_GB = { tiny: 0.3, base: 0.4, small: 0.7, medium: 1.7, 'large-v3': 3.3 };
-// q4 local models need ~0.62 GB per billion parameters plus runtime overhead; context adds a little
-const localGb = () => (parseFloat((cfg.local_model.match(/(\d+(?:\.\d+)?)b/i) || [])[1] || 3) * 0.62 + 0.4 + cfg.local_ctx / 8192 * 0.5);
+// Same numbers as gpu_estimate_gb in jarvis_engine.py (detect() sends them as hw.estimate), so the meter and the
+// recommended preset agree
+const localGb = () => (parseFloat((cfg.local_model.match(/(\d+(?:\.\d+)?)b/i) || [])[1] || 3) * hw.estimate.gb_per_billion
+  + hw.estimate.runtime_gb + cfg.local_ctx / 8192 * hw.estimate.gb_per_8k_ctx);
 
 let hw = null, cfg = null, step = 0, shownStep = -1, hasKeys = {}, newKeys = {}, prepared = false, info = {};
 const isLocalHost = h => /\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(h || 'http://localhost');
@@ -63,7 +64,7 @@ const noXtts = () => hw.platform === 'linux' && /arm64|aarch64/.test(hw.arch);
 
 // ---------- helpers ----------
 function presetKeys() {
-  return (PLATFORM === 'darwin' ? ['apple', 'light'] : ['light', 'balanced', 'performance']).filter(k => hw.presets[k]);
+  return Object.keys(hw.presets); // the engine sends only the presets that fit this computer (preset_names), in order
 }
 function applyPreset(name) {
   const { label, ...values } = hw.presets[name];
@@ -81,8 +82,8 @@ function vram() {
   const gpu = hw.gpus.find(g => g.index === cfg.gpu_index);
   if (!gpu) return null;
   const parts = [];
-  if (cfg.stt_device === 'cuda') parts.push(['speech recognition', STT_GB[cfg.stt_model] || 1]);
-  if (cfg.tts_engine === 'xtts' && cfg.tts_device === 'cuda') parts.push(['neural voice', 1.9]);
+  if (cfg.stt_device === 'cuda') parts.push(['speech recognition', hw.estimate.stt_gb[cfg.stt_model] || 1]);
+  if (cfg.tts_engine === 'xtts' && cfg.tts_device === 'cuda') parts.push(['neural voice', hw.estimate.xtts_gb]);
   if (cfg.local_enabled && cfg.local_gpu_layers !== 0 && isLocalHost(cfg.ollama_host)) parts.push(['local model', localGb()]);
   const used = parts.reduce((s, [, gb]) => s + gb, 0);
   return { used, total: gpu.vram_mb / 1024, parts };
@@ -93,7 +94,7 @@ function renderMeter() {
   const v = vram();
   if (!v) { box.innerHTML = '<span class="small muted">Everything runs on the processor. Slower, but needs no graphics card.</span>'; return; }
   const pct = Math.min(100, v.used / v.total * 100);
-  const over = v.used > v.total * 0.95;
+  const over = v.used > v.total * hw.estimate.fit;
   box.innerHTML = `<span class="small muted">Estimated video memory use</span>
     <div class="meter"><i style="width:${pct}%;background:${over ? 'var(--amber)' : 'var(--green)'}"></i></div>
     <span class="small ${over ? 'warn' : 'muted'}">${v.used.toFixed(1)} of ${v.total.toFixed(0)} GB: ${v.parts.map(([n, gb]) => `${n} ${gb.toFixed(1)}`).join(', ') || 'nothing on the GPU'}.

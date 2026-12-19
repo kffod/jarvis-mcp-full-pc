@@ -123,7 +123,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 
 - **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis", barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
 - **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this computer or on another box like a **DGX Spark**. If one brain fails, the next one takes over automatically.
-- **Fits your hardware.** The setup wizard detects your GPUs, VRAM, RAM and microphones and picks a preset (CPU only, 4-6 GB GPU, 8 GB+ GPU, Apple Silicon). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
+- **Fits your hardware.** The setup wizard detects your GPUs, VRAM, RAM and microphones and picks the biggest preset its VRAM estimate says fits (CPU only, 6 GB+ GPU, 10 GB+ GPU, Apple Silicon). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
 - **Full computer control, with guardrails.** Shell (PowerShell on Windows, your login shell on macOS and Linux), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. The delete tool uses the Recycle Bin or Trash.
 - **Learns from its mistakes.** Every request is logged on your computer. Failures are flagged automatically (tool errors, refusals, fallbacks, interruptions, asking again). 👍/👎, "thanks" and "that's wrong" turn into lessons that shape later answers, and one click exports **fine-tuning data** (SFT + preference pairs) for your local model.
 - **Answers the way you need right now.** Jarvis learns your normal voice and notices when you sound rushed, tense or worried, then answers to suit: shorter, calmer, or reassuring first. It stays on your computer; brains only get the reply style, never how you sound. Reset or turn it off any time.
@@ -237,8 +237,8 @@ Base URL `http://<server>:8000/v1`. Press **Load** next to the Model box to list
 | Preset | Target | Speech recognition | Voice | Local model | Context |
 |---|---|---|---|---|---|
 | **Light** | Any computer, CPU only | Whisper `base`, CPU | System voice | `qwen2.5:1.5b`, CPU | 2K |
-| **Balanced** | 4-6 GB NVIDIA GPU | Whisper `small`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:3b` | 4K |
-| **Performance** | 8 GB+ NVIDIA GPU | Whisper `medium`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:7b` | 8K |
+| **Balanced** | 6 GB+ NVIDIA GPU | Whisper `small`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:3b` | 4K |
+| **Performance** | 10 GB+ NVIDIA GPU | Whisper `medium`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:7b` | 8K |
 | **Apple Silicon** | Mac with an M-series chip | Whisper `small`, CPU | macOS voice | `qwen2.5:3b` on the Apple GPU | 4K |
 | **Custom** | 24 GB+, DGX Spark | up to `large-v3` | either | any Ollama model (`qwen2.5:32b`, `llama3.3:70b`, ...) | up to 32K |
 

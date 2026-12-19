@@ -46,10 +46,10 @@ PRESETS = {
     "light": ("Light: CPU only, any PC", {
         "gpu_index": None, "stt_model": "base", "stt_device": "cpu", "tts_engine": "system", "tts_device": "cpu",
         "local_model": "qwen2.5:1.5b", "local_ctx": 2048, "local_gpu_layers": 0, "local_keep_alive_min": 5}),
-    "balanced": ("Balanced: 4-6 GB GPU", {
+    "balanced": ("Balanced: 6 GB+ GPU", {  # the GB in these labels must match gpu_estimate_gb (the selftest checks)
         "gpu_index": 0, "stt_model": "small", "stt_device": "cuda", "tts_engine": "xtts", "tts_device": "cuda",
         "local_model": "qwen2.5:3b", "local_ctx": 4096, "local_gpu_layers": None, "local_keep_alive_min": 30}),
-    "performance": ("Performance: 8 GB+ GPU", {
+    "performance": ("Performance: 10 GB+ GPU", {
         "gpu_index": 0, "stt_model": "medium", "stt_device": "cuda", "tts_engine": "xtts", "tts_device": "cuda",
         "local_model": "qwen2.5:7b", "local_ctx": 8192, "local_gpu_layers": None, "local_keep_alive_min": 30}),
     # no CUDA on a Mac: Whisper on the CPU, system voice (XTTS on a CPU is too slow); Ollama uses Metal by itself
@@ -91,6 +91,7 @@ if CFG["claude_auth"] != "api_key":
 import glob
 import importlib.util
 import ipaddress
+import math
 import platform
 import re
 import shutil
@@ -367,13 +368,47 @@ def ollama_places(system: str = sys.platform) -> list:
     return ["/usr/local/bin/ollama", "/usr/bin/ollama"]
 
 
-def recommend(gpus: list, system: str = sys.platform, machine: str = platform.machine()) -> str:
-    if system == "darwin" and machine.lower() in ("arm64", "aarch64"):
+# Video memory estimate, shared with the setup wizard's meter (detect() sends it, setup.js uses the same numbers)
+ESTIMATE = {"stt_gb": {"tiny": 0.3, "base": 0.4, "small": 0.7, "medium": 1.7, "large-v3": 3.3}, "xtts_gb": 1.9,
+            "gb_per_billion": 0.62, "runtime_gb": 0.4, "gb_per_8k_ctx": 0.5,  # q4 models: ~0.62 GB per billion parameters
+            "fit": 0.9}  # use at most this share of the card: the desktop and other apps need some too
+
+
+def gpu_estimate_gb(cfg: dict) -> float:
+    """GB of video memory these settings use on the GPU (only what runs there, and the local model only when its
+    Ollama is on this computer)."""
+    e, gb = ESTIMATE, 0.0
+    if cfg["stt_device"] == "cuda":
+        gb += e["stt_gb"].get(cfg["stt_model"], 1)
+    if cfg["tts_engine"] == "xtts" and cfg["tts_device"] == "cuda":
+        gb += e["xtts_gb"]
+    if cfg.get("local_enabled", True) and cfg["local_gpu_layers"] != 0 and \
+            re.search(r"//(localhost|127\.0\.0\.1|\[::1\])(:|/|$)", cfg.get("ollama_host") or "http://localhost"):
+        m = re.search(r"(\d+(?:\.\d+)?)b", str(cfg["local_model"]), re.I)
+        gb += float(m.group(1) if m else 3) * e["gb_per_billion"] + e["runtime_gb"] + cfg["local_ctx"] / 8192 * e["gb_per_8k_ctx"]
+    return gb
+
+
+def preset_names(gpus: list, system: str = sys.platform, machine: str = platform.machine()) -> list:
+    """The presets that make sense here, in the order setup shows them: the GPU ones need an NVIDIA (CUDA) card,
+    the Apple one an M-series Mac."""
+    if system == "darwin":
+        return ["apple", "light"] if machine.lower() in ("arm64", "aarch64") else ["light"]
+    return ["light", "balanced", "performance"] if gpus else ["light"]
+
+
+def recommend(gpus: list, system: str = sys.platform, machine: str = platform.machine(), cfg: dict | None = None) -> str:
+    """The biggest preset whose estimate fits the card (total memory, so the pick doesn't change with what else runs).
+    cfg (default: the current settings) says whether the local model runs on this computer's GPU at all."""
+    names = preset_names(gpus, system, machine)
+    if "apple" in names:
         return "apple"
     vram = max((g["vram_mb"] for g in gpus), default=0)
     if gpus and not vram:  # unified memory (DGX Spark): the GPU shares system RAM
         vram = int(_ram_gb() * 1024 * 0.5)
-    return "light" if vram < 3500 else "balanced" if vram < 7500 else "performance"
+    budget = vram / 1024 * ESTIMATE["fit"]
+    return next((k for k in ("performance", "balanced") if k in names
+                 and gpu_estimate_gb({**(cfg or CFG), **PRESETS[k][1]}) <= budget), "light")
 
 
 def detect() -> dict:
@@ -401,7 +436,7 @@ def detect() -> dict:
                    "host": OLLAMA, "remote": OLLAMA_IS_REMOTE},
         "claude_cli": bool(shutil.which("claude")), "claude_desktop": _claude_desktop_configs(), "needs": _needs(),
         "python_missing": [pkg for mod, pkg in REQUIRED_MODULES.items() if importlib.util.find_spec(mod) is None],
-        "presets": {k: {"label": label, **values} for k, (label, values) in PRESETS.items()},
+        "presets": {k: {"label": PRESETS[k][0], **PRESETS[k][1]} for k in preset_names(gpus)}, "estimate": ESTIMATE,
         "recommended": recommended, "defaults": DEFAULTS, "config": CFG, "config_path": str(CONFIG_PATH),
     }
 
@@ -2449,7 +2484,15 @@ def selftest(quick=False):
     assert apple["gpu_index"] is None and (apple["stt_model"], apple["stt_device"], apple["tts_engine"]) == ("small", "cpu", "system")
     assert "num_gpu" not in ollama_options(apple) and ollama_options(PRESETS["light"][1])["num_gpu"] == 0  # Metal stays on
     assert recommend([], "darwin", "arm64") == "apple" and recommend([], "darwin", "x86_64") == "light"
-    assert recommend([], "linux", "aarch64") == "light" and recommend(g("8.6"), "win32", "AMD64") == "performance"
+    assert recommend([], "linux", "aarch64") == "light" and recommend([], "win32", "AMD64") == "light"
+    card = lambda gb: [{"index": 0, "name": "x", "vram_mb": gb * 1024, "free_mb": 0, "compute_cap": None}]
+    fits = {gb: recommend(card(gb), "win32", "AMD64", DEFAULTS) for gb in (4, 6, 8, 12)}
+    assert fits == {4: "light", 6: "balanced", 8: "balanced", 12: "performance"}, fits  # a 4 GB card can't hold Balanced
+    for k in ("balanced", "performance"):  # each label's "N GB+" is the smallest card the estimate fits
+        need = math.ceil(gpu_estimate_gb({**DEFAULTS, **PRESETS[k][1]}) / ESTIMATE["fit"])
+        assert f"{need} GB+" in PRESETS[k][0] and recommend(card(need), "linux", "x86_64", DEFAULTS) in (k, "performance"), (k, need)
+    assert preset_names([], "darwin", "x86_64") == ["light"] and preset_names(card(8), "darwin", "arm64") == ["apple", "light"]
+    assert preset_names([], "win32", "AMD64") == ["light"]  # no CUDA card: the GPU presets aren't offered
     assert DEFAULTS["preset"] in ("apple", "light") and DEFAULTS["gpu_index"] is None  # no config: no GPU assumed
     win, mac, lin = (set(required_modules(s).values()) for s in ("win32", "darwin", "linux"))
     extra = {"pynput", "sounddevice", "mss", "send2trash"}
