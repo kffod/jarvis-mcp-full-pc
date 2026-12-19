@@ -255,6 +255,11 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `move_path` | Move or rename (never overwrites) | |
 | `open_item` | Open apps, files, folders, URLs | |
 | `web_fetch` | Fetch a web page and return its readable text, tables and links (no browser window); long pages come in parts | Yes, for addresses on this computer or your own network |
+| `net_check` | Is a site or server reachable, and if not, is it the site or this computer's internet? Name lookup, connection, web request | |
+| `port_check` | Is something answering on a host and port | |
+| `network_info` | Adapters and addresses, router, DNS servers, Wi-Fi network and signal, VPN; the public address on request | |
+| `listening_ports` | Which program listens on which port, and whether other computers can reach it | |
+| `lan_scan` | Devices on your local network (address, name, hardware address), with nmap if installed; never more than the 256 addresses around this computer | Yes |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |

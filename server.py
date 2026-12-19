@@ -1857,5 +1857,280 @@ def web_fetch(url: str, start: int = 0, max_chars: int = 15000) -> str:
     return "\n".join(filter(None, head)) + "\n\n" + part
 
 
+# ---------------- network ----------------
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console window flashes up; 0 elsewhere
+
+
+def _out(argv: list, timeout: float = 15) -> str:
+    """A helper program's output ("" if it isn't installed, fails to start or times out)."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                              stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _ps(script: str, timeout: float = 30) -> str:
+    """Windows PowerShell, UTF-8 output."""
+    return _out(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; " + script], timeout)
+
+
+def _host_of(target: str) -> str:
+    t = target.strip()
+    try:
+        return urllib.parse.urlsplit(t if "://" in t else "//" + t).hostname or ""
+    except ValueError:
+        return ""
+
+
+def _tcp(host: str, port: int, timeout: float = 3.0) -> tuple:
+    """(open, milliseconds, why not)."""
+    t = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, (time.monotonic() - t) * 1000, ""
+    except TimeoutError:
+        return False, None, "no answer (timed out: a firewall may be dropping it)"
+    except ConnectionRefusedError:
+        return False, None, "refused (nothing is listening on that port)"
+    except OSError as e:
+        return False, None, e.strerror or str(e)
+
+
+@tool
+def net_check(target: str) -> str:
+    """Is a website or server reachable, and if not, is the problem the site or this computer's internet? Checks the
+    name lookup, a connection and (for websites) a web request. target: a name, address, host:port or URL."""
+    host = _host_of(target)
+    if not host:
+        return "Error: give a host name, address, host:port or URL."
+    try:
+        port = urllib.parse.urlsplit(target if "://" in target else "//" + target.strip()).port
+    except ValueError:
+        return "Error: that port is not a number from 1 to 65535."
+    port = port or (80 if target.strip().lower().startswith("http://") else 443)
+    lines, reached = [f"Checking {host}:"], False
+    t = time.monotonic()
+    try:
+        addrs = sorted({i[4][0] for i in socket.getaddrinfo(host, None)})
+        lines.append(f"- Name lookup: OK in {(time.monotonic() - t) * 1000:.0f} ms ({', '.join(addrs[:4])})")
+    except (socket.gaierror, UnicodeError) as e:
+        addrs = []
+        lines.append(f"- Name lookup: FAILED ({getattr(e, 'strerror', None) or e})")
+    if addrs:
+        reached, ms, why = _tcp(host, port)
+        lines.append(f"- Connection to port {port}: " + (f"OK in {ms:.0f} ms" if reached else f"FAILED, {why}"))
+        if reached and port in (80, 443):
+            import requests
+            url = target.strip() if "://" in target else f"{'http' if port == 80 else 'https'}://{host}"
+            try:
+                with requests.get(url, stream=True, timeout=8, headers={"User-Agent": "Mozilla/5.0 (compatible; pc-control)"}) as r:
+                    lines.append(f"- Web request: HTTP {r.status_code} {r.reason}"
+                                 + (" (the site answers, with an error page)" if r.status_code >= 400 else ""))
+            except requests.RequestException as e:
+                lines.append(f"- Web request: FAILED ({type(e).__name__})")
+    if not reached:  # the site, or this computer?
+        online = any(_tcp(h, p, 2)[0] for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53)))
+        lines.append("Your internet connection works, so the problem is on that side (or the name is wrong)." if online
+                     else "This computer can't reach the internet at all: check the Wi-Fi, the cable or the VPN.")
+    return "\n".join(lines)
+
+
+@tool
+def port_check(host: str, port: int, timeout: float = 3) -> str:
+    """Is something answering on host:port (a web server, SSH, a database, a game server)?"""
+    if not 1 <= port <= 65535:
+        return "Error: port must be from 1 to 65535."
+    up, ms, why = _tcp(host.strip(), port, max(0.2, min(float(timeout), 30)))
+    return f"{host}:{port} is open (answered in {ms:.0f} ms)." if up else f"{host}:{port} is not reachable: {why}."
+
+
+_VPN_NAMES = re.compile(r"tun|tap|wg|utun|ppp|ipsec|tailscale|zerotier|^zt|vpn|wireguard|nordlynx|proton", re.I)
+
+
+def _gateway_dns_wifi() -> tuple:
+    """(default gateway, DNS servers, Wi-Fi line), each "" when unknown."""
+    if IS_WIN:
+        gw, _, dns = _ps("$g = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object "
+                         "RouteMetric | Select-Object -First 1).NextHop; $d = (Get-DnsClientServerAddress -AddressFamily IPv4 "
+                         "| ForEach-Object ServerAddresses | Sort-Object -Unique) -join ', '; \"$g`t$d\"").strip().partition("\t")
+        w = _out(["netsh", "wlan", "show", "interfaces"])
+        ssid, sig = re.search(r"^\s*SSID\s*:\s*(.+)$", w, re.M), re.search(r"^\s*Signal\s*:\s*(\d+%)", w, re.M)
+        return gw, dns, f"{ssid.group(1).strip()} (signal {sig.group(1) if sig else '?'})" if ssid else ""
+    if IS_MAC:
+        gw = re.search(r"gateway:\s*(\S+)", _out(["route", "-n", "get", "default"]))
+        dns = sorted(set(re.findall(r"nameserver\[\d+\]\s*:\s*(\S+)", _out(["scutil", "--dns"]))))
+        ssid = re.search(r"Current Wi-Fi Network:\s*(.+)", _out(["networksetup", "-getairportnetwork", "en0"]))
+        return gw.group(1) if gw else "", ", ".join(dns), ssid.group(1).strip() if ssid else ""
+    gw = re.search(r"default via (\S+)", _out(["ip", "route", "show", "default"]))
+    dns = re.findall(r"DNS Servers?:\s*(.+)", _out(["resolvectl", "status"])) or \
+        re.findall(r"^nameserver\s+(\S+)", Path("/etc/resolv.conf").read_text() if Path("/etc/resolv.conf").exists() else "", re.M)
+    wifi = next((line.split(":", 2) for line in _out(["nmcli", "-t", "-f", "active,ssid,signal", "dev", "wifi"]).splitlines()
+                 if line.startswith("yes:")), None)
+    return (gw.group(1) if gw else "", ", ".join(sorted({d for x in dns for d in x.split()})),
+            f"{wifi[1]} (signal {wifi[2]}%)" if wifi else "")
+
+
+@tool
+def network_info(public_ip: bool = False) -> str:
+    """This computer's network: connected adapters and their addresses, the router (gateway), DNS servers, the Wi-Fi
+    network and signal, and whether a VPN looks active. public_ip=True also asks api.ipify.org for the internet
+    address (that sends a request to that service)."""
+    stats, lines, vpn = psutil.net_if_stats(), ["Adapters:"], []
+    for name, addrs in psutil.net_if_addrs().items():
+        st = stats.get(name)
+        ips = [a.address.split("%")[0] for a in addrs if a.family in (socket.AF_INET, socket.AF_INET6)]
+        ips = [ip for ip in ips if not ipaddress.ip_address(ip).is_loopback and not ipaddress.ip_address(ip).is_link_local]
+        if not st or not st.isup or not ips:
+            continue
+        mac = next((a.address for a in addrs if a.family == psutil.AF_LINK and a.address), "")
+        if _VPN_NAMES.search(name):
+            vpn.append(name)
+        lines.append(f"- {name}: {', '.join(ips)}" + (f", hardware {mac}" if mac else "") + (f", {st.speed} Mbit/s" if st.speed else ""))
+    gw, dns, wifi = _gateway_dns_wifi()
+    lines += [f"Router (default gateway): {gw or 'none found (not connected?)'}", f"DNS servers: {dns or 'unknown'}",
+              f"Wi-Fi: {wifi}" if wifi else "Wi-Fi: not connected (or not available)",
+              f"VPN: looks active ({', '.join(vpn)})" if vpn else "VPN: none seen"]
+    if public_ip:
+        import requests
+        try:
+            lines.append(f"Internet (public) address: {requests.get('https://api.ipify.org', timeout=6).text.strip()}")
+        except requests.RequestException as e:
+            lines.append(f"Internet (public) address: unknown ({type(e).__name__})")
+    return "\n".join(lines)
+
+
+@tool
+def listening_ports(port: int = 0) -> str:
+    """Which programs are listening for network connections on which ports ("what is using port 3000?"), and
+    whether each is reachable from other computers or only from this one. port: only that port (0 = all)."""
+    rows = set()
+    try:
+        for c in psutil.net_connections(kind="inet"):
+            tcp = c.type == socket.SOCK_STREAM
+            if (tcp and c.status == psutil.CONN_LISTEN) or (not tcp and not c.raddr):
+                rows.add(("TCP" if tcp else "UDP", c.laddr.ip, c.laddr.port, c.pid))
+    except psutil.AccessDenied:  # macOS without root: lsof shows the user's own programs
+        for m in re.finditer(r"^(\S+)\s+(\d+)\s.*?\s(TCP|UDP)\s+(\S+):(\d+)", _out(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP"]), re.M):
+            rows.add((m.group(3), m.group(4).strip("[]").replace("*", "0.0.0.0"), int(m.group(5)), int(m.group(2))))
+    rows = sorted((r for r in rows if not port or r[2] == port), key=lambda r: (r[2], r[0], r[1], r[3] or 0))
+    if not rows:
+        return f"Nothing is listening on port {port}." if port else "No listening ports found."
+    names = {}
+    for *_, pid in rows:
+        if pid not in names:
+            try:
+                names[pid] = "?" if pid is None else psutil.Process(pid).name() if pid else "system"  # None: not ours to see
+            except psutil.Error:
+                names[pid] = "?"
+    where = lambda ip: "this computer only" if ipaddress.ip_address(ip.split("%")[0]).is_loopback else \
+        "all networks" if ip in ("0.0.0.0", "::") else "one network"
+    lines = [f"{proto} {ip}:{p}  {names[pid]} (pid {pid}), {where(ip)}" for proto, ip, p, pid in rows[:150]]
+    return "\n".join(lines + ([f"...and {len(rows) - 150} more"] if len(rows) > 150 else []))
+
+
+def _scan_net(ip: str, netmask: str) -> ipaddress.IPv4Network:
+    """The local network to scan: the adapter's own, but at most the 256 addresses around this computer."""
+    net = ipaddress.ip_network(f"{ip}/{netmask}", strict=False)
+    return net if net.prefixlen >= 24 else ipaddress.ip_network(f"{ip}/24", strict=False)
+
+
+def _local_nets() -> list:
+    """(this computer's address, network) for each connected private IPv4 network (home, office)."""
+    stats, nets = psutil.net_if_stats(), []
+    for name, addrs in psutil.net_if_addrs().items():
+        if not (stats.get(name) and stats[name].isup) or _VPN_NAMES.search(name):
+            continue
+        for a in addrs:
+            if a.family == socket.AF_INET and a.netmask:
+                ip = ipaddress.ip_address(a.address)
+                if ip.is_private and not ip.is_loopback and not ip.is_link_local:
+                    nets.append((a.address, _scan_net(a.address, a.netmask)))
+    return nets
+
+
+_MAC = r"(?:[0-9a-f]{1,2}[:-]){5}[0-9a-f]{1,2}"
+
+
+def parse_neighbours(text: str) -> dict:
+    """ip -> hardware address from `arp -a` (Windows), `arp -an` (macOS) or `ip neigh` (Linux) output."""
+    found = {}
+    for m in re.finditer(rf"(\d+\.\d+\.\d+\.\d+)\)?\s+(?:at\s+|dev\s+\S+\s+lladdr\s+)?({_MAC})", text, re.I):
+        mac = ":".join(f"{int(x, 16):02x}" for x in re.split(r"[:-]", m.group(2)))
+        if mac != "ff:ff:ff:ff:ff:ff" and not mac.startswith("01:00:5e"):  # broadcast, multicast
+            found[m.group(1)] = mac
+    return found
+
+
+def parse_nmap_xml(text: str) -> dict:
+    """ip -> {"mac", "name"} for the hosts `nmap -sn -oX -` found up."""
+    import xml.etree.ElementTree as ET
+    found = {}
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return found
+    for h in root.iter("host"):
+        if (h.find("status") is None) or h.find("status").get("state") != "up":
+            continue
+        addr = {a.get("addrtype"): a.get("addr") for a in h.iter("address")}
+        name = h.find("hostnames/hostname")
+        if addr.get("ipv4"):
+            found[addr["ipv4"]] = {"mac": (addr.get("mac") or "").lower(), "name": name.get("name") if name is not None else ""}
+    return found
+
+
+@tool
+def lan_scan() -> str:
+    """List the devices on this computer's home or office network: address, name and hardware address (find the
+    printer, a Raspberry Pi, an unknown device). Uses nmap when it is installed, otherwise the computer's own
+    neighbour table. Only ever scans the local network this computer is on, and asks the user first."""
+    nets = _local_nets()
+    if not nets:
+        return "No local network found: not connected, or only through a VPN."
+    targets = ", ".join(sorted({str(n) for _, n in nets}))
+    if not _voice_confirm(f"scan your local network ({targets}) for devices"):
+        return _declined(f"scanning {targets}")
+    found = {}
+    if shutil.which("nmap"):
+        for n in {n for _, n in nets}:
+            found.update(parse_nmap_xml(_out(["nmap", "-sn", "-oX", "-", str(n)], timeout=180)))
+    else:  # one empty packet to every address makes the OS look up each device's hardware address; then read the table
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            for n in {n for _, n in nets}:
+                for h in n.hosts():
+                    try:
+                        s.sendto(b"", (str(h), 9))  # port 9: "discard"
+                    except OSError:
+                        pass
+        time.sleep(2.5)
+        table = _out(["arp", "-a"]) if IS_WIN else _out(["arp", "-an"]) if IS_MAC else _out(["ip", "neigh"])
+        found = {ip: {"mac": mac, "name": ""} for ip, mac in parse_neighbours(table).items()}
+    found = {ip: d for ip, d in found.items() if any(ipaddress.ip_address(ip) in n for _, n in nets)}
+    mine = {ip for ip, _ in nets}
+    for ip in mine:
+        found.setdefault(ip, {"mac": "", "name": ""})
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    def name_of(ip):
+        try:
+            return socket.gethostbyaddr(ip)[0]
+        except OSError:
+            return ""
+    pool = ThreadPoolExecutor(16)
+    jobs = {ip: pool.submit(name_of, ip) for ip, d in found.items() if not d["name"]}
+    wait(jobs.values(), timeout=4)  # reverse lookups can hang: give up on slow ones
+    pool.shutdown(wait=False, cancel_futures=True)
+    for ip, job in jobs.items():
+        if job.done():
+            found[ip]["name"] = job.result()
+    lines = [f"{len(found)} devices on {targets}:"]
+    for ip in sorted(found, key=ipaddress.ip_address):
+        d = found[ip]
+        lines.append(f"- {ip}  {d['name'] or '(no name)'}" + (f"  {d['mac']}" if d["mac"] else "") + ("  (this computer)" if ip in mine else ""))
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     mcp.run()

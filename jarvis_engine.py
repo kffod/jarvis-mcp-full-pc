@@ -2605,6 +2605,43 @@ def selftest(quick=False):
         site.shutdown()
     assert "web_fetch" in LOCAL_TOOLS
 
+    print("network tools: port and site checks, listening ports, neighbour tables, nmap output", file=sys.stderr)
+    win_arp = "Interface: 192.168.1.6 --- 0x14\n  192.168.1.1           a0-b1-c2-d3-e4-f5     dynamic\n" \
+              "  192.168.1.255         ff-ff-ff-ff-ff-ff     static\n  224.0.0.22            01-00-5e-00-00-16     static\n"
+    mac_arp = "? (192.168.1.1) at a0:b1:c2:d3:e4:f5 on en0 ifscope [ethernet]\n? (192.168.1.9) at 0:1b:2:c:d:e on en0 ifscope [ethernet]\n" \
+              "? (192.168.1.20) at (incomplete) on en0 ifscope [ethernet]\n"
+    linux_neigh = "192.168.1.1 dev wlan0 lladdr a0:b1:c2:d3:e4:f5 REACHABLE\n192.168.1.30 dev wlan0 FAILED\nfe80::1 dev wlan0 lladdr a0:b1:c2:d3:e4:f5 router STALE\n"
+    assert server.parse_neighbours(win_arp) == {"192.168.1.1": "a0:b1:c2:d3:e4:f5"}, "broadcast and multicast dropped"
+    assert server.parse_neighbours(mac_arp) == {"192.168.1.1": "a0:b1:c2:d3:e4:f5", "192.168.1.9": "00:1b:02:0c:0d:0e"}
+    assert server.parse_neighbours(linux_neigh) == {"192.168.1.1": "a0:b1:c2:d3:e4:f5"}
+    nmap_xml = ('<nmaprun><host><status state="up"/><address addr="192.168.1.1" addrtype="ipv4"/><address addr="A0:B1:C2:D3:E4:F5" '
+                'addrtype="mac"/><hostnames><hostname name="router.lan"/></hostnames></host><host><status state="down"/>'
+                '<address addr="192.168.1.2" addrtype="ipv4"/></host></nmaprun>')
+    assert server.parse_nmap_xml(nmap_xml) == {"192.168.1.1": {"mac": "a0:b1:c2:d3:e4:f5", "name": "router.lan"}}
+    assert server.parse_nmap_xml("not xml") == {}
+    assert str(server._scan_net("10.0.0.5", "255.0.0.0")) == "10.0.0.0/24", "never more than 256 addresses"
+    assert str(server._scan_net("192.168.1.200", "255.255.255.128")) == "192.168.1.128/25"
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    try:
+        port = site.server_address[1]
+        assert server.port_check("127.0.0.1", port).startswith(f"127.0.0.1:{port} is open")
+        assert "refused" in server.port_check("127.0.0.1", closed_port) and server.port_check("x", 70000).startswith("Error")
+        got = server.listening_ports(port)
+        assert f"TCP 127.0.0.1:{port}" in got and "this computer only" in got and psutil.Process().name() in got, got
+        got = server.net_check(f"127.0.0.1:{port}")
+        assert "Name lookup: OK" in got and f"Connection to port {port}: OK" in got and "internet" not in got, got
+        assert server.net_check("").startswith("Error") and server.net_check("host:99999").startswith("Error")
+    finally:
+        site.shutdown()
+    server.confirm_hook = lambda action: False
+    try:
+        scan = server.lan_scan()
+        assert scan.startswith("NOT DONE") or scan.startswith("No local network"), scan  # asks before sending anything
+    finally:
+        server.confirm_hook = None
+    assert server.network_info().startswith("Adapters:")
+
     print("confirmations: risky tools ask through Jarvis; answer by voice, typing or the app's buttons", file=sys.stderr)
     assert server.parse_yes_no("Yes, go ahead") is True and server.parse_yes_no("no, don't") is False
     assert server.parse_yes_no("yes... actually no") is False and server.parse_yes_no("what was that?") is None

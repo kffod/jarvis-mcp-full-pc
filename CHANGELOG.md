@@ -22,6 +22,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **Commands before clicking**: every brain is told to do a job with a shell command or a file tool whenever one can, and to use windows, keys and the mouse only for work that is really inside an app. A command takes a moment where the screen takes many steps, and it doesn't break when a window moves.
 
 ### Added
+- **Network tools**: `net_check` (is it the site or my internet?), `port_check`, `network_info` (addresses, router, DNS, Wi-Fi signal, VPN), `listening_ports` (what is using port 3000, and can other computers reach it), and `lan_scan` (devices on your network; nmap if installed, else the computer's neighbour table; asks first and never scans beyond the local /24).
 - **Backups you choose**: the setup wizard's Brain page has a default brain and a **Backup** tick for each other one; when the default can't answer, the ticked ones are asked in order, and only brains in use show their settings. A setup that only uses LM Studio (or any API) no longer installs Ollama and downloads a local model.
 - **Local model servers found for you**: setup lists LM Studio, llama.cpp and vLLM / SGLang / NIM servers already running on this computer, with their models; one click fills in the API settings.
 - **Test button** for the local model and the API: says whether the server answers, the model exists and it can use tools, in plain words (chat only, key refused, tool calls written as text so llama.cpp needs `--jinja`, not downloaded yet).
