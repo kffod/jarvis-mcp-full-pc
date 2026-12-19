@@ -487,7 +487,10 @@ def prompts(system: str = sys.platform) -> tuple:
         f"You are Jarvis, a calm, quick-witted voice assistant running on the user's {pc}. You control the {it} through "
         f"the pc-control tools. {SPOKEN_STYLE} Before a slow tool call, say a few words like 'On it.' Never call the speak "
         "or ask_user tools; just write your reply. Risky actions already ask the user for a yes or no inside the tool. "
-        "To work inside apps use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
+        f"Take the fastest way: when a {shell} command (run_command) or a file tool (read_file, write_file, list_dir, "
+        "move_path, delete_path) can do the job, use it instead of clicking through apps; it takes a moment where the "
+        "screen takes many steps, and it doesn't break when a window moves. Only for work that really is inside an "
+        "app's window use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
         "tools mouse_click, mouse_move, mouse_scroll and mouse_drag "
         "(take a screenshot first to see where). If a request is unclear, ask one short question. "
         "Follow any notes the user taught you earlier.")
@@ -496,7 +499,8 @@ def prompts(system: str = sys.platform) -> tuple:
         "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
         "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
         "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
-        f"and run_command ({shell}) for anything else. {SPOKEN_STYLE}")
+        f"and run_command ({shell}) for anything else. Prefer run_command and the file tools over keys and windows "
+        f"whenever both would work: they are faster and more reliable. {SPOKEN_STYLE}")
     if name := str(CFG.get("address_as") or "").strip():
         rule = f" Address the user as '{name}': end every reply with ', {name}', for example 'Done, {name}.'"
         claude, local = claude + rule, local + rule
@@ -2081,6 +2085,7 @@ def selftest(quick=False):
         print("  skipped: window list (needs the Accessibility permission, which a test runner doesn't have)", file=sys.stderr)
     elif not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         print("  skipped: window list (no display)", file=sys.stderr)
+        assert server.open_item("~").startswith("Error: there is no graphical display"), "no display: nothing opens"
     else:  # Xwayland / X11: depends on the window manager, so only check that it answers
         print(f"  window list: {server.window('list').splitlines()[0][:120]!r}", file=sys.stderr)
     assert server.window("explode") .startswith("Unknown action")
@@ -2269,6 +2274,7 @@ def selftest(quick=False):
     for system, pc, shell in [("win32", "Windows PC", "PowerShell"), ("darwin", "Mac", "zsh"), ("linux", "Linux PC", "bash")]:
         claude, local = prompts(system)
         assert f"user's {pc}." in claude and f"user's {pc}." in local and f"run_command ({shell})" in local, system
+        assert f"when a {shell} command" in claude and "Prefer run_command" in local, "commands before clicking"
         assert system == "win32" or not re.search(r"Windows|PowerShell", claude + local), system
     assert "/Applications/Ollama.app/Contents/Resources/ollama" in ollama_places("darwin")
     assert "/usr/local/bin/ollama" in ollama_places("linux") and ollama_places("win32")[0].endswith("ollama.exe")

@@ -10,6 +10,11 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **Command output on Windows** came back garbled for accented and non-Latin text ("héllo" as "h‚llo"): PowerShell now writes UTF-8.
 - **Windows on WSL (WSLg) and other displays without a full window manager**: the window list was empty, so Jarvis couldn't find or close an app it had opened. It now finds app windows inside their frames, closes them like the X button, and focuses them; minimize and maximize say they aren't available there. Apps Jarvis opens on WSLg start as X11 apps, which its window, key and mouse tools can reach.
 
+- **No display (SSH, servers)**: opening a file or app said "Opened" although nothing could open, so Jarvis told you it was done. It now says there is no display and points to the command tools.
+
+### Changed
+- **Commands before clicking**: every brain is told to do a job with a shell command or a file tool whenever one can, and to use windows, keys and the mouse only for work that is really inside an app. A command takes a moment where the screen takes many steps, and it doesn't break when a window moves.
+
 ### Added
 - **Task checks** in the self-test: write, append, overwrite (declined, accepted, and failing part way), move, refuse to overwrite and delete, each checked with a checksum; a timed-out command must leave no program behind. `--tasks` also opens a file in its editor, finds the window and closes it (Windows and Linux with a display).
 

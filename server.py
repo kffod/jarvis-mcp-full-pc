@@ -348,6 +348,9 @@ def _open_command(target: str) -> list:
 
 
 def _open_unix(target: str) -> str:
+    if IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):  # else it "opens" nowhere
+        return (f"Error: there is no graphical display here (e.g. an SSH session), so {target!r} can't be opened in an "
+                "app. Use run_command, read_file or list_dir instead.")
     cmd = _open_command(target)
     if not cmd:
         return f"Error: no file, URL or installed app called {target!r}."
