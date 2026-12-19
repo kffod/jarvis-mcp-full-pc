@@ -4,6 +4,10 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
+Pick a default brain and ticked backups (Claude, a local model, or any OpenAI-compatible server such as LM Studio, llama.cpp or vLLM), with a Test button. New tools: web pages, web search, reminders, music and volume, network checks and system checks.
+
 ### Fixed
 - **Tool arguments from the local and API models are typed**: they reached the tools as the model wrote them, so a number could arrive as any text. They are now turned into the types each tool declares (as MCP already did for Claude), and a bad one is an error the model sees.
 - **Confirmation cards no longer take an Enter as yes**: a "Should I …?" card put the keyboard on **Yes**, so pressing Enter in the message box as it appeared approved the action. **No** now has the focus, and **Yes** is shown as the risky choice.
@@ -129,6 +133,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.2.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.2.0
 [1.1.2]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.2
 [1.1.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.1
 [1.1.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.0
