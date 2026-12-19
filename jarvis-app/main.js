@@ -138,10 +138,10 @@ function engineEnv() {
 }
 
 // ---------- python processes ----------
-function runPython(args, onEvent) {
+function runPython(args, onEvent, extraEnv = {}) {
   fs.mkdirSync(DATA, { recursive: true });
   const child = spawn(pythonPath(), ['-u', ENGINE, ...args, '--config', CONFIG, '--data', DATA],
-    { cwd: ENGINE_DIR, env: engineEnv(), windowsHide: true });
+    { cwd: ENGINE_DIR, env: { ...engineEnv(), ...extraEnv }, windowsHide: true });
   readline.createInterface({ input: child.stdout }).on('line', line => {
     try { onEvent(JSON.parse(line)); } catch { /* not a protocol line */ }
   });
@@ -482,6 +482,14 @@ ipcMain.handle('list-models', async (_, { baseUrl, key }) => {
     return { models: (body.data || body.models || []).map(m => m.id || m.name).filter(Boolean).sort() };
   } catch (e) { return { error: e.message }; }
 });
+// "Test" in setup: can this server and model answer, and use tools? (probe_brain in the engine; a key typed but not
+// saved yet goes in the environment, never on the command line)
+ipcMain.handle('test-brain', (_, { kind, url, model, key }) => new Promise(resolve => {
+  let result = null;
+  const child = runPython(['--probe', JSON.stringify({ kind, url, model })], ev => { if (ev.type === 'probe') result = ev; },
+    key ? { JARVIS_PROBE_KEY: key } : {});
+  child.on('exit', () => resolve(result || { ok: false, tools: null, text: `The test could not run. See ${LOG}` }));
+}));
 ipcMain.on('prepare', e => {
   const child = runPython(['--prepare'], ev => e.sender.send('prepare-event', ev));
   child.on('exit', code => e.sender.send('prepare-event', { type: 'exit', code }));

@@ -95,6 +95,7 @@ import math
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import urllib.parse
 import urllib.request
@@ -438,11 +439,107 @@ def detect() -> dict:
         "python_missing": [pkg for mod, pkg in REQUIRED_MODULES.items() if importlib.util.find_spec(mod) is None],
         "presets": {k: {"label": PRESETS[k][0], **PRESETS[k][1]} for k in preset_names(gpus)}, "estimate": ESTIMATE,
         "recommended": recommended, "defaults": DEFAULTS, "config": CFG, "config_path": str(CONFIG_PATH),
+        "servers": local_servers(),
     }
+
+
+# Model servers people run on their own computer, at their usual ports (Ollama, on 11434, is detected separately)
+LOCAL_SERVERS = [(1234, "LM Studio"), (8080, "llama.cpp server"), (8000, "vLLM / SGLang / NIM")]
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # this computer: never through a proxy
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # the redirect comes back as an HTTP error instead of being followed
+
+
+# local only: like the brains' locked session, no proxies and no redirects that could carry a request to the internet
+_LOCKED_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+def _http_json(url: str, body=None, key: str = "", timeout: float = 5.0, opener=None):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})})
+    with (opener or urllib.request.build_opener()).open(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def local_servers(servers=LOCAL_SERVERS) -> list:
+    """OpenAI-compatible servers answering on this computer, with the models they serve. In parallel: Windows takes
+    ~0.5 s to refuse each closed port."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(port):
+        try:
+            return _http_json(f"http://127.0.0.1:{port}/v1/models", timeout=0.5, opener=_NO_PROXY).get("data")
+        except (OSError, ValueError, AttributeError):
+            return None  # nothing there, or not a model server (a web app on 8080 answers HTML)
+    with ThreadPoolExecutor(len(servers) or 1) as pool:
+        answers = list(pool.map(ask, [port for port, _ in servers]))
+    return [{"name": name, "base_url": f"http://localhost:{port}/v1",
+             "models": sorted(m["id"] for m in data if isinstance(m, dict) and m.get("id"))}
+            for (port, name), data in zip(servers, answers) if isinstance(data, list)]
+
+
+_PING_TOOL = {"type": "function", "function": {"name": "ping", "description": "Checks the connection. Call it when asked to.",
+                                               "parameters": {"type": "object", "properties": {}}}}
+
+
+def probe_brain(kind: str, url: str, model: str, key: str = "") -> dict:
+    """The setup wizard's Test button: can this server and model answer, and can they call tools (which is how Jarvis
+    controls the computer)? {"ok", "tools": True / False / None (unknown), "text"} with a plain-English verdict."""
+    url = (url or "").rstrip("/")
+    if not url or not model:
+        return {"ok": False, "tools": None, "text": "Enter the address and the model first."}
+    if CFG["local_only"] and not on_own_network(url):
+        return {"ok": False, "tools": None, "text": "Local only is on, so Jarvis doesn't contact this address."}
+    opener = _LOCKED_OPENER if CFG["local_only"] else None
+    try:
+        if kind == "local":  # Ollama: /api/show lists what the model can do (no request to the model itself)
+            caps = _http_json(f"{url}/api/show", {"model": model}, timeout=10, opener=opener).get("capabilities")
+            if caps is None:
+                return {"ok": True, "tools": None, "text": "Ollama answers, but it is too old to say whether the model can use "
+                                                           "tools. Update Ollama."}
+            if "tools" in caps:
+                return {"ok": True, "tools": True, "text": f"{model} is ready and can use tools."}
+            return {"ok": True, "tools": False, "text": f"{model} can chat but not use tools, so it can't control this computer. "
+                                                         "Pick a model with tool support (qwen2.5, llama3.1 or newer)."}
+        d = _http_json(f"{url}/chat/completions", {"model": model, "messages": [{"role": "user", "content": "Call the ping tool now."}],
+                                                   "tools": [_PING_TOOL], "stream": False}, key=key, timeout=60, opener=opener)
+        msg = ((d.get("choices") or [{}])[0]).get("message") or {}
+        if msg.get("tool_calls"):
+            return {"ok": True, "tools": True, "text": f"{model} answers and can use tools."}
+        if re.search(r"<tool_call>|\"name\"\s*:\s*\"ping\"", msg.get("content") or ""):
+            return {"ok": True, "tools": False, "text": "The model writes its tool calls as plain text, so they can't run. "
+                                                        "On llama.cpp, start llama-server with --jinja."}
+        return {"ok": True, "tools": False, "text": f"{model} answers, but it didn't call the test tool: it may not support "
+                                                     "tools. Chat works."}
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")[:300]
+        if e.code in (401, 403):
+            text = "The API key was refused."
+        elif e.code == 404:
+            text = (f"Ollama doesn't have {model} yet: setup downloads it on the last step." if kind == "local"
+                    else "Not found: check the base URL (it usually ends in /v1) and the model name.")
+        elif e.code == 400 and "tool" in body.lower():
+            return {"ok": True, "tools": False, "text": "This server or model doesn't support tools. Chat works."}
+        else:
+            text = f"The server answered HTTP {e.code}: {body or e.reason}"
+        return {"ok": False, "tools": None, "text": text}
+    except (OSError, ValueError) as e:  # refused, timed out, not JSON
+        return {"ok": False, "tools": None, "text": f"Can't reach {url}: {getattr(e, 'reason', e)}. Is the server running?"}
+    except (AttributeError, TypeError, IndexError):
+        return {"ok": False, "tools": None, "text": "The server answered, but not like an OpenAI-compatible API. Check the base URL."}
 
 
 if __name__ == "__main__" and "--detect" in sys.argv:
     PROTO.write(json.dumps({"type": "detect", **detect()}, ensure_ascii=False) + "\n")
+    PROTO.flush()
+    sys.exit(0)
+if __name__ == "__main__" and "--probe" in sys.argv:  # spec as JSON; the key comes in the environment, not argv
+    spec = json.loads(_arg("--probe", "{}"))
+    PROTO.write(json.dumps({"type": "probe", **probe_brain(spec.get("kind", "api"), spec.get("url", ""), spec.get("model", ""),
+                                                           os.environ.get("JARVIS_PROBE_KEY") or os.environ.get("JARVIS_API_KEY", ""))}) + "\n")
     PROTO.flush()
     sys.exit(0)
 
@@ -2337,6 +2434,63 @@ def selftest(quick=False):
         (small, big, "a small context gets the core tools only")
     assert set(CORE_TOOLS) <= set(LOCAL_TOOLS), set(CORE_TOOLS) - set(LOCAL_TOOLS)
     print("  tool call read, tool ran, answer streamed; small contexts get the core tools", file=sys.stderr)
+
+    print("setup: local servers found on their ports; Test says whether a model can use tools", file=sys.stderr)
+
+    class FakeServer(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, obj):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.reply(200, {"object": "list", "data": [{"id": "m2"}, {"id": "m1"}]})
+
+        def do_POST(self):
+            model = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+            if self.path == "/api/show":
+                caps = {"qwen": {"capabilities": ["completion", "tools"]}, "chatonly": {"capabilities": ["completion"]}, "old": {}}
+                return self.reply(200, caps[model]) if model in caps else self.reply(404, {"error": "not found"})
+            msg = {"tools": {"tool_calls": [{"id": "1", "type": "function", "function": {"name": "ping", "arguments": "{}"}}]},
+                   "text": {"content": '<tool_call>{"name": "ping", "arguments": {}}</tool_call>'},
+                   "none": {"content": "Pong!"}}
+            if model == "badkey":
+                return self.reply(401, {"error": "invalid key"})
+            if model == "notools":
+                return self.reply(400, {"error": "tools are not supported for this model"})
+            self.reply(200, {"choices": [{"message": {"role": "assistant", **msg[model]}}]})
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    closed_port = closed.getsockname()[1]
+    closed.close()
+    saved_lo = CFG["local_only"]
+    try:
+        port = srv.server_port
+        assert local_servers([(closed_port, "Nothing"), (port, "Test")]) == \
+            [{"name": "Test", "base_url": f"http://localhost:{port}/v1", "models": ["m1", "m2"]}]
+        api, ol = f"http://127.0.0.1:{port}/v1", f"http://127.0.0.1:{port}"
+        verdict = lambda kind, url, model: (lambda r: (r["ok"], r["tools"]))(probe_brain(kind, url, model))
+        assert verdict("api", api, "tools") == (True, True) and verdict("api", api, "none") == (True, False)
+        assert "--jinja" in probe_brain("api", api, "text")["text"] and verdict("api", api, "notools") == (True, False)
+        assert probe_brain("api", api, "badkey")["text"] == "The API key was refused."
+        assert verdict("local", ol, "qwen") == (True, True) and verdict("local", ol, "chatonly") == (True, False)
+        assert verdict("local", ol, "old") == (True, None) and "downloads it" in probe_brain("local", ol, "missing")["text"]
+        assert "Can't reach" in probe_brain("api", f"http://127.0.0.1:{closed_port}/v1", "x")["text"]
+        assert probe_brain("api", "", "x")["text"].startswith("Enter")
+        CFG["local_only"] = True
+        assert "Local only is on" in probe_brain("api", "https://api.openai.com/v1", "gpt")["text"]
+        assert verdict("api", api, "tools") == (True, True), "local only: this computer is still allowed"
+    finally:
+        CFG["local_only"] = saved_lo
+        srv.shutdown()
 
     print("tool results: matched to their call even when Claude runs the same tool twice at once", file=sys.stderr)
     turn = Turn(FakeEngine(), "Close the browser")
