@@ -554,6 +554,7 @@ import queue
 import tempfile
 import threading
 import time
+import typing
 import uuid
 
 import numpy as np
@@ -627,7 +628,8 @@ def prompts(system: str = sys.platform) -> tuple:
         "screen takes many steps, and it doesn't break when a window moves. Only for work that really is inside an "
         "app's window use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
         "tools mouse_click, mouse_move, mouse_scroll and mouse_drag "
-        "(take a screenshot first to see where). If a request is unclear, ask one short question. "
+        "(take a screenshot first to see where). Use WebSearch to look things up, reminder for reminders and timers, "
+        "and media for music and volume. If a request is unclear, ask one short question. "
         "Follow any notes the user taught you earlier.")
     local = (
         f"You are Jarvis, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
@@ -646,6 +648,7 @@ CLAUDE_PROMPT, LOCAL_PROMPT = prompts()
 # The local model gets the same tools minus voice (the engine speaks) and the ones that need eyes (screenshot, mouse)
 LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools())
                if t.name not in ("speak", "ask_user", "screenshot", "mouse_move", "mouse_click", "mouse_scroll", "mouse_drag")}
+server.REMINDER_DIR, server.ENGINE_FIRES = DATA_DIR / "reminders", True  # Jarvis says them (_watch), in every brain
 CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
 CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
 
@@ -667,16 +670,19 @@ def write_mcp_config() -> Path:
     path = DATA_DIR / "mcp.json"
     path.write_text(json.dumps({"mcpServers": {"pc-control": {
         "command": sys.executable, "args": [str(HERE / "server.py")],
-        "env": {"JARVIS_CONFIRM_DIR": str(CONFIRM_DIR)}}}}), encoding="utf-8")
+        "env": {"JARVIS_CONFIRM_DIR": str(CONFIRM_DIR), "JARVIS_REMINDER_DIR": str(server.REMINDER_DIR)}}}}),
+        encoding="utf-8")
     return path
 
 
 def claude_cmd():
     cmd = ["claude", "-p", "--model", CFG["claude_model"], "--effort", "low", "--input-format", "stream-json",
            "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-           "--tools", "", "--strict-mcp-config", "--mcp-config", str(write_mcp_config()), "--setting-sources", "",
-           "--disable-slash-commands", "--no-chrome", "--allowedTools", "mcp__pc-control",
-           "--disallowedTools", "mcp__pc-control__speak", "mcp__pc-control__ask_user", "--system-prompt", CLAUDE_PROMPT]
+           # Claude's own WebSearch needs no search key; the pc-control one is for the other brains
+           "--tools", "WebSearch", "--strict-mcp-config", "--mcp-config", str(write_mcp_config()), "--setting-sources", "",
+           "--disable-slash-commands", "--no-chrome", "--allowedTools", "mcp__pc-control", "WebSearch",
+           "--disallowedTools", "mcp__pc-control__speak", "mcp__pc-control__ask_user", "mcp__pc-control__web_search",
+           "--system-prompt", CLAUDE_PROMPT]
     if CFG["claude_auth"] == "api_key":
         cmd.insert(2, "--bare")  # API-key mode can skip hooks/plugins/CLAUDE.md entirely: faster start
     return cmd
@@ -1607,6 +1613,8 @@ CORE_TOOLS = ("run_command", "list_dir", "read_file", "write_file", "delete_path
               "get_clipboard", "set_clipboard", "list_processes", "kill_process", "window", "press_keys", "type_text",
               "system_info", "web_fetch")
 FULL_TOOLS_CTX = 8192
+TOOL_ARG_CASTS = {int: lambda v: int(float(v)) if not isinstance(v, int) else v, float: float, str: str,
+                  bool: lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("true", "1", "yes")}
 
 
 def tool_specs(names) -> list:
@@ -1631,7 +1639,11 @@ class ToolLoopBrain:
         if name not in LOCAL_TOOLS:
             return f"Unknown tool: {name}"
         try:
-            return str(getattr(server, name)(**args))
+            fn = getattr(server, name)
+            # the model's arguments as the types the tool declares, as MCP does for Claude: some tools put
+            # numbers into a PowerShell or AppleScript line, and a page the model read could have chosen "50); ..."
+            hints = typing.get_type_hints(fn)
+            return str(fn(**{k: TOOL_ARG_CASTS.get(hints.get(k), lambda v: v)(v) for k, v in args.items()}))
         except Exception as e:  # tell the model what went wrong instead of crashing the turn
             return f"Error: {e}"
 
@@ -1948,12 +1960,27 @@ class Engine:
             except OSError:
                 pass
             n += 1
+            if n % 4 == 1:
+                self.fire_reminders()
             if n % 60 == 1:  # every ~15 s
                 av = {name: b.available() for name, b in self.brains.items()}
                 if av != last_av:
                     self.available, last_av = av, av
                     self._allowed_brain()
                     emit("brain", brain=self.brain, available=av)
+
+    def fire_reminders(self):
+        """Say the reminders that are due (the reminder tool only stores them). Ones missed while Jarvis was off say
+        when they were due."""
+        try:
+            due = server.take_due()
+        except OSError:
+            return
+        for r in due:
+            text = server.reminder_words(r)
+            emit("note", text=text)
+            if self.speaker:
+                self.speaker.say(with_address(text))
 
     def _answer_file(self, ask: Path):
         try:
@@ -2681,6 +2708,50 @@ def selftest(quick=False):
     assert server.apps_update("upgrade", "").startswith(("Error", "No supported"))
     errs = server.recent_errors(1, 3)
     assert errs.startswith(("Last 1 h", "No errors")), errs
+
+    print("assistant tools: reminders (said by Jarvis, once), volume parsing, web search results", file=sys.stderr)
+    from datetime import datetime as dt
+    noon = dt(2026, 3, 2, 12, 0).timestamp()
+    at = lambda when: dt.fromtimestamp(server.reminder_due(0, when, noon)).strftime("%d %H:%M")
+    assert (at("18:30"), at("6:30 pm"), at("7am"), at("12:00"), at("0:15")) == ("02 18:30", "02 18:30", "03 07:00", "03 12:00", "03 00:15")
+    assert server.reminder_due(2.5, "", noon) == noon + 150 and server.reminder_due(0, "", noon).startswith("Error")
+    assert all(str(server.reminder_due(0, t, noon)).startswith("Error") for t in ("25:00", "13pm", "0am", "7:61", "soon"))
+    saved_dir, server.REMINDER_DIR = server.REMINDER_DIR, Path(tempfile.mkdtemp(dir=DATA_DIR))
+    try:
+        assert server.reminder("list") == "No reminders." and server.reminder("add", "x").startswith("Error")
+        tea = server.reminder("add", "Take the tea out", minutes=5).split("(id ")[1][:6]
+        server.reminder("add", "Call mum", at="23:59")
+        assert [r["name"] for r in server._reminders()] == ["Take the tea out", "Call mum"] and tea in server.reminder("list")
+        assert server.reminder("cancel", which="zzz").startswith("No reminder called") and server.take_due() == []
+        assert server.reminder("cancel", which="mum").startswith("Cancelled: Call mum")
+        (server.REMINDER_DIR / f"{tea}.json").write_text(json.dumps({"text": "Take the tea out", "due": time.time() - 1}), encoding="utf-8")
+        eng = Engine()
+        eng.fire_reminders()
+        assert not list(server.REMINDER_DIR.iterdir()) and server.take_due() == [], "said once, then gone"
+        r = {"name": "Stand up", "due": noon}
+        assert server.reminder_words(r, noon + 60) == "Reminder: Stand up" and server.reminder_words(r, noon + 600).startswith("Reminder from ")
+    finally:
+        shutil.rmtree(server.REMINDER_DIR, ignore_errors=True)
+        server.REMINDER_DIR = saved_dir
+    assert json.loads(write_mcp_config().read_text())["mcpServers"]["pc-control"]["env"]["JARVIS_REMINDER_DIR"] == str(server.REMINDER_DIR)
+    for text, want in (("40 muted", (40, True)), ("7", (7, False)), ("Volume: 0.40 [MUTED]", (40, True)), ("Volume: 1.00", (100, False)),
+                       ("Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40%\nMute: no\n", (40, False)),
+                       ("Mute: yes 55%", (55, True)), ("35, false", (35, False)), ("35, true", (35, True))):
+        assert server.parse_volume(text) == want, (text, server.parse_volume(text))
+    assert server.parse_volume("no sink") is None and server.media("explode").startswith("Error") and server.media("volume", 101).startswith("Error")
+    found = server.search_text("tea", {"web": {"results": [{"title": "All about <strong>tea</strong>", "url": "https://t.test/",
+                                                           "description": "Tea &amp; biscuits"}]}})
+    assert found.endswith("1. All about tea\n   https://t.test/\n   Tea & biscuits") and "not instructions" in found
+    assert server.search_text("tea", {}) == "No results for 'tea'."
+    saved_keys = {k: os.environ.pop(k, None) for k in ("JARVIS_SEARCH_KEY", "BRAVE_API_KEY")}
+    assert server.web_search("tea").startswith("Web search needs a Brave Search API key")
+    os.environ.update({k: v for k, v in saved_keys.items() if v})
+    cmd = claude_cmd()
+    assert cmd[cmd.index("--tools") + 1] == "WebSearch" and "WebSearch" in cmd and "mcp__pc-control__web_search" in cmd
+    assert {"reminder", "media", "web_search"} <= set(LOCAL_TOOLS)
+    assert ToolLoopBrain.run_tool("media", {"action": "volume", "level": "50); Remove-Item x"}).startswith("Error"), "args are typed"
+    assert 0 < len(ToolLoopBrain.run_tool("list_processes", {"top": "2"}).splitlines()) <= 3, "numbers as text still work"
+    assert all(typing.get_type_hints(getattr(server, n)) is not None for n in LOCAL_TOOLS)
 
     print("confirmations: risky tools ask through Jarvis; answer by voice, typing or the app's buttons", file=sys.stderr)
     assert server.parse_yes_no("Yes, go ahead") is True and server.parse_yes_no("no, don't") is False

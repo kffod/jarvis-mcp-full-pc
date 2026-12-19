@@ -265,6 +265,9 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `recent_errors` | Recent errors and crashes: Windows event logs, macOS crash and panic reports, Linux journal and coredumps | |
 | `startup_apps` | Programs that start at sign-in, on or off (Task Manager's list on Windows, login items on macOS, autostart on Linux) | Yes, to turn one on or off |
 | `apps_update` | Apps with updates, and updating one or all (winget, Homebrew, apt / dnf / pacman / flatpak) | Yes, before updating |
+| `reminder` | Reminders and timers ("in 20 minutes", "at 6:30 pm"); Jarvis says them when due, and ones missed while it was off when it starts. As an MCP server only, the server says them | |
+| `media` | Play / pause, next, previous, stop for whatever is playing; volume: read, set 0-100, up, down, mute | |
+| `web_search` | Search the web: titles, links and snippets (Brave Search; add a free key in setup). The Claude brain uses Claude's own web search instead | |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |

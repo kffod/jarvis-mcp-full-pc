@@ -25,7 +25,7 @@ const TOOLS = path.join(USER, 'tools'); // programs setup downloads (ffmpeg on W
 const CONFIG = path.join(USER, 'config.json');
 const DATA = path.join(USER, 'data');
 // API keys, encrypted with the OS keychain via safeStorage (DPAPI / Keychain / libsecret); never written to config.json
-const SECRETS = { anthropic: path.join(USER, 'anthropic.key'), api: path.join(USER, 'api.key') };
+const SECRETS = { anthropic: path.join(USER, 'anthropic.key'), api: path.join(USER, 'api.key'), search: path.join(USER, 'search.key') };
 const LOG = path.join(USER, 'engine.log');
 const ICON = path.join(__dirname, 'icon.png');
 const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'jarvis.desktop'); // Linux
@@ -130,10 +130,13 @@ function engineEnv() {
   const env = childEnv();
   delete env.ANTHROPIC_API_KEY;
   delete env.JARVIS_API_KEY;
+  delete env.JARVIS_SEARCH_KEY;
   const c = config() || {};
   if (c.claude_auth === 'api_key' && !c.local_only) { const k = secret('anthropic'); if (k) env.ANTHROPIC_API_KEY = k; }
   const k = secret('api');
   if (k) env.JARVIS_API_KEY = k;
+  const s = secret('search'); // web_search for the local and API brains (Claude has its own)
+  if (s) env.JARVIS_SEARCH_KEY = s;
   return env;
 }
 
@@ -465,7 +468,7 @@ ipcMain.handle('detect', () => detect());
 const claudeSignedIn = () => !!(readJSON(path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'), null) || {}).oauthAccount;
 ipcMain.handle('get-setup', () => ({ config: config(), python: pythonPath(), loginItem: loginItem(), platform: process.platform,
   packaged: PACKAGED, log: LOG, stale: packagesStale(), claudeSignedIn: claudeSignedIn(),
-  hasKeys: { anthropic: !!secret('anthropic'), api: !!secret('api') } }));
+  hasKeys: { anthropic: !!secret('anthropic'), api: !!secret('api'), search: !!secret('search') } }));
 ipcMain.handle('save-setup', (_, { config: c, keys = {} }) => {
   saveConfig(c);
   try { for (const [name, value] of Object.entries(keys)) setSecret(name, value); } catch (err) { return { error: err.message }; }

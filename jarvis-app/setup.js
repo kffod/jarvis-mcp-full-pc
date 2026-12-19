@@ -407,7 +407,10 @@ const pages = [
         cfg.local_enabled && isCloudModel(cfg.local_model) ? 'The local model is an Ollama cloud model (it runs on ollama.com), so it is not used.' : '',
       ].filter(Boolean).join(' ')}</p>
       ${usable('local') || usable('api') ? '' : '<p class="small err" style="margin:0 0 18px">Nothing can answer yet: tick the local model as a backup, or set an API server on your own network.</p>'}` : ''}
-      ${shown.map(card).join('')}`;
+      ${shown.map(card).join('')}
+      ${inChain('local') || inChain('api') ? `<div class="card"><b>Web search</b> <span class="small muted">optional</span>
+        <p class="small muted" style="margin:4px 0 10px">Lets the local model and API servers search the web (Claude has its own). Free key at brave.com/search/api; searches go to Brave.</p>
+        ${keyBox('search', 'Brave Search API key', 'Blank: no web search')}</div>` : ''}`;
   },
   () => {
     const voices = cfg.tts_engine === 'xtts' ? hw.xtts_voices : hw.system_voices;
@@ -488,7 +491,7 @@ const binders = [
       render();
     };
     for (const r of document.querySelectorAll('input[name=auth]')) r.onchange = () => { cfg.claude_auth = r.value; render(); };
-    for (const name of ['anthropic', 'api']) if ($(`key_${name}`)) $(`key_${name}`).oninput = e => { newKeys[name] = e.target.value.trim() || undefined; };
+    for (const name of ['anthropic', 'api', 'search']) if ($(`key_${name}`)) $(`key_${name}`).oninput = e => { newKeys[name] = e.target.value.trim() || undefined; };
     for (const b of document.querySelectorAll('[data-forget]')) b.onclick = () => { newKeys[b.dataset.forget] = ''; render(); };
     if ($('claudeModel')) $('claudeModel').onchange = e => { cfg.claude_model = e.target.value; };
     if ($('olWhere')) $('olWhere').onchange = e => { cfg.ollama_host = e.target.value === 'pc' ? 'http://localhost:11434' : ''; delete tests.local; render(); if ($('olHost') && !$('olHost').disabled) $('olHost').focus(); };
