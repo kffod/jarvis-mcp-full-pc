@@ -1499,16 +1499,101 @@ def ollama_options(cfg: dict) -> dict:
     return {"num_ctx": int(cfg["local_ctx"]), "temperature": 0.3, **gpu}
 
 
-class LocalBrain:
-    """Ollama chat with tool calling (on this PC or another machine); tools run in this process."""
+class BrainError(Exception):
+    """The server answered with an error: this brain can't do the request (the next one is asked)."""
+
+
+# The tools every local model gets. A small context can't hold all of them: Ollama would cut the start of the prompt,
+# where the instructions are. Models with 8K+ context (and API servers) get every tool.
+CORE_TOOLS = ("run_command", "list_dir", "read_file", "write_file", "delete_path", "move_path", "open_item",
+              "get_clipboard", "set_clipboard", "list_processes", "kill_process", "window", "press_keys", "type_text",
+              "system_info", "web_fetch")
+FULL_TOOLS_CTX = 8192
+
+
+def tool_specs(names) -> list:
+    return [{"type": "function", "function": {"name": t.name, "description": t.description or "",
+                                              "parameters": t.input_schema}} for n, t in LOCAL_TOOLS.items() if n in names]
+
+
+class ToolLoopBrain:
+    """What the local and API brains share: send the conversation and the tools, stream the reply into speech, run
+    the tools the model calls in this process (at most 6 rounds per request), keep a short history. A subclass only
+    says how to talk to its server: chat(), and the shape of its assistant and tool messages."""
+    label = "model"
 
     def __init__(self):
         self.history = []
         self.last_used = 0.0
         self.resp = None
         self.cancelled = False
-        self.tools = [{"type": "function", "function": {"name": t.name, "description": t.description or "",
-                                                        "parameters": t.input_schema}} for t in LOCAL_TOOLS.values()]
+
+    @staticmethod
+    def run_tool(name: str, args: dict) -> str:
+        if name not in LOCAL_TOOLS:
+            return f"Unknown tool: {name}"
+        try:
+            return str(getattr(server, name)(**args))
+        except Exception as e:  # tell the model what went wrong instead of crashing the turn
+            return f"Error: {e}"
+
+    def chat(self, messages: list, feed) -> tuple:
+        """Send messages (+ tools), feed() each piece of streamed text; return (content, calls), each call
+        {"id", "name", "args": dict, "arguments": the server's own form}. Stops early when cancelled."""
+        raise NotImplementedError
+
+    def assistant_message(self, content: str, calls: list) -> dict:
+        raise NotImplementedError
+
+    def tool_message(self, call: dict, result: str) -> dict:
+        raise NotImplementedError
+
+    def ask(self, text: str, turn: Turn, lessons: list) -> bool:
+        if time.time() - self.last_used > SESSION_MINUTES * 60:
+            self.history = []
+        self.cancelled = False
+        self.history.append({"role": "user", "content": text})
+        stream = SentenceStream(turn.say)
+        system = local_system_prompt(lessons)
+        try:
+            for _ in range(6):  # at most 6 tool rounds per request
+                content, calls = self.chat([{"role": "system", "content": system}] + trim_history(self.history), stream.feed)
+                if self.cancelled:
+                    return True
+                stream.flush(last=not calls)
+                self.history.append(self.assistant_message(content, calls))
+                if not calls:
+                    break
+                for call in calls:
+                    turn.tool(call["name"], call["args"])
+                    result = self.run_tool(call["name"], call["args"])
+                    turn.result(call["name"], result)
+                    self.history.append(self.tool_message(call, result[:4000]))
+        except (BrainError, requests.RequestException, ValueError) as e:
+            if self.cancelled:
+                return True
+            log.error("%s failed: %s", self.label, e)
+            return False
+        self.last_used = time.time()
+        return bool(turn.replies)
+
+    def cancel(self):
+        self.cancelled = True
+        if self.resp is not None:
+            try:
+                self.resp.close()
+            except Exception:
+                pass
+
+
+class LocalBrain(ToolLoopBrain):
+    """Ollama's own chat API (/api/chat): the most reliable way to stream with tool calls, and it takes the memory
+    settings (context, GPU layers, keep-alive). On this PC or another machine."""
+    label = "local model"
+
+    def __init__(self):
+        super().__init__()
+        self.tools = tool_specs(LOCAL_TOOLS if int(CFG["local_ctx"]) >= FULL_TOOLS_CTX else CORE_TOOLS)
         self.options = ollama_options(CFG)
         self.keep_alive = f"{int(CFG['local_keep_alive_min'])}m"
 
@@ -1531,86 +1616,51 @@ class LocalBrain:
         except requests.RequestException:
             pass
 
-    @staticmethod
-    def run_tool(name: str, args: dict) -> str:
-        if name not in LOCAL_TOOLS:
-            return f"Unknown tool: {name}"
-        try:
-            return str(getattr(server, name)(**args))
-        except Exception as e:  # tell the model what went wrong instead of crashing the turn
-            return f"Error: {e}"
-
-    def ask(self, text: str, turn: Turn, lessons: list) -> bool:
-        if time.time() - self.last_used > SESSION_MINUTES * 60:
-            self.history = []
-        self.cancelled = False
-        self.history.append({"role": "user", "content": text})
-        stream = SentenceStream(turn.say)
-        system = local_system_prompt(lessons)
-        try:
-            for _ in range(6):  # at most 6 tool rounds per request
-                body = {"model": CFG["local_model"], "messages": [{"role": "system", "content": system}] + trim_history(self.history),
-                        "tools": self.tools, "stream": True, "keep_alive": self.keep_alive, "options": self.options}
-                content, calls = "", []
-                with brain_http().post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=(3, 180)) as r:
-                    self.resp = r
-                    r.raise_for_status()
-                    for line in r.iter_lines():
-                        if self.cancelled:
-                            return True
-                        if not line:
-                            continue
-                        d = json.loads(line)
-                        m = d.get("message") or {}
-                        if m.get("content"):
-                            content += m["content"]
-                            stream.feed(m["content"])
-                        calls += m.get("tool_calls") or []
-                        if d.get("done"):
-                            break
-                stream.flush(last=not calls)
-                self.history.append({"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})})
-                if not calls:
+    def chat(self, messages, feed):
+        body = {"model": CFG["local_model"], "messages": messages, "tools": self.tools, "stream": True,
+                "keep_alive": self.keep_alive, "options": self.options}
+        content, calls = "", []
+        with brain_http().post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=(3, 180)) as r:
+            self.resp = r
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if self.cancelled:
                     break
-                for call in calls:
-                    fn = call["function"]
+                if not line:
+                    continue
+                d = json.loads(line)
+                m = d.get("message") or {}
+                if m.get("content"):
+                    content += m["content"]
+                    feed(m["content"])
+                for c in m.get("tool_calls") or []:  # done_reason stays "stop" on a tool call: the calls are the signal
+                    fn = c.get("function") or {}
                     args = fn.get("arguments") or {}
-                    if isinstance(args, str):
+                    if isinstance(args, str):  # some models / versions send the arguments as JSON text
                         args = json.loads(args or "{}")
-                    turn.tool(fn["name"], args)
-                    result = self.run_tool(fn["name"], args)
-                    turn.result(fn["name"], result)
-                    self.history.append({"role": "tool", "tool_name": fn["name"], "content": result[:4000]})
-        except (requests.RequestException, ValueError) as e:
-            if self.cancelled:
-                return True
-            log.error("local model failed: %s", e)
-            return False
-        self.last_used = time.time()
-        return bool(turn.replies)
+                    calls.append({"id": c.get("id", ""), "name": fn.get("name", ""), "args": args, "arguments": args})
+                if d.get("done"):
+                    break
+        return content, calls
 
-    def cancel(self):
-        self.cancelled = True
-        if self.resp is not None:
-            try:
-                self.resp.close()
-            except Exception:
-                pass
+    def assistant_message(self, content, calls):
+        return {"role": "assistant", "content": content,
+                **({"tool_calls": [{"function": {"name": c["name"], "arguments": c["args"]}} for c in calls]} if calls else {})}
+
+    def tool_message(self, call, result):
+        return {"role": "tool", "tool_name": call["name"], "content": result}
 
 
-class ApiBrain:
+class ApiBrain(ToolLoopBrain):
     """Any OpenAI-compatible chat API with tool calling: OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek,
     xAI, Together, or a self-hosted server (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio, Ollama /v1),
-    for example on a DGX Spark. Tools run in this process, like the local brain."""
+    for example on a DGX Spark."""
+    label = "api model"
 
     def __init__(self):
-        self.history = []
-        self.last_used = 0.0
-        self.resp = None
-        self.cancelled = False
+        super().__init__()
         self.use_tools = True
-        self.tools = [{"type": "function", "function": {"name": t.name, "description": t.description or "",
-                                                        "parameters": t.input_schema}} for t in LOCAL_TOOLS.values()]
+        self.tools = tool_specs(LOCAL_TOOLS)
 
     @staticmethod
     def available() -> bool:
@@ -1629,83 +1679,56 @@ class ApiBrain:
         if key := os.environ.get("JARVIS_API_KEY"):
             headers["Authorization"] = f"Bearer {key}"
         return brain_http().post(CFG["api_base_url"].rstrip("/") + "/chat/completions", json=body, headers=headers,
-                             stream=True, timeout=(5, 180))
+                                 stream=True, timeout=(5, 180))
 
-    def ask(self, text: str, turn: Turn, lessons: list) -> bool:
-        if time.time() - self.last_used > SESSION_MINUTES * 60:
-            self.history = []
-        self.cancelled = False
-        self.history.append({"role": "user", "content": text})
-        stream = SentenceStream(turn.say)
-        system = local_system_prompt(lessons)
-        try:
-            for _ in range(6):  # at most 6 tool rounds per request
-                messages = [{"role": "system", "content": system}] + trim_history(self.history)
-                r = self._post(messages)
-                if r.status_code == 400 and self.use_tools and "tool" in r.text.lower():
-                    r.close()
-                    self.use_tools = False  # this model/server can't call tools: chat only from now on
-                    r = self._post(messages)
-                with r:
-                    self.resp = r
-                    if r.status_code >= 400:
-                        log.error("api error %s: %s", r.status_code, r.text[:400])
-                        return False
-                    content, calls = "", {}
-                    for line in r.iter_lines(decode_unicode=True):
-                        if self.cancelled:
-                            return True
-                        if not line or not line.startswith("data:"):
-                            continue
-                        data = line[5:].strip()
-                        if data == "[DONE]":
-                            break
-                        for choice in json.loads(data).get("choices") or []:
-                            delta = choice.get("delta") or {}
-                            if delta.get("content"):
-                                content += delta["content"]
-                                stream.feed(delta["content"])
-                            for tc in delta.get("tool_calls") or []:  # streamed in pieces, keyed by index
-                                c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
-                                fn = tc.get("function") or {}
-                                c["id"] = tc.get("id") or c["id"]
-                                c["name"] = c["name"] or fn.get("name") or ""
-                                c["args"] += fn.get("arguments") or ""
-                stream.flush(last=not calls)
-                ordered = [calls[i] for i in sorted(calls)]
-                msg = {"role": "assistant", "content": content}
-                if ordered:
-                    msg["tool_calls"] = [{"id": c["id"] or f"call_{i}", "type": "function",
-                                          "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
-                                         for i, c in enumerate(ordered)]
-                self.history.append(msg)
-                if not ordered:
+    def chat(self, messages, feed):
+        r = self._post(messages)
+        if r.status_code == 400 and self.use_tools and "tool" in r.text.lower():
+            r.close()
+            self.use_tools = False  # this model/server can't call tools: chat only from now on
+            r = self._post(messages)
+        content, calls = "", {}
+        with r:
+            self.resp = r
+            if r.status_code >= 400:
+                raise BrainError(f"HTTP {r.status_code}: {r.text[:400]}")
+            for line in r.iter_lines(decode_unicode=True):
+                if self.cancelled:
                     break
-                for call in msg["tool_calls"]:
-                    try:
-                        args = json.loads(call["function"]["arguments"])
-                    except ValueError:
-                        args = {}
-                    name = call["function"]["name"]
-                    turn.tool(name, args)
-                    result = LocalBrain.run_tool(name, args)
-                    turn.result(name, result)
-                    self.history.append({"role": "tool", "tool_call_id": call["id"], "content": result[:4000]})
-        except (requests.RequestException, ValueError) as e:
-            if self.cancelled:
-                return True
-            log.error("api model failed: %s", e)
-            return False
-        self.last_used = time.time()
-        return bool(turn.replies)
-
-    def cancel(self):
-        self.cancelled = True
-        if self.resp is not None:
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                for choice in json.loads(data).get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    if delta.get("content"):
+                        content += delta["content"]
+                        feed(delta["content"])
+                    for tc in delta.get("tool_calls") or []:  # streamed in pieces, keyed by index ([] from LM Studio)
+                        c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                        fn = tc.get("function") or {}
+                        c["id"] = tc.get("id") or c["id"]
+                        c["name"] = c["name"] or fn.get("name") or ""
+                        c["args"] += fn.get("arguments") or ""
+        out = []
+        for i, c in enumerate(calls[k] for k in sorted(calls)):
             try:
-                self.resp.close()
-            except Exception:
-                pass
+                args = json.loads(c["args"] or "{}")
+            except ValueError:
+                args = {}
+            out.append({"id": c["id"] or f"call_{i}", "name": c["name"], "args": args, "arguments": c["args"] or "{}"})
+        return content, out
+
+    def assistant_message(self, content, calls):
+        msg = {"role": "assistant", "content": content}
+        if calls:
+            msg["tool_calls"] = [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+                                 for c in calls]
+        return msg
+
+    def tool_message(self, call, result):
+        return {"role": "tool", "tool_call_id": call["id"], "content": result}
 
 
 # ---------------- engine ----------------
@@ -2243,7 +2266,8 @@ def selftest(quick=False):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append((self.headers.get("Authorization"), body["messages"][-1]["role"]))
             if body["messages"][-1]["role"] == "tool":
-                chunks = [{"delta": {"content": "Memory use is "}}, {"delta": {"content": "fine. Anything else?"}}]
+                chunks = [{"delta": {"content": "Memory use is ", "tool_calls": []}},  # LM Studio sends [] on every chunk
+                          {"delta": {"content": "fine. Anything else?"}}]
             else:
                 chunks = [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "system_info", "arguments": "{"}}]}},
                           {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}}]
@@ -2268,6 +2292,51 @@ def selftest(quick=False):
     assert turn.replies == ["Memory use is fine.", with_address("Anything else?")], turn.replies
     assert seen == [("Bearer test-key", "user"), ("Bearer test-key", "tool")], seen
     print("  tool call reassembled, tool ran, answer streamed", file=sys.stderr)
+
+    print("brain: Ollama /api/chat (fake server: NDJSON stream, tool call with done_reason stop)", file=sys.stderr)
+    ollama_seen = []
+
+    class FakeOllama(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            last = body["messages"][-1]
+            ollama_seen.append((self.path, last["role"], last.get("tool_name"), len(body["tools"]), body["options"]["num_ctx"]))
+            if last["role"] == "tool":
+                lines = [{"message": {"role": "assistant", "content": "Memory is "}, "done": False},
+                         {"message": {"role": "assistant", "content": "fine."}, "done": False},
+                         {"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop"}]
+            else:  # Ollama ends a tool-call turn with done_reason "stop" too; arguments as JSON text, as some models do
+                lines = [{"message": {"role": "assistant", "content": "", "tool_calls": [
+                             {"function": {"name": "system_info", "arguments": "{}"}}]}, "done": False},
+                         {"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop"}]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            for line in lines:
+                self.wfile.write((json.dumps(line) + "\n").encode())
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    saved_ollama, saved_ctx = OLLAMA, CFG["local_ctx"]
+    globals()["OLLAMA"] = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        turn = Turn(FakeEngine(), "How is memory?")
+        assert LocalBrain().ask(turn.prompt, turn, [])
+        CFG["local_ctx"] = FULL_TOOLS_CTX
+        LocalBrain().ask("again", Turn(FakeEngine(), "again"), [])
+    finally:
+        srv.shutdown()
+        globals()["OLLAMA"], CFG["local_ctx"] = saved_ollama, saved_ctx
+    assert [t["name"] for t in turn.tools] == ["system_info"] and "RAM" in turn.tools[0]["result"], turn.tools
+    assert turn.replies == [with_address("Memory is fine.")], turn.replies
+    small, big = ollama_seen[0][3], ollama_seen[2][3]
+    assert ollama_seen[:2] == [("/api/chat", "user", None, small, saved_ctx), ("/api/chat", "tool", "system_info", small, saved_ctx)]
+    assert (small, big) == ((len(CORE_TOOLS), len(LOCAL_TOOLS)) if saved_ctx < FULL_TOOLS_CTX else (len(LOCAL_TOOLS),) * 2), \
+        (small, big, "a small context gets the core tools only")
+    assert set(CORE_TOOLS) <= set(LOCAL_TOOLS), set(CORE_TOOLS) - set(LOCAL_TOOLS)
+    print("  tool call read, tool ran, answer streamed; small contexts get the core tools", file=sys.stderr)
 
     print("tool results: matched to their call even when Claude runs the same tool twice at once", file=sys.stderr)
     turn = Turn(FakeEngine(), "Close the browser")
