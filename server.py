@@ -2132,5 +2132,335 @@ def lan_scan() -> str:
     return "\n".join(lines)
 
 
+# ---------------- system ----------------
+def _size(n: float) -> str:
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def _walk(root: str, deadline: float, on_entry, skip=frozenset()) -> bool:
+    """Every file and folder under root, depth first, without following links or Windows junctions (which loop back,
+    e.g. "Application Data"); folders whose lowercase name is in skip are not entered. False: stopped at deadline."""
+    stack = [root]
+    while stack:
+        if time.monotonic() > deadline:
+            return False
+        try:
+            it = os.scandir(stack.pop())
+        except OSError:  # no permission, or gone
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
+                        continue
+                    is_dir = e.is_dir(follow_symlinks=False)
+                    on_entry(e, is_dir)
+                    if is_dir and e.name.lower() not in skip:
+                        stack.append(e.path)
+                except OSError:
+                    continue
+    return True
+
+
+@tool
+def disk_hogs(path: str = "~", top: int = 15) -> str:
+    """What fills the disk: the biggest folders directly inside path, and the biggest files anywhere under it.
+    Stops after 60 seconds on huge trees and says so."""
+    import heapq
+    root = Path(path).expanduser().resolve()
+    if not root.is_dir():
+        return f"Not a folder: {root}"
+    top = max(1, min(int(top), 100))
+    deadline, folders, files, total, complete = time.monotonic() + 60, {}, [], 0, True
+
+    def add_file(e, size):
+        nonlocal total
+        total += size
+        item = (size, e.path)
+        (heapq.heappush if len(files) < top else heapq.heappushpop)(files, item)
+    try:
+        with os.scandir(root) as it:
+            children = list(it)
+    except OSError as e:
+        return f"Error: can't read {root}: {e.strerror or e}"
+    for c in children:
+        try:
+            if c.is_symlink() or (hasattr(c, "is_junction") and c.is_junction()):
+                continue
+            if c.is_dir(follow_symlinks=False):
+                folder = [0]
+
+                def count(e, is_dir, folder=folder):
+                    if not is_dir:
+                        size = e.stat(follow_symlinks=False).st_size
+                        folder[0] += size
+                        add_file(e, size)
+                complete &= _walk(c.path, deadline, count)
+                folders[c.name] = folder[0]
+            elif c.is_file(follow_symlinks=False):
+                add_file(c, c.stat(follow_symlinks=False).st_size)
+        except OSError:
+            continue
+    lines = [f"{root}: {_size(total)} in files" + ("" if complete else " so far (stopped after 60 s: the numbers are partial)")]
+    lines += ["Biggest folders:"] + [f"- {_size(s)}  {n}" for n, s in sorted(folders.items(), key=lambda x: -x[1])[:top]]
+    lines += ["Biggest files:"] + [f"- {_size(s)}  {p}" for s, p in sorted(files, reverse=True)]
+    return "\n".join(lines)
+
+
+_FIND_SKIP = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", "$recycle.bin", "appdata", "library", ".cache",
+                        ".trash", ".local"})
+
+
+@tool
+def find_files(name: str = "*", path: str = "~", min_size_mb: float = 0, modified_days: float = 0, limit: int = 50) -> str:
+    """Find files and folders by name, size or age, newest first. name: a pattern like '*.pdf' or 'report*', or
+    plain words matched anywhere in the name (case is ignored). min_size_mb: only files at least this big.
+    modified_days: only things changed in the last N days. App-data and code-tool folders (AppData, Library,
+    .cache, node_modules, .git) are skipped unless path points inside them. Stops after 60 seconds."""
+    import fnmatch
+    root = Path(path).expanduser().resolve()
+    if not root.is_dir():
+        return f"Not a folder: {root}"
+    pattern = name.strip().lower() or "*"
+    if not any(ch in pattern for ch in "*?["):
+        pattern = f"*{pattern}*"
+    since = time.time() - modified_days * 86400 if modified_days > 0 else 0
+    min_bytes, limit, hits = min_size_mb * 2 ** 20, max(1, min(int(limit), 500)), []
+
+    def check(e, is_dir):
+        if not fnmatch.fnmatchcase(e.name.lower(), pattern):
+            return
+        st = e.stat(follow_symlinks=False)
+        if (min_bytes and (is_dir or st.st_size < min_bytes)) or st.st_mtime < since:
+            return
+        hits.append((st.st_mtime, e.path, None if is_dir else st.st_size))
+    complete = _walk(str(root), time.monotonic() + 60, check, _FIND_SKIP)
+    if not hits:
+        return f"Nothing matching {name!r} under {root}" + ("" if complete else " (stopped after 60 s, so the search is partial)")
+    hits.sort(reverse=True)
+    lines = [f"{len(hits)} found under {root}" + ("" if complete else " (stopped after 60 s: partial)") +
+             (f", newest {limit}:" if len(hits) > limit else ":")]
+    lines += [f"- {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))}  {'folder' if s is None else _size(s)}  {p}" for t, p, s in hits[:limit]]
+    return "\n".join(lines)
+
+
+@tool
+@_doc(_per_os(
+    win="Recent errors and crashes from the Windows event logs (System and Application, critical and error level):\n"
+        "use it for 'why did my PC crash / restart / freeze' or when an app keeps failing.",
+    mac="Recent app crash and kernel panic reports on this Mac: use it for 'why did my Mac restart' or when an app\n"
+        "keeps crashing.",
+    linux="Recent errors from the system journal (priority error and worse) and recent crashes (coredumps): use it\n"
+          "for 'why did my PC crash' or when a service keeps failing."))
+def recent_errors(hours: int = 24, limit: int = 25) -> str:
+    hours, limit = max(1, min(int(hours), 720)), max(1, min(int(limit), 100))
+    if IS_WIN:
+        out = _ps(f"Get-WinEvent -FilterHashtable @{{LogName='System','Application'; Level=1,2; StartTime=(Get-Date).AddHours(-{hours})}} "
+                  f"-ErrorAction SilentlyContinue | Sort-Object TimeCreated -Descending | Select-Object -First {limit} | ForEach-Object {{ '{{0:yyyy-MM-dd HH:mm}} [{{1}}] {{2}} "
+                  f"(event {{3}}): {{4}}' -f $_.TimeCreated, $_.LogName, $_.ProviderName, $_.Id, "
+                  f"((($_.Message -split \"`n\")[0]) -replace '\\s+', ' ') }}", timeout=60)
+    elif IS_MAC:
+        since, reports = time.time() - hours * 3600, []
+        for d in (Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")):
+            try:
+                reports += [(f.stat().st_mtime, f.name) for f in d.iterdir() if f.suffix in (".ips", ".crash", ".panic", ".diag")
+                            and f.stat().st_mtime >= since]
+            except OSError:
+                continue
+        out = "\n".join(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(t))}  {n}" for t, n in sorted(reports, reverse=True)[:limit])
+    else:
+        out = _out(["journalctl", "-p", "err", f"--since=-{hours}h", "-n", str(limit), "--no-pager", "-o", "short-iso", "-q"], 30)
+        dumps = _out(["coredumpctl", "list", f"--since=-{hours}h", "--no-pager", "-q"], 15).strip()
+        out += f"\nCrashes (coredumps):\n{dumps}" if dumps else ""
+    out = out.strip()
+    return f"Last {hours} h, newest first:\n{out}" if out else f"No errors or crashes recorded in the last {hours} hours."
+
+
+# Windows "Startup apps" (what Task Manager shows): Run keys and Startup folders; on/off lives in StartupApproved
+_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
+
+
+def startup_approved_enabled(data) -> bool:
+    """StartupApproved value: first byte even (02, 06) = on, odd (03, 07) = turned off in Task Manager; none = on."""
+    return not data or not (data[0] & 1)
+
+
+def _win_startup() -> list:
+    """[{name, command, where, key: (hive, approved subkey)}] from the Run keys and Startup folders."""
+    import winreg
+    items = []
+    for hive, label in ((winreg.HKEY_CURRENT_USER, "user"), (winreg.HKEY_LOCAL_MACHINE, "all users")):
+        for sub, approved in ((_RUN, "Run"), (_RUN.replace("Software\\", "Software\\WOW6432Node\\"), "Run32")):
+            try:
+                with winreg.OpenKey(hive, sub) as k:
+                    for i in range(winreg.QueryInfoKey(k)[1]):
+                        n, cmd, _ = winreg.EnumValue(k, i)
+                        items.append({"name": n, "command": str(cmd), "where": label, "key": (hive, approved)})
+            except OSError:
+                continue
+    for folder, hive, label in ((os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"), winreg.HKEY_CURRENT_USER, "user"),
+                                (os.path.expandvars(r"%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\StartUp"), winreg.HKEY_LOCAL_MACHINE, "all users")):
+        for f in Path(folder).glob("*"):
+            if f.name.lower() != "desktop.ini":
+                items.append({"name": f.name, "command": str(f), "where": f"{label}, Startup folder", "key": (hive, "StartupFolder")})
+    for it in items:
+        try:
+            with winreg.OpenKey(it["key"][0], f"{_APPROVED}\\{it['key'][1]}") as k:
+                it["enabled"] = startup_approved_enabled(winreg.QueryValueEx(k, it["name"])[0])
+        except OSError:
+            it["enabled"] = True
+    return items
+
+
+def _win_startup_set(it: dict, enabled: bool) -> str:
+    import struct
+    import winreg
+    hive, sub = it["key"]
+    filetime = int((time.time() + 11644473600) * 10 ** 7)  # when it was turned off, as Task Manager records it
+    data = b"\x02" + b"\x00" * 11 if enabled else b"\x03\x00\x00\x00" + struct.pack("<Q", filetime)
+    try:
+        with winreg.CreateKeyEx(hive, f"{_APPROVED}\\{sub}", 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, it["name"], 0, winreg.REG_BINARY, data)
+    except PermissionError:
+        return f"Error: {it['name']} starts for all users, which needs administrator rights: use Task Manager > Startup apps."
+    return f"{it['name']} {'will start' if enabled else 'will no longer start'} at sign-in."
+
+
+def xdg_startup(user_dir: Path, system_dirs: list) -> list:
+    """Linux autostart entries (.desktop): a file in the user's folder overrides the system one with that name."""
+    files = {}
+    for d in [*system_dirs, user_dir]:
+        for f in sorted(Path(d).glob("*.desktop")):
+            files[f.name] = f
+    items = []
+    for fname, f in sorted(files.items()):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        name = re.search(r"^Name=(.+)$", text, re.M)
+        off = re.search(r"^Hidden=true\s*$", text, re.M | re.I) or re.search(r"^X-GNOME-Autostart-enabled=false\s*$", text, re.M | re.I)
+        items.append({"name": name.group(1).strip() if name else fname[:-8], "file": f, "fname": fname, "enabled": not off,
+                      "command": (re.search(r"^Exec=(.+)$", text, re.M) or [None, ""])[1]})
+    return items
+
+
+def xdg_startup_set(it: dict, enabled: bool, user_dir: Path) -> str:
+    """On/off the XDG way: the user's own copy of the file with Hidden=true (system files are never touched)."""
+    text = Path(it["file"]).read_text(encoding="utf-8", errors="replace")
+    text = re.sub(r"^(Hidden|X-GNOME-Autostart-enabled)=.*\n?", "", text, flags=re.M | re.I)
+    text = text.replace("[Desktop Entry]\n", f"[Desktop Entry]\nHidden={'false' if enabled else 'true'}\n", 1)
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / it["fname"]).write_text(text, encoding="utf-8")
+    return f"{it['name']} {'will start' if enabled else 'will no longer start'} at login."
+
+
+def _xdg_dirs() -> tuple:
+    user = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart"
+    system = [Path(d) / "autostart" for d in (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if d]
+    return user, system
+
+
+def _pick(items: list, name: str):
+    """The item called name (exact, case ignored) or the only one whose name contains it; else an error text."""
+    n = name.strip().lower()
+    exact = [i for i in items if i["name"].lower() == n]
+    some = exact or [i for i in items if n in i["name"].lower()]
+    if len(some) == 1:
+        return some[0]
+    return f"No startup item called {name!r}." if not some else f"More than one matches {name!r}: " + ", ".join(i["name"] for i in some)
+
+
+@tool
+def startup_apps(action: str = "list", name: str = "") -> str:
+    """Programs that start when you sign in: action 'list' (with on/off), or 'disable' / 'enable' one by name
+    (asks first). Windows: the Run entries and Startup folders, like Task Manager's Startup apps. macOS: login
+    items (disable removes it; add it back in System Settings). Linux: the desktop's autostart entries."""
+    action = action.strip().lower()
+    if action not in ("list", "disable", "enable"):
+        return "Error: action must be list, disable or enable."
+    if IS_MAC:
+        items = [{"name": n.strip(), "enabled": True, "command": ""} for n in
+                 _out(["osascript", "-e", 'tell application "System Events" to get the name of every login item']).split(",") if n.strip()]
+    elif IS_WIN:
+        items = _win_startup()
+    else:
+        items = xdg_startup(*_xdg_dirs())
+    if action == "list":
+        if not items:
+            return "No startup items found." + (" (macOS: apps that start themselves are listed in System Settings > General > Login Items.)" if IS_MAC else "")
+        return "\n".join(f"- {i['name']}: {'on' if i['enabled'] else 'OFF'}" + (f" ({i['where']})" if i.get("where") else "")
+                         + (f"  [{i['command'][:120]}]" if i.get("command") else "") for i in items)
+    if not name.strip():
+        return f"Error: say which startup item to {action}."
+    it = _pick(items, name)
+    if isinstance(it, str):
+        return it
+    if IS_MAC and action == "enable":
+        return "On a Mac, add login items back in System Settings > General > Login Items."
+    if not _voice_confirm(f"{action} {it['name']} at startup"):
+        return _declined(f"{action[:-1]}ing {it['name']} at startup")
+    if IS_MAC:
+        script = f'tell application "System Events" to delete login item "{it["name"].replace(chr(34), "")}"'
+        if subprocess.run(["osascript", "-e", script], capture_output=True, timeout=20).returncode:
+            return "Error: macOS refused. Allow Jarvis to control System Events (Privacy & Security > Automation)."
+        return f"{it['name']} removed from the login items."
+    if IS_WIN:
+        return _win_startup_set(it, action == "enable")
+    return xdg_startup_set(it, action == "enable", _xdg_dirs()[0])
+
+
+def _updater() -> tuple:
+    """(name, list argv, upgrade argv for one package, upgrade argv for all) for this system's package manager."""
+    if IS_WIN and shutil.which("winget"):
+        agree = ["--accept-source-agreements", "--disable-interactivity"]
+        return ("winget", ["winget", "upgrade", *agree], lambda n: ["winget", "upgrade", n, "--silent", "--accept-package-agreements", *agree],
+                ["winget", "upgrade", "--all", "--silent", "--accept-package-agreements", *agree])
+    if IS_MAC and shutil.which("brew"):
+        return "Homebrew", ["brew", "outdated", "--verbose"], lambda n: ["brew", "upgrade", n], ["brew", "upgrade"]
+    if IS_WIN or IS_MAC:
+        return None
+    for tool_name, lst, one, every in (
+            ("apt", ["apt", "list", "--upgradable"], lambda n: ["pkexec", "apt-get", "install", "--only-upgrade", "-y", n],
+             ["pkexec", "apt-get", "upgrade", "-y"]),
+            ("dnf", ["dnf", "check-update", "-q"], lambda n: ["pkexec", "dnf", "upgrade", "-y", n], ["pkexec", "dnf", "upgrade", "-y"]),
+            ("pacman", ["checkupdates"], None, ["pkexec", "pacman", "-Syu", "--noconfirm"]),  # Arch: no partial upgrades
+            ("flatpak", ["flatpak", "remote-ls", "--updates"], lambda n: ["flatpak", "update", "-y", n], ["flatpak", "update", "-y"])):
+        if shutil.which(tool_name if tool_name != "pacman" else "checkupdates"):
+            return tool_name, lst, one, every
+    return None
+
+
+@tool
+def apps_update(action: str = "list", name: str = "") -> str:
+    """Updates for installed apps: action 'list' shows what can be updated; 'upgrade' updates one app (name) or
+    everything (name 'all'), after asking. Uses winget on Windows, Homebrew on macOS, and apt / dnf / pacman /
+    flatpak on Linux (a password prompt appears there for system packages)."""
+    action = action.strip().lower()
+    if action not in ("list", "upgrade"):
+        return "Error: action must be list or upgrade."
+    up = _updater()
+    if not up:
+        return ("No supported package manager found: " + ("winget (App Installer from the Microsoft Store)" if IS_WIN else
+                "Homebrew (brew.sh); App Store apps update in the App Store" if IS_MAC else "apt, dnf, pacman or flatpak") + ".")
+    tool_name, lst, one, every = up
+    if action == "list":
+        out = _out(lst, 120)
+        out = "\n".join(line for line in out.splitlines() if line.strip() and not re.fullmatch(r"[\s\-\\|/█▒]+.*?[\d.]+\s*[KMG]?B.*|[\s\-\\|/]+", line))
+        return f"Updates available ({tool_name}):\n{out.strip()[-8000:]}" if out.strip() else f"Everything is up to date ({tool_name})."
+    if not name.strip():
+        return "Error: say which app to upgrade, or 'all'."
+    every_one = name.strip().lower() == "all"
+    if not every_one and one is None:
+        return f"{tool_name} only updates everything at once: use name 'all'."
+    if not _voice_confirm(f"update {'all apps' if every_one else name.strip()} with {tool_name}"):
+        return _declined(f"updating {name}")
+    return _run(every if every_one else one(name.strip()), "", 1800)
+
+
 if __name__ == "__main__":
     mcp.run()

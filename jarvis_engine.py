@@ -2642,6 +2642,46 @@ def selftest(quick=False):
         server.confirm_hook = None
     assert server.network_info().startswith("Adapters:")
 
+    print("system tools: disk hogs, find files, recent errors, startup items, app updates", file=sys.stderr)
+    tree = Path(tempfile.mkdtemp(dir=DATA_DIR))
+    try:
+        for rel, size in (("a/big.bin", 300_000), ("a/small.txt", 10), ("b/mid.log", 100_000), ("node_modules/x/huge.bin", 50_000), ("top.txt", 5)):
+            (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tree / rel).write_bytes(b"x" * size)
+        old = time.time() - 10 * 86400
+        os.utime(tree / "b/mid.log", (old, old))
+        hogs = server.disk_hogs(str(tree), 3)
+        assert hogs.index("  a\n") < hogs.index("  b\n") < hogs.index("  node_modules") and "293.0 KB" in hogs, hogs
+        assert hogs.split("Biggest files:\n- ")[1].startswith("293.0 KB") and server.disk_hogs(str(tree / "top.txt")).startswith("Not a folder")
+        names = lambda out: sorted(Path(line.split("  ")[-1]).name for line in out.splitlines()[1:])
+        assert names(server.find_files("BIG", str(tree))) == ["big.bin"], "plain words match anywhere, case ignored"
+        assert names(server.find_files("*.bin", str(tree))) == ["big.bin"], "node_modules is skipped"
+        assert names(server.find_files("*.bin", str(tree / "node_modules"))) == ["huge.bin"], "unless the search starts inside it"
+        assert names(server.find_files("*", str(tree), min_size_mb=0.2)) == ["big.bin"]
+        assert "mid.log" not in server.find_files("*", str(tree), modified_days=5) and "mid.log" in server.find_files("*", str(tree))
+        assert server.find_files("nothing-like-this", str(tree)).startswith("Nothing matching")
+        auto, system = tree / "user-autostart", tree / "xdg"
+        system.mkdir()
+        (system / "app.desktop").write_text("[Desktop Entry]\nName=Backup Agent\nExec=agent --quiet\n", encoding="utf-8")
+        (system / "chat.desktop").write_text("[Desktop Entry]\nName=Chat\nExec=chat\nX-GNOME-Autostart-enabled=false\n", encoding="utf-8")
+        items = server.xdg_startup(auto, [system])
+        assert [(i["name"], i["enabled"], i["command"]) for i in items] == [("Backup Agent", True, "agent --quiet"), ("Chat", False, "chat")]
+        assert server.xdg_startup_set(server._pick(items, "backup"), False, auto).endswith("no longer start at login.")
+        assert [i["enabled"] for i in server.xdg_startup(auto, [system])] == [False, False] and "Hidden" not in (system / "app.desktop").read_text()
+        server.xdg_startup_set(server._pick(server.xdg_startup(auto, [system]), "chat"), True, auto)
+        assert [i["enabled"] for i in server.xdg_startup(auto, [system])] == [False, True], "the user's copy wins"
+        assert server._pick(items, "a").startswith("More than one") and server._pick(items, "zzz").startswith("No startup item")
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
+    assert server.startup_approved_enabled(b"\x02" + b"\x00" * 11) and server.startup_approved_enabled(None)
+    assert not server.startup_approved_enabled(b"\x03\x00\x00\x00" + b"\x01" * 8) and server.startup_approved_enabled(b"\x06")
+    assert server.startup_apps("explode").startswith("Error") and server.startup_apps("disable", "").startswith("Error")
+    assert isinstance(server.startup_apps("list"), str)
+    assert server.apps_update("explode").startswith("Error")
+    assert server.apps_update("upgrade", "").startswith(("Error", "No supported"))
+    errs = server.recent_errors(1, 3)
+    assert errs.startswith(("Last 1 h", "No errors")), errs
+
     print("confirmations: risky tools ask through Jarvis; answer by voice, typing or the app's buttons", file=sys.stderr)
     assert server.parse_yes_no("Yes, go ahead") is True and server.parse_yes_no("no, don't") is False
     assert server.parse_yes_no("yes... actually no") is False and server.parse_yes_no("what was that?") is None

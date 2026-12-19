@@ -260,6 +260,11 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `network_info` | Adapters and addresses, router, DNS servers, Wi-Fi network and signal, VPN; the public address on request | |
 | `listening_ports` | Which program listens on which port, and whether other computers can reach it | |
 | `lan_scan` | Devices on your local network (address, name, hardware address), with nmap if installed; never more than the 256 addresses around this computer | Yes |
+| `disk_hogs` | The biggest folders and files under a folder: what fills the disk | |
+| `find_files` | Find files and folders by name pattern or words, size and age, newest first | |
+| `recent_errors` | Recent errors and crashes: Windows event logs, macOS crash and panic reports, Linux journal and coredumps | |
+| `startup_apps` | Programs that start at sign-in, on or off (Task Manager's list on Windows, login items on macOS, autostart on Linux) | Yes, to turn one on or off |
+| `apps_update` | Apps with updates, and updating one or all (winget, Homebrew, apt / dnf / pacman / flatpak) | Yes, before updating |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |
