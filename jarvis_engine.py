@@ -14,7 +14,7 @@ Modes:  python jarvis_engine.py [--config cfg.json] [--data dir]     run (stdin/
         python jarvis_engine.py --prepare --config cfg.json           download what the config needs (progress events)
         python jarvis_engine.py --selftest [--quick] [--config cfg.json]  offline checks (--quick: no GPU/models)
 Events  {"type": ...}: status{state,text} ready{brain,available} brain{brain,available} transcript{id,text}
-                       reply{id,text} reply_end{id,outcome,flags} tool{name} level{v} muted{value}
+                       reply{id,text} reply_end{id,outcome,flags} tool{name} level{v} muted{value} note{text}
                        confirm{id,action} confirm_end{id,value} learning{...} exported{...}
                        progress{step,text,pct} done{ok,error}
 Commands {"cmd": ...}: text{text} interrupt hotkey brain{value} mute{value} confirm{id,value}
@@ -57,7 +57,8 @@ PRESETS = {
         "gpu_index": None, "stt_model": "small", "stt_device": "cpu", "tts_engine": "system", "tts_device": "cpu",
         "local_model": "qwen2.5:3b", "local_ctx": 4096, "local_gpu_layers": None, "local_keep_alive_min": 30}),
 }
-_DEFAULT_PRESET = "apple" if sys.platform == "darwin" else "balanced"  # a Mac has no CUDA for the balanced preset
+# without a config: settings that run on any computer (setup recommends a bigger preset when the hardware allows)
+_DEFAULT_PRESET = "apple" if sys.platform == "darwin" and os.uname().machine == "arm64" else "light"
 DEFAULTS = {
     "preset": _DEFAULT_PRESET, **PRESETS[_DEFAULT_PRESET][1],
     "brain": "claude", "claude_auth": "subscription", "claude_model": "sonnet", "local_enabled": True,
@@ -1727,7 +1728,12 @@ class Engine:
             self.status("loading", "Loading voice...")
             on_play = lambda text: self.status("speaking", text)
             if CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB) and importlib.util.find_spec("TTS"):
-                self.speaker = XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
+                try:
+                    self.speaker = XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
+                except Exception:  # no usable GPU: driver gone, or a config copied from another computer
+                    log.exception("neural voice failed, using the system voice")
+                    emit("note", text="The neural voice could not start, so Jarvis uses the system voice. Check the graphics card in Settings.")
+                    self.speaker = SystemVoice(on_play)
             else:
                 self.speaker = SystemVoice(on_play)
             self.listener = Listener(self)
@@ -2444,7 +2450,7 @@ def selftest(quick=False):
     assert "num_gpu" not in ollama_options(apple) and ollama_options(PRESETS["light"][1])["num_gpu"] == 0  # Metal stays on
     assert recommend([], "darwin", "arm64") == "apple" and recommend([], "darwin", "x86_64") == "light"
     assert recommend([], "linux", "aarch64") == "light" and recommend(g("8.6"), "win32", "AMD64") == "performance"
-    assert DEFAULTS["preset"] == ("apple" if sys.platform == "darwin" else "balanced")
+    assert DEFAULTS["preset"] in ("apple", "light") and DEFAULTS["gpu_index"] is None  # no config: no GPU assumed
     win, mac, lin = (set(required_modules(s).values()) for s in ("win32", "darwin", "linux"))
     extra = {"pynput", "sounddevice", "mss", "send2trash"}
     assert "pywin32" in win and not win & (extra | {"six", "python-xlib", "jeepney"})

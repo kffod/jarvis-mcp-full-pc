@@ -230,6 +230,7 @@ window.jarvis.on(ev => {
     case 'ready': setBrain(ev.brain, ev.available); banner(''); break;
     case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
     case 'muted': setMuted(ev.value); break;
+    case 'note': add(el('div', 'msg note', ev.text)); break;
     case 'transcript': if (current) endReply(current.id); addUser(ev.text); break;
     case 'reply': addReply(ev.id, ev.text); break;
     case 'tool': addTool(ev.name); break;
