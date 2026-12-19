@@ -413,6 +413,7 @@ if __name__ == "__main__" and "--detect" in sys.argv:
 import asyncio
 import collections
 import difflib
+import hashlib
 import logging
 import queue
 import tempfile
@@ -2161,6 +2162,73 @@ def selftest(quick=False):
     globals()["CONFIRM_SECONDS"] = saved_wait
     print("  echo ignored; spoken, typed and clicked answers; silence and interrupts count as no; file and in-process paths",
           file=sys.stderr)
+
+    print("tasks: file changes keep their integrity; hung commands can't take the tools down", file=sys.stderr)
+    work, answers = Path(tempfile.mkdtemp()), []
+    server.confirm_hook = lambda action: answers.pop(0)  # scripted yes / no
+
+    def sha(f):
+        return hashlib.sha256(f.read_bytes()).hexdigest()
+
+    note = work / "notes.txt"
+    assert server.write_file(str(note), "one\n").startswith("Wrote") and not answers  # a new file needs no yes
+    server.write_file(str(note), "two\n", append=True)
+    assert note.read_text(encoding="utf-8") == "one\ntwo\n"
+    before = sha(note)
+    answers.append(False)
+    assert server.write_file(str(note), "gone").startswith("NOT DONE") and sha(note) == before
+    answers.append(True)
+    try:
+        server.write_file(str(note), "half \ud800")  # can't be encoded: the write fails part way
+    except UnicodeEncodeError:
+        pass
+    assert sha(note) == before and [f.name for f in work.iterdir()] == ["notes.txt"], "old file kept, no temp file left"
+    answers.append(True)
+    server.write_file(str(note), "three")
+    assert note.read_text(encoding="utf-8") == "three"
+    (work / "sub").mkdir()
+    moved, other, h = work / "sub" / "renamed.txt", work / "other.txt", sha(note)
+    server.move_path(str(note), str(moved))
+    assert sha(moved) == h and not note.exists()
+    other.write_text("keep", encoding="utf-8")
+    assert server.move_path(str(moved), str(other)).startswith("Destination exists") and other.read_text() == "keep"
+    answers.append(False)
+    assert server.delete_path(str(moved)).startswith("NOT DONE") and moved.exists()
+    answers.append(True)
+    r = server.delete_path(str(moved))
+    assert r.startswith("Moved to") and not moved.exists(), r
+    assert not answers
+    t0 = time.monotonic()  # a child still running when the command times out must not hold the call (or survive it)
+    r = server.run_command("ping -n 30 127.0.0.1" if sys.platform == "win32" else "sleep 31 & sleep 30", timeout=2)
+    assert r.startswith("Timed out") and time.monotonic() - t0 < 8, (r, time.monotonic() - t0)
+    time.sleep(0.3)
+    left = [p for p in psutil.process_iter(["name", "cmdline"])
+            if (p.info["name"] or "").lower() == "ping.exe" and "30" in (p.info["cmdline"] or [])
+            or (p.info["cmdline"] or [])[-1:] == ["31"]]
+    assert not left, left
+    assert server.run_command("echo héllo").split("\n", 1)[1].strip() == "héllo"
+    if "--tasks" in sys.argv and sys.platform != "darwin" and (
+            sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        doc = work / "jarvis-task.txt"  # apps: open a file in its default editor, find its window, close it
+        doc.write_text("Jarvis task check", encoding="utf-8")
+        assert server.open_item(str(doc)).startswith("Opened"), "open"
+        for _ in range(40):
+            if "jarvis-task" in server.window("list"):
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("the editor's window never appeared: " + server.window("list"))
+        time.sleep(1)  # an app that is still starting can miss a close request
+        assert server.window("close", "jarvis-task").startswith("Asked to close"), "close"
+        for _ in range(20):
+            if "jarvis-task" not in server.window("list"):
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("asked to close, but the window is still open: " + server.window("list"))
+        print("  apps: opened a file in its editor, found the window, closed it", file=sys.stderr)
+    server.confirm_hook = None
+    print("  write / append / overwrite / move / delete keep data safe; a timeout kills the whole command", file=sys.stderr)
 
     print("install: PyTorch build per GPU generation", file=sys.stderr)
     g = lambda cap: [{"index": 0, "name": "x", "vram_mb": 8000, "free_mb": 8000, "compute_cap": cap}]

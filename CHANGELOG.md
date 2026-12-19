@@ -2,6 +2,17 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+- **Overwriting a file can't wipe it any more**: `write_file` writes beside the file and then swaps it in, so a failed or interrupted write leaves the old file whole instead of empty or half-written.
+- **Command timeouts on Windows**: a command that started another program (`ping -n 30 …`) held the call until that program ended, even past the timeout (a 2 s timeout took 14 s), and the program kept running. The whole command is now stopped on time, as on macOS and Linux.
+- **Command output on Windows** came back garbled for accented and non-Latin text ("héllo" as "h‚llo"): PowerShell now writes UTF-8.
+- **Windows on WSL (WSLg) and other displays without a full window manager**: the window list was empty, so Jarvis couldn't find or close an app it had opened. It now finds app windows inside their frames, closes them like the X button, and focuses them; minimize and maximize say they aren't available there. Apps Jarvis opens on WSLg start as X11 apps, which its window, key and mouse tools can reach.
+
+### Added
+- **Task checks** in the self-test: write, append, overwrite (declined, accepted, and failing part way), move, refuse to overwrite and delete, each checked with a checksum; a timed-out command must leave no program behind. `--tasks` also opens a file in its editor, finds the window and closes it (Windows and Linux with a display).
+
 ## [1.1.2] - 2026-12-18
 
 Jarvis no longer answers its own voice.

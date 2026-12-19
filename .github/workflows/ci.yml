@@ -34,7 +34,7 @@ jobs:
       - name: Install core packages
         run: |
           extra=""
-          if [ "$RUNNER_OS" = Windows ]; then extra=pywin32; fi
+          if [ "$RUNNER_OS" = Windows ]; then extra=pywin32; else extra=send2trash; fi
           python -m pip install "mcp>=2.3,<3" psutil pillow numpy soundfile requests $extra
 
       - name: Compile
