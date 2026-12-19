@@ -51,7 +51,8 @@ const PROVIDERS = [
   ['OpenRouter', 'https://openrouter.ai/api/v1'], ['Groq', 'https://api.groq.com/openai/v1'],
   ['Mistral', 'https://api.mistral.ai/v1'], ['DeepSeek', 'https://api.deepseek.com/v1'], ['xAI', 'https://api.x.ai/v1'],
   ['Together AI', 'https://api.together.xyz/v1'],
-  ['Own server: vLLM / NVIDIA NIM / SGLang (DGX Spark, GPU box)', 'http://YOUR-SERVER:8000/v1'],
+  // no base URL: the user types their server's address (the third value is only the box's example text)
+  ['Own server: vLLM / NVIDIA NIM / SGLang (DGX Spark, GPU box)', '', 'http://YOUR-SERVER:8000/v1'],
   ['LM Studio', 'http://localhost:1234/v1'], ['llama.cpp server', 'http://localhost:8080/v1'],
   ['Ollama (OpenAI mode)', 'http://localhost:11434/v1'], ['Other OpenAI-compatible endpoint', ''],
 ];
@@ -98,8 +99,29 @@ function renderMeter() {
   box.innerHTML = `<span class="small muted">Estimated video memory use</span>
     <div class="meter"><i style="width:${pct}%;background:${over ? 'var(--amber)' : 'var(--green)'}"></i></div>
     <span class="small ${over ? 'warn' : 'muted'}">${v.used.toFixed(1)} of ${v.total.toFixed(0)} GB: ${v.parts.map(([n, gb]) => `${n} ${gb.toFixed(1)}`).join(', ') || 'nothing on the GPU'}.
-    ${over ? 'More than the card has: Ollama will run part of the local model on the processor, so local answers get slower. Pick a smaller local model or move something to the CPU to avoid that.' : ''}</span>`;
+    ${over ? 'More than fits on the card: part of the local model will run on the processor, so local answers get slower.' : ''}</span>
+    ${over ? `<div class="actions">${meterFixes(v).map(([id, label]) => `<button type="button" data-fix="${id}">${label}</button>`).join('')}</div>` : ''}`;
+  box.onclick = e => {
+    const fix = METER_FIXES[e.target.closest('[data-fix]')?.dataset.fix];
+    if (!fix) return;
+    fix.apply();
+    cfg.preset = 'custom';
+    fixVoice();
+    render();
+  };
 }
+// One-click ways out of an over-budget card, for whatever is on the GPU now
+const LOCAL_MODELS = ['qwen2.5:1.5b', 'qwen2.5:3b', 'qwen2.5:7b', 'qwen2.5:14b', 'qwen2.5:32b'];
+const METER_FIXES = {
+  voice: { label: 'Use the system voice', apply: () => { cfg.tts_engine = 'system'; } },
+  smaller: { label: 'Smaller local model', apply: () => { cfg.local_model = LOCAL_MODELS[LOCAL_MODELS.indexOf(cfg.local_model) - 1]; } },
+  cpu: { label: 'Local model on the processor', apply: () => { cfg.local_gpu_layers = 0; } },
+};
+const meterFixes = v => Object.entries(METER_FIXES).filter(([id]) => ({
+  voice: v.parts.some(([n]) => n === 'neural voice'),
+  smaller: v.parts.some(([n]) => n === 'local model') && LOCAL_MODELS.indexOf(cfg.local_model) > 0,
+  cpu: v.parts.some(([n]) => n === 'local model'),
+})[id]).map(([id, f]) => [id, f.label]);
 function notice(text) {
   $('notice').textContent = text;
   $('notice').style.display = text ? 'block' : 'none';
@@ -303,7 +325,7 @@ const pages = [
           <label class="field">Voice<select data-k="tts_engine">${noXtts() ? '' : opt('xtts', 'Neural voice (natural, GPU)', cfg.tts_engine === 'xtts')}${opt('system', `${SYS_VOICE} (instant, built in)`, cfg.tts_engine === 'system')}</select></label>
           <label class="field">Neural voice runs on<select data-k="tts_device">${opt('cuda', 'Graphics card', cfg.tts_device === 'cuda')}${opt('cpu', 'Processor (very slow)', cfg.tts_device === 'cpu')}</select></label>
           <label class="field">Local model (Ollama name)<input data-k="local_model" list="models" value="${esc(cfg.local_model)}">
-            <datalist id="models">${['qwen2.5:1.5b', 'qwen2.5:3b', 'qwen2.5:7b', 'qwen2.5:14b', 'qwen2.5:32b', 'llama3.2:3b', 'llama3.3:70b'].map(m => `<option value="${m}">`).join('')}</datalist></label>
+            <datalist id="models">${[...LOCAL_MODELS, 'llama3.2:3b', 'llama3.3:70b'].map(m => `<option value="${m}">`).join('')}</datalist></label>
           <label class="field">Local model memory (context)<select data-k="local_ctx" data-num>${[[2048, '2K tokens (least memory)'], [4096, '4K tokens'], [8192, '8K tokens'], [16384, '16K tokens (big GPU / DGX Spark)'], [32768, '32K tokens (big GPU / DGX Spark)']].map(([v, l]) => opt(v, l, cfg.local_ctx === v)).join('')}</select></label>
           <label class="field">Local model on the graphics card<select data-k="local_gpu_layers" data-num>${opt('', 'Automatic (as much as fits)', cfg.local_gpu_layers == null)}${opt(0, 'No, processor only (frees video memory)', cfg.local_gpu_layers === 0)}${opt(999, 'All of it (fastest, most memory)', cfg.local_gpu_layers === 999)}</select></label>
           <label class="field">Keep local model loaded for<select data-k="local_keep_alive_min" data-num>${[[1, '1 minute (frees memory soon)'], [5, '5 minutes'], [30, '30 minutes'], [60, '1 hour (fastest replies)']].map(([v, l]) => opt(v, l, cfg.local_keep_alive_min === v)).join('')}</select></label>
@@ -354,7 +376,7 @@ const pages = [
       <p class="small muted" style="margin:0 0 10px">Any OpenAI-compatible endpoint: cloud providers, or models you host yourself (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio) on a DGX Spark or GPU server.</p>
       <div class="grid2">
         <label class="field">Provider<select id="provider">${opt('', 'Not used', !cfg.api_base_url)}${PROVIDERS.map(([n]) => opt(n, n, cfg.api_provider === n)).join('')}</select></label>
-        <label class="field">Base URL<input id="apiBase" value="${esc(cfg.api_base_url)}" placeholder="https://.../v1"></label>
+        <label class="field">Base URL<input id="apiBase" value="${esc(cfg.api_base_url)}" placeholder="${esc(PROVIDERS.find(([n]) => n === cfg.api_provider)?.[2] || 'https://.../v1')}"></label>
         <label class="field">Model
           <span style="display:flex;gap:8px"><input id="apiModel" list="apiModels" style="flex:1" value="${esc(cfg.api_model)}" placeholder="model id"><button type="button" id="loadModels">Load</button></span>
           <datalist id="apiModels"></datalist><span class="small" id="modelMsg"></span></label>
@@ -517,6 +539,7 @@ function render() {
   $('back').style.visibility = step ? 'visible' : 'hidden';
   $('back').disabled = busy;
   $('next').textContent = last ? (prepared ? 'Finish' : 'Finish without downloading') : 'Next';
+  $('next').className = last && !prepared ? '' : 'primary'; // skipping the download is not the main action
   $('next').disabled = busy || (step === 0 && prereqs().length > 0);
   $('page').innerHTML = pages[step]();
   binders[step]();
@@ -552,6 +575,7 @@ $('next').onclick = async () => {
     cfg = { ...hw.defaults };
     applyPreset(hw.recommended);
   }
+  if (/YOUR-SERVER/.test(cfg.api_base_url)) cfg.api_base_url = ''; // example address older versions saved as real
   delete cfg.python; // chosen fresh at every start (see pythonPath in main.js), so an old path can't stick
   if (noXtts()) cfg.tts_engine = 'system';
   if (!hw.mics.includes(cfg.mic)) cfg.mic = hw.mics.find(m => /headset/i.test(m)) || hw.mics[0] || cfg.mic;
