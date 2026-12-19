@@ -27,6 +27,7 @@ _one_tool_at_a_time = threading.Lock()  # mcp 2.x runs plain def tools in parall
 IS_WIN, IS_MAC, IS_LINUX = sys.platform == "win32", sys.platform == "darwin", sys.platform.startswith("linux")
 # GNOME Wayland: X11 tools (XTest, EWMH) reach only Xwayland apps; tools say so instead of pretending
 WAYLAND = IS_LINUX and os.environ.get("XDG_SESSION_TYPE") == "wayland"
+WSLG = IS_LINUX and os.path.isdir("/mnt/wslg")  # Windows' Linux GUI: Wayland + Xwayland, no window manager
 _WAYLAND_NOTE = (" (Wayland session: this reaches only X11 / Xwayland apps, not native Wayland windows.)"
                  if WAYLAND else "")
 
@@ -168,20 +169,35 @@ def _declined(action: str) -> str:
 _UNIX_SHELL = ["/bin/zsh", "-lc"] if IS_MAC else ["/bin/bash" if os.path.exists("/bin/bash") else "/bin/sh", "-lc"]
 
 
-def _run_unix(command: str, cwd: str, timeout: int) -> str:
-    # no stdin: sudo and other prompts fail at once instead of hanging; own session: a timeout kills the whole tree
+def _kill_tree(p: subprocess.Popen):
+    if not IS_WIN:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return
+    try:  # Windows has no process groups: children first, while the shell still links them
+        procs = psutil.Process(p.pid).children(recursive=True) + [psutil.Process(p.pid)]
+    except psutil.NoSuchProcess:
+        return
+    for proc in procs:
+        try:
+            proc.kill()
+        except psutil.NoSuchProcess:
+            pass
+
+
+def _run(argv: list, cwd: str, timeout: int) -> str:
+    # no stdin: sudo and other prompts fail at once instead of hanging; own session (Unix): a timeout kills the tree
     # output goes to a file and we wait for the shell itself: an app started with "&" keeps running and the call
-    # returns as soon as the shell exits (pipes would stay open as long as that app runs)
+    # returns as soon as the shell exits (pipes would stay open as long as any child runs, and the timeout would hang)
     with tempfile.TemporaryFile() as out:
-        p = subprocess.Popen(_UNIX_SHELL + [command], cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen(argv, cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT, start_new_session=not IS_WIN)
         try:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _kill_tree(p)
             p.wait()
             return f"Timed out after {timeout}s"
         out.seek(0)
@@ -201,16 +217,12 @@ def _run_unix(command: str, cwd: str, timeout: int) -> str:
 def run_command(command: str, cwd: str = "", timeout: int = 60) -> str:
     if _RISKY.search(command) and not _voice_confirm(f"run this command: {command[:150]}"):
         return _declined(f"running: {command}")
-    if not IS_WIN:
-        return _run_unix(command, cwd, timeout)
-    try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-            cwd=cwd or None, capture_output=True, text=True, timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return f"Timed out after {timeout}s"
-    return f"exit={r.returncode}\n{r.stdout}{r.stderr}"[-MAX_READ:]
+    if IS_WIN:  # PowerShell writes the OEM code page (437) unless told otherwise: names like "héllo" came back garbled
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; " + command]
+    else:
+        argv = _UNIX_SHELL + [command]
+    return _run(argv, cwd, timeout)
 
 
 @tool
@@ -240,8 +252,19 @@ def write_file(path: str, content: str, append: bool = False) -> str:
     if p.exists() and not append and not _voice_confirm(f"overwrite {p.name}"):
         return _declined(f"overwriting {p}")
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a" if append else "w", encoding="utf-8") as f:
-        f.write(content)
+    if append:
+        with p.open("a", encoding="utf-8") as f:
+            f.write(content)
+        return f"Wrote {len(content)} chars to {p}"
+    # write beside it, then swap: a failed or interrupted write never leaves the old file empty or half-written
+    tmp = p.with_name(f".{p.name}.jarvis-tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        if p.exists():
+            shutil.copymode(p, tmp)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
     return f"Wrote {len(content)} chars to {p}"
 
 
@@ -325,15 +348,20 @@ def _open_command(target: str) -> list:
 
 
 def _open_unix(target: str) -> str:
+    if IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):  # else it "opens" nowhere
+        return (f"Error: there is no graphical display here (e.g. an SSH session), so {target!r} can't be opened in an "
+                "app. Use run_command, read_file or list_dir instead.")
     cmd = _open_command(target)
     if not cmd:
         return f"Error: no file, URL or installed app called {target!r}."
     if IS_MAC:  # open reports a missing app straight away
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         return f"Opened {target}" if r.returncode == 0 else f"Error: {r.stderr.strip() or 'open failed'}"
+    # WSLg: apps default to native Wayland windows, which the window / key / mouse tools can't reach; X11 they can
+    env = {**os.environ, "GDK_BACKEND": "x11", "QT_QPA_PLATFORM": "xcb"} if WSLG else None
     try:  # own session: the app outlives this server
         subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+                         stderr=subprocess.DEVNULL, env=env)
     except OSError as e:
         return f"Error: could not run {cmd[0]}: {e}"
     return f"Opened {target}"
@@ -737,6 +765,25 @@ def _x11():
         raise _Unavailable(f"Error: cannot connect to the X11 display: {e}") from None
 
 
+def _viewable(w) -> bool:
+    from Xlib import X
+    try:
+        return w.get_attributes().map_state == X.IsViewable
+    except Exception:  # the window just closed
+        return False
+
+
+def _client_of(d, w, depth: int = 3):
+    """The app's own window inside a frame (it carries WM_STATE), like xprop / XmuClientWindow; None if there is none."""
+    try:
+        if w.get_full_property(d.intern_atom("WM_STATE"), 0) is not None:
+            return w
+        kids = w.query_tree().children if depth else []
+    except Exception:  # the window just closed
+        return None
+    return next((c for k in reversed(kids) if (c := _client_of(d, k, depth - 1))), None)
+
+
 def _x11_windows() -> list:
     """EWMH through python-xlib (no wmctrl / xdotool needed). On Wayland only Xwayland windows exist here."""
     from Xlib import X
@@ -752,13 +799,22 @@ def _x11_windows() -> list:
             return p.value if p else None
 
         skip = {atom("_NET_WM_WINDOW_TYPE_DOCK"), atom("_NET_WM_WINDOW_TYPE_DESKTOP")}
-        active = (prop(root, "_NET_ACTIVE_WINDOW") or [0])[0]
+        stacking = prop(root, "_NET_CLIENT_LIST_STACKING")
+        # no EWMH window list (WSLg, bare X): the app windows in the visible top-level windows, as the server stacks them
+        bare = stacking is None
+        if bare:
+            active = getattr(d.get_input_focus().focus, "id", 0)
+            stacking = [c.id for w in root.query_tree().children if _viewable(w) and (c := _client_of(d, w))]
+        else:
+            active = (prop(root, "_NET_ACTIVE_WINDOW") or [0])[0]
         rows = []
-        for wid in reversed(list(prop(root, "_NET_CLIENT_LIST_STACKING") or [])):  # bottom to top -> front to back
+        for wid in reversed(list(stacking)):  # bottom to top -> front to back
             w = d.create_resource_object("window", wid)
             if set(prop(w, "_NET_WM_WINDOW_TYPE") or []) & skip:
                 continue
             name = prop(w, "_NET_WM_NAME", atom("UTF8_STRING")) or prop(w, "WM_NAME") or b""
+            if bare and not name:
+                continue  # the X server's own helper windows
             pid = (prop(w, "_NET_WM_PID") or [0])[0]
             try:
                 app = psutil.Process(pid).name() if pid else "?"
@@ -781,6 +837,23 @@ def _x11_window_do(row: dict, action: str):
             ev = protocol.event.ClientMessage(window=d.create_resource_object("window", row["id"]),
                                               client_type=atom(message), data=(32, (list(data) + [0] * 5)[:5]))
             root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+
+        if root.get_full_property(atom("_NET_CLIENT_LIST_STACKING"), X.AnyPropertyType) is None:  # no EWMH manager
+            win = d.create_resource_object("window", row["id"])
+            if action == "close":  # ICCCM WM_DELETE_WINDOW: what the X button asks for; the app may ask to save
+                win.send_event(protocol.event.ClientMessage(window=win, client_type=atom("WM_PROTOCOLS"), data=(
+                    32, [atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0])))
+            elif action in ("focus", "restore"):
+                top = win  # raise its frame, the top-level window
+                while (parent := top.query_tree().parent) and parent.id != root.id:
+                    top = parent
+                top.configure(stack_mode=X.Above)
+                win.set_input_focus(X.RevertToParent, X.CurrentTime)
+            else:
+                raise _Unavailable(f"Error: {action} isn't available here: this display's window manager doesn't "
+                                   "support it (e.g. WSLg). list, focus and close work.")
+            d.flush()
+            return
 
         vert, horz = atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ")
         if action in ("focus", "restore"):

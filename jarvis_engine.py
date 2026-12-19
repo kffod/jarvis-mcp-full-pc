@@ -66,6 +66,7 @@ DEFAULTS = {
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
     "voice": "Damien Black", "mic": "", "follow_up_seconds": 8,
     "address_as": "sir",  # Jarvis ends its replies with this ("Done, sir."); "" for nothing  # mic "": first microphone found
+    "read_mood": True,  # learn how the user normally sounds and fit the reply style to the moment (profile.json)
 }
 CONFIG_PATH = Path(_arg("--config", os.environ.get("JARVIS_CONFIG", HERE / "config.json")))
 try:
@@ -413,6 +414,7 @@ if __name__ == "__main__" and "--detect" in sys.argv:
 import asyncio
 import collections
 import difflib
+import hashlib
 import logging
 import queue
 import tempfile
@@ -486,7 +488,10 @@ def prompts(system: str = sys.platform) -> tuple:
         f"You are Jarvis, a calm, quick-witted voice assistant running on the user's {pc}. You control the {it} through "
         f"the pc-control tools. {SPOKEN_STYLE} Before a slow tool call, say a few words like 'On it.' Never call the speak "
         "or ask_user tools; just write your reply. Risky actions already ask the user for a yes or no inside the tool. "
-        "To work inside apps use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
+        f"Take the fastest way: when a {shell} command (run_command) or a file tool (read_file, write_file, list_dir, "
+        "move_path, delete_path) can do the job, use it instead of clicking through apps; it takes a moment where the "
+        "screen takes many steps, and it doesn't break when a window moves. Only for work that really is inside an "
+        "app's window use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
         "tools mouse_click, mouse_move, mouse_scroll and mouse_drag "
         "(take a screenshot first to see where). If a request is unclear, ask one short question. "
         "Follow any notes the user taught you earlier.")
@@ -495,7 +500,8 @@ def prompts(system: str = sys.platform) -> tuple:
         "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
         "files and websites, system_info for battery, memory, disk and CPU, list_processes for running programs, window to "
         "list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
-        f"and run_command ({shell}) for anything else. {SPOKEN_STYLE}")
+        f"and run_command ({shell}) for anything else. Prefer run_command and the file tools over keys and windows "
+        f"whenever both would work: they are faster and more reliable. {SPOKEN_STYLE}")
     if name := str(CFG.get("address_as") or "").strip():
         rule = f" Address the user as '{name}': end every reply with ', {name}', for example 'Done, {name}.'"
         claude, local = claude + rule, local + rule
@@ -675,11 +681,12 @@ class Memory:
                 if ev.get("event") == "turn":
                     self.turns[ev["id"]] = ev
                 elif ev.get("event") == "feedback" and ev.get("id") in self.turns:
-                    self.turns[ev["id"]].update({k: v for k, v in ev.items() if k in ("rating", "correction")})
+                    self.turns[ev["id"]].update({k: v for k, v in ev.items() if k in ("rating", "correction", "flags")})
         try:
             self.lessons = json.loads(self.lessons_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.lessons = []
+        self.profile = Profile(self.dir / "profile.json")
 
     def _append(self, ev: dict):
         with self.lock, self.log_path.open("a", encoding="utf-8") as f:
@@ -704,6 +711,13 @@ class Memory:
             t["correction"] = ev["correction"] = correction
             self.add_lesson(correction, prompt=t["prompt"])
         self._append(ev)
+
+    def flag(self, tid: str, flag: str):
+        """Silent feedback: what the user did next says the answer missed ("rephrased")."""
+        t = self.turns.get(tid)
+        if t and flag not in t.get("flags", []):
+            t["flags"] = [*t.get("flags", []), flag]
+            self._append({"event": "feedback", "id": tid, "ts": time.time(), "flags": t["flags"]})
 
     def add_lesson(self, text: str, prompt: str = ""):
         self.lessons.append({"id": uuid.uuid4().hex[:10], "text": text.strip(), "prompt": prompt, "ts": time.time()})
@@ -733,6 +747,7 @@ class Memory:
             "failures": [{k: t.get(k) for k in ("id", "ts", "brain", "prompt", "reply", "outcome", "flags", "rating",
                                                 "correction")} for t in fails[-40:]][::-1],
             "lessons": self.lessons[::-1],
+            "profile": self.profile.summary(),
             "dir": str(self.dir),
         }
 
@@ -759,7 +774,8 @@ class Memory:
             if echo:
                 fails.append({**t, "flags": [*t.get("flags", []), "echo"]})
                 continue
-            msgs = [{"role": "system", "content": LOCAL_PROMPT}, {"role": "user", "content": t["prompt"]}]
+            system = " ".join(filter(None, (LOCAL_PROMPT, STYLE_HINTS.get(t.get("mood")))))  # the style it answered in
+            msgs = [{"role": "system", "content": system}, {"role": "user", "content": t["prompt"]}]
             for tool in t.get("tools", []):
                 msgs.append({"role": "assistant", "content": "",
                              "tool_calls": [{"function": {"name": tool["name"], "arguments": tool.get("args") or {}}}]})
@@ -777,6 +793,148 @@ class Memory:
             with (out / f"{name}.jsonl").open("w", encoding="utf-8") as f:
                 f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
         return {"sft": len(sft), "preferences": len(prefs), "failures": len(fails), "dir": str(out)}
+
+
+# ---------------- how the user sounds ----------------
+# Read from their voice against their own normal (not an average speaker's), plus a few words. Only a reply-style
+# instruction reaches the brains; the mood itself stays in profile.json on this computer.
+WORRY = re.compile(r"\b(scared|afraid|worried|worry|panic\w*|nervous|what if|hacked|virus|lost (?:all|my|every)\w*|"
+                   r"deleted (?:all|every|my)\w*)\b", re.I)
+ANNOYED = re.compile(r"\b(still (?:not|doesn'?t|isn'?t|won'?t|can'?t)|why (?:isn'?t|won'?t|doesn'?t|can'?t)|come on|seriously|"
+                     r"i (?:already|just) (?:told|said|asked)|(?:wrong|failed|not working|broken) again)\b", re.I)
+HEDGE = re.compile(r"\b(maybe|i think|not sure|i guess|kind of|sort of|probably|if possible|i don'?t know)\b", re.I)
+URGENT = re.compile(r"\b(quick(?:ly)?|asap|right (?:now|away)|hurry|immediately|urgent\w*)\b", re.I)
+FILLER = re.compile(r"\b(um+|uh+|erm+|hmm+|wait|sorry|i mean)\b", re.I)
+THANKS = re.compile(r"^\W*(?:(?:ok(?:ay)?|great|perfect|nice|cool)\W+)?(?:thanks|thank you|thx|cheers|perfect|great|"
+                    r"awesome|nice one|good job|well done)\b", re.I)
+STYLE_HINTS = {  # how to answer, never how the user sounds: this text goes to cloud brains too
+    "confident": "Reply style for this request: act, and keep it short.",
+    "rushed": "Reply style for this request: one short sentence; ask nothing you don't have to.",
+    "anxious": "Reply style for this request: calm and brief; say what you'll do before you do it, and mention when it "
+               "can be undone.",
+    "afraid": "Reply style for this request: reassure first in one sentence, then say plainly what happened and the "
+              "safest next step; nothing risky without a clear yes.",
+    "frustrated": "Reply style for this request: no long apology; fix it, or say plainly what is blocking it.",
+}
+
+
+def _pitch(frame: np.ndarray) -> float:
+    """Pitch of one 30 ms frame by autocorrelation (75-400 Hz); 0 when it isn't voiced."""
+    f = frame - frame.mean()
+    ac = np.correlate(f, f, "full")[len(f) - 1:]
+    lo, hi = SR // 400, SR // 75
+    seg = ac[lo:hi]
+    if ac[0] <= 0 or seg.max() <= 0.3 * ac[0]:
+        return 0.0
+    # the first strong peak, not the highest: the highest is often at 2x the period, which halves the pitch
+    peaks = np.flatnonzero((seg[1:-1] > seg[:-2]) & (seg[1:-1] >= seg[2:])) + 1
+    strong = peaks[seg[peaks] >= 0.85 * seg.max()]
+    return SR / (lo + int(strong[0] if len(strong) else np.argmax(seg)))
+
+
+def voice_features(audio: np.ndarray, text: str) -> dict:
+    """How one utterance (16 kHz float32) sounds: loudness (dB), words a second, share of pauses inside the speech,
+    and pitch (Hz) with its swing (spread / median) when enough of it is voiced."""
+    n = len(audio) // 480
+    if n < 5:
+        return {}
+    rms = np.sqrt((audio[:n * 480].reshape(n, 480) ** 2).mean(axis=1))
+    voiced = rms > max(rms.max() * 0.1, 1e-4)
+    first, last = np.argmax(voiced), n - np.argmax(voiced[::-1])  # the pre-roll and the closing silence don't count
+    inner = voiced[first:last]
+    feats = {"loud": 20 * np.log10(np.median(rms[voiced]) + 1e-9), "rate": len(text.split()) / max(inner.sum() * 0.03, 0.3),
+             "pauses": 1 - inner.mean()}
+    frames = audio[:n * 480].reshape(n, 480)[voiced]
+    pitches = np.array([p for f in frames if (p := _pitch(f))])
+    if len(pitches) >= 5:
+        feats["pitch"] = np.median(pitches)
+        q1, q3 = np.percentile(pitches, [25, 75])  # not std: one misread frame would swamp it
+        feats["swing"] = (q3 - q1) / feats["pitch"]
+    return {k: round(float(v), 3) for k, v in feats.items()}
+
+
+def read_mood(text: str, z: dict | None = None) -> str:
+    """calm, confident, rushed, anxious, afraid or frustrated, from the words and from how far the voice is from the
+    user's normal (z-scores; empty for typed text and until the baseline is built, so the words decide alone)."""
+    z = z or {}
+
+    def g(k):
+        return z.get(k, 0.0)
+
+    hedge, fill = bool(HEDGE.search(text)), len(FILLER.findall(text))
+    tense = g("pitch") > 1 or g("swing") > 1 or g("pauses") > 1
+    if WORRY.search(text):
+        return "afraid"
+    if ANNOYED.search(text) or (g("loud") > 1.5 and g("rate") > 0.5):
+        return "frustrated"
+    if fill >= 3 or ((hedge or fill >= 2) and (tense or g("rate") > 1)) or (g("rate") > 1 and tense):
+        return "anxious"
+    if URGENT.search(text) or g("rate") > 1.5:
+        return "rushed"
+    if z and not hedge and not fill and g("loud") > 0.5 and g("pauses") < 0:
+        return "confident"
+    return "calm"
+
+
+class Profile:
+    """The user's own normal way of speaking (running mean and spread of each voice feature, Welford) and how often
+    each mood was read. profile.json; never leaves this computer."""
+    MIN = 8  # utterances before the voice counts; the words count from the start
+    # the least spread each feature is given: a very steady speaker (or 8 near-identical requests) must not make a
+    # small change look like a big one. dB, words / s, share, Hz, share
+    FLOOR = {"loud": 1.5, "rate": 0.3, "pauses": 0.05, "pitch": 8.0, "swing": 0.04}
+
+    def __init__(self, path: Path):
+        self.path, self.lock = path, threading.Lock()
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        self.stats = d.get("stats", {})  # feature -> [n, mean, m2]
+        self.moods = collections.Counter(d.get("moods", {}))
+
+    def z(self, feats: dict) -> dict:
+        out = {}
+        for k, v in feats.items():
+            n, mean, m2 = self.stats.get(k, (0, 0.0, 0.0))
+            if n >= self.MIN:
+                out[k] = (v - mean) / max((m2 / (n - 1)) ** 0.5, self.FLOOR.get(k, 1e-6))
+        return out
+
+    def read(self, text: str, feats: dict | None = None) -> str:
+        """This request's mood, compared with the normal so far; then the normal learns from it."""
+        feats = feats or {}
+        mood = read_mood(text, self.z(feats))
+        with self.lock:
+            for k, v in feats.items():
+                n, mean, m2 = self.stats.get(k, (0, 0.0, 0.0))
+                n += 1
+                d = v - mean
+                mean += d / n
+                self.stats[k] = [n, mean, m2 + d * (v - mean)]
+            self.moods[mood] += 1
+            self._save()
+        return mood
+
+    def reset(self):
+        with self.lock:
+            self.stats, self.moods = {}, collections.Counter()
+            self._save()
+
+    def summary(self) -> dict:
+        heard = self.stats.get("loud", [0])[0]
+        return {"heard": heard, "ready": heard >= self.MIN, "moods": dict(self.moods)}
+
+    def _save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"stats": self.stats, "moods": self.moods}), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+
+def rephrased(text: str, before: str) -> bool:
+    """The same request again in other words (or the same words): the answer before it missed."""
+    a, b = _words(text), _words(before)
+    return len(a & b) >= 2 and len(a & b) / len(a | b) >= 0.5
 
 
 def unwrap_result(content) -> str:
@@ -797,6 +955,7 @@ class Turn:
         self.replies, self.tools, self.t0 = [], [], time.time()
         self.attempts = []  # (brain, reply, tools) of brains that failed before the one that answered
         self.gen = getattr(engine, "turn", 0)  # the engine's turn counter moves on when this request is interrupted
+        self.mood = None  # how the user sounded (stays in the log); the brains get only STYLE_HINTS[mood]
 
     def say(self, sentence: str, last: bool = False):
         """last: the reply's final sentence, which ends with how the user wants to be called ("Done, sir.")."""
@@ -835,6 +994,8 @@ class Turn:
                "outcome": outcome, "flags": flags, "latency_s": round(time.time() - self.t0, 2)}
         if self.attempts and outcome == "fallback":
             rec["fallback_from"], rec["rejected_reply"], rec["rejected_tools"] = self.attempts[0]
+        if self.mood:
+            rec["mood"] = self.mood
         self.engine.memory.record(rec)
         return rec
 
@@ -1696,6 +1857,7 @@ class Engine:
                 if not own:
                     continue  # only Jarvis's echo: never answer itself
                 text = own
+                audio = None  # Jarvis's voice is mixed in: not the user's to measure
             if self.hear_answer(text, started):
                 continue
             wake = WAKE.match(text)
@@ -1714,7 +1876,7 @@ class Engine:
                 self.speaker.say(with_address("Yes?"))
                 self.wake()
                 continue
-            self.run(command)
+            self.run(command, audio)
 
     def without_echo(self, text: str, started: float, seconds: float) -> str:
         """The user's words in what the mic heard, with Jarvis's own voice (from the speakers) taken out."""
@@ -1741,7 +1903,8 @@ class Engine:
         return True
 
     # -- doing --
-    def run(self, text: str):
+    def run(self, text: str, audio: np.ndarray | None = None):
+        """A request, typed or spoken (audio: the utterance, to read how the user sounds)."""
         if not self.ready.is_set():
             self.status("loading", "Still starting up, one moment...")
             return
@@ -1772,11 +1935,27 @@ class Engine:
             self.speaker.say(with_address("Got it, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
+        self.silent_feedback(text)
         turn = Turn(self, text)
+        if CFG["read_mood"]:
+            turn.mood = self.memory.profile.read(text, voice_features(audio, text) if audio is not None else None)
         self.last_turn_id = turn.id
         emit("transcript", id=turn.id, text=text)
         self.worker = threading.Thread(target=self._ask, args=(turn, self.turn), daemon=True)
         self.worker.start()
+
+    def silent_feedback(self, text: str):
+        """What the user says next grades the last answer without a button: thanks is a 👍, the same request again
+        within a minute means it missed."""
+        prev = self.memory.turns.get(self.last_turn_id) if self.last_turn_id else None
+        if not prev or time.time() - prev.get("ts", 0) - prev.get("latency_s", 0) > 60:
+            return
+        if THANKS.match(text):
+            if not prev.get("rating"):
+                self.memory.feedback(prev["id"], rating=1)
+                emit("feedback_saved", id=prev["id"], rating=1)
+        elif rephrased(text, prev["prompt"]):
+            self.memory.flag(prev["id"], "rephrased")
 
     def reply(self, sentence: str, tid: str):
         emit("reply", id=tid, text=sentence)
@@ -1790,6 +1969,8 @@ class Engine:
     def _ask(self, turn: Turn, gen: int):
         self.status("thinking", "Thinking...")
         lessons = self.memory.lessons_for(turn.prompt)
+        if turn.mood in STYLE_HINTS:
+            lessons = [*lessons, STYLE_HINTS[turn.mood]]
         order = [self.brain] + [n for n in self.brains if n != self.brain]
         ok, used, prev = False, None, None
         for i, name in enumerate(order):
@@ -1894,6 +2075,9 @@ def read_commands(engine: Engine):
                 emit("learning", **engine.memory.summary())
             elif cmd == "export":
                 emit("exported", **engine.memory.export())
+            elif cmd == "reset_profile":
+                engine.memory.profile.reset()
+                emit("learning", **engine.memory.summary())
             elif cmd == "quit":
                 break
         except Exception:
@@ -2080,6 +2264,7 @@ def selftest(quick=False):
         print("  skipped: window list (needs the Accessibility permission, which a test runner doesn't have)", file=sys.stderr)
     elif not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         print("  skipped: window list (no display)", file=sys.stderr)
+        assert server.open_item("~").startswith("Error: there is no graphical display"), "no display: nothing opens"
     else:  # Xwayland / X11: depends on the window manager, so only check that it answers
         print(f"  window list: {server.window('list').splitlines()[0][:120]!r}", file=sys.stderr)
     assert server.window("explode") .startswith("Unknown action")
@@ -2162,6 +2347,73 @@ def selftest(quick=False):
     print("  echo ignored; spoken, typed and clicked answers; silence and interrupts count as no; file and in-process paths",
           file=sys.stderr)
 
+    print("tasks: file changes keep their integrity; hung commands can't take the tools down", file=sys.stderr)
+    work, answers = Path(tempfile.mkdtemp()), []
+    server.confirm_hook = lambda action: answers.pop(0)  # scripted yes / no
+
+    def sha(f):
+        return hashlib.sha256(f.read_bytes()).hexdigest()
+
+    note = work / "notes.txt"
+    assert server.write_file(str(note), "one\n").startswith("Wrote") and not answers  # a new file needs no yes
+    server.write_file(str(note), "two\n", append=True)
+    assert note.read_text(encoding="utf-8") == "one\ntwo\n"
+    before = sha(note)
+    answers.append(False)
+    assert server.write_file(str(note), "gone").startswith("NOT DONE") and sha(note) == before
+    answers.append(True)
+    try:
+        server.write_file(str(note), "half \ud800")  # can't be encoded: the write fails part way
+    except UnicodeEncodeError:
+        pass
+    assert sha(note) == before and [f.name for f in work.iterdir()] == ["notes.txt"], "old file kept, no temp file left"
+    answers.append(True)
+    server.write_file(str(note), "three")
+    assert note.read_text(encoding="utf-8") == "three"
+    (work / "sub").mkdir()
+    moved, other, h = work / "sub" / "renamed.txt", work / "other.txt", sha(note)
+    server.move_path(str(note), str(moved))
+    assert sha(moved) == h and not note.exists()
+    other.write_text("keep", encoding="utf-8")
+    assert server.move_path(str(moved), str(other)).startswith("Destination exists") and other.read_text() == "keep"
+    answers.append(False)
+    assert server.delete_path(str(moved)).startswith("NOT DONE") and moved.exists()
+    answers.append(True)
+    r = server.delete_path(str(moved))
+    assert r.startswith("Moved to") and not moved.exists(), r
+    assert not answers
+    t0 = time.monotonic()  # a child still running when the command times out must not hold the call (or survive it)
+    r = server.run_command("ping -n 30 127.0.0.1" if sys.platform == "win32" else "sleep 31 & sleep 30", timeout=2)
+    assert r.startswith("Timed out") and time.monotonic() - t0 < 8, (r, time.monotonic() - t0)
+    time.sleep(0.3)
+    left = [p for p in psutil.process_iter(["name", "cmdline"])
+            if (p.info["name"] or "").lower() == "ping.exe" and "30" in (p.info["cmdline"] or [])
+            or (p.info["cmdline"] or [])[-1:] == ["31"]]
+    assert not left, left
+    assert server.run_command("echo héllo").split("\n", 1)[1].strip() == "héllo"
+    if "--tasks" in sys.argv and sys.platform != "darwin" and (
+            sys.platform == "win32" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        doc = work / "jarvis-task.txt"  # apps: open a file in its default editor, find its window, close it
+        doc.write_text("Jarvis task check", encoding="utf-8")
+        assert server.open_item(str(doc)).startswith("Opened"), "open"
+        for _ in range(40):
+            if "jarvis-task" in server.window("list"):
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("the editor's window never appeared: " + server.window("list"))
+        time.sleep(1)  # an app that is still starting can miss a close request
+        assert server.window("close", "jarvis-task").startswith("Asked to close"), "close"
+        for _ in range(20):
+            if "jarvis-task" not in server.window("list"):
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("asked to close, but the window is still open: " + server.window("list"))
+        print("  apps: opened a file in its editor, found the window, closed it", file=sys.stderr)
+    server.confirm_hook = None
+    print("  write / append / overwrite / move / delete keep data safe; a timeout kills the whole command", file=sys.stderr)
+
     print("install: PyTorch build per GPU generation", file=sys.stderr)
     g = lambda cap: [{"index": 0, "name": "x", "vram_mb": 8000, "free_mb": 8000, "compute_cap": cap}]
     saved_env = os.environ.pop("JARVIS_TORCH_BUILD", None)
@@ -2201,6 +2453,7 @@ def selftest(quick=False):
     for system, pc, shell in [("win32", "Windows PC", "PowerShell"), ("darwin", "Mac", "zsh"), ("linux", "Linux PC", "bash")]:
         claude, local = prompts(system)
         assert f"user's {pc}." in claude and f"user's {pc}." in local and f"run_command ({shell})" in local, system
+        assert f"when a {shell} command" in claude and "Prefer run_command" in local, "commands before clicking"
         assert system == "win32" or not re.search(r"Windows|PowerShell", claude + local), system
     assert "/Applications/Ollama.app/Contents/Resources/ollama" in ollama_places("darwin")
     assert "/usr/local/bin/ollama" in ollama_places("linux") and ollama_places("win32")[0].endswith("ollama.exe")
@@ -2268,6 +2521,70 @@ def selftest(quick=False):
         else:
             assert brains["api"].asked == 0 and turn.replies[-1] == with_address("Sorry, I couldn't get an answer."), turn.replies
     print("  claude failed, local not set up, api answered", file=sys.stderr)
+
+    print("mood: how the user sounds against their own normal; replies fit it; silent feedback", file=sys.stderr)
+    t = np.arange(SR * 2) / SR
+    tone = (0.3 * np.sin(2 * np.pi * 150 * t)).astype(np.float32)
+    tone[SR // 2: SR // 2 + SR // 5] = 0  # a 0.2 s pause inside the speech
+    silence = np.zeros(SR // 2, np.float32)
+    f = voice_features(np.concatenate([silence, tone, silence]), "open my notes please")
+    assert abs(f["pitch"] - 150) < 8 and 0.05 < f["pauses"] < 0.2 and 1.5 < f["rate"] < 3 and f["swing"] < 0.05, f
+    assert voice_features(np.zeros(100, np.float32), "hi") == {}
+    for text, mood in [("I'm scared I lost all my photos", "afraid"), ("why isn't it working, come on", "frustrated"),
+                       ("open chrome quickly", "rushed"), ("open chrome", "calm"), ("play that song again", "calm"),
+                       ("help me write an email", "calm"), ("um wait sorry uh open it", "anxious")]:
+        assert read_mood(text) == mood, (text, read_mood(text))
+    prof = Profile(Path(tempfile.mkdtemp()) / "profile.json")
+    rng = np.random.default_rng(0)
+    normal = {"loud": -20.0, "rate": 2.5, "pauses": 0.2, "pitch": 140.0, "swing": 0.1}
+    spread = {"loud": 1, "rate": 0.2, "pauses": 0.03, "pitch": 5, "swing": 0.01}
+    assert prof.read("maybe open my email", {**normal, "pitch": 300}) == "calm", "no baseline yet: words only"
+    for _ in range(Profile.MIN):
+        prof.read("open my email", {k: v + rng.normal(0, spread[k]) for k, v in normal.items()})
+    assert prof.summary()["ready"] and prof.read("open my email", normal) == "calm"
+    assert prof.read("maybe open my email", {**normal, "rate": 3.5, "pitch": 170}) == "anxious"  # faster, higher, hedging
+    assert prof.read("open my email", {**normal, "rate": 4.0}) == "rushed"
+    assert prof.read("open my email", {**normal, "loud": -14, "pauses": 0.1}) == "confident"
+    again = Profile(prof.path)
+    assert again.stats == prof.stats and again.moods == prof.moods
+    prof.reset()
+    assert Profile(prof.path).summary() == {"heard": 0, "ready": False, "moods": {}}
+    words = {w for h in STYLE_HINTS.values() for w in re.findall(r"[a-z]+", h.lower())}
+    assert not words & {"anxious", "afraid", "frustrated", "rushed", "worried", "tense", "scared", "sound", "sounds", "mood"}, \
+        "brains (cloud ones too) get a reply style, never how the user sounds"
+
+    brains = {"claude": StubBrain(True, "ok"), "local": StubBrain(False, ""), "api": StubBrain(False, "")}
+    seen = []
+    brains["claude"].ask = lambda prompt, turn, lessons: (seen.extend(lessons), turn.say("ok", last=True), True)[2]
+    fake = types.SimpleNamespace(brain="claude", brains=brains, turn=0, active=None, status=lambda *a: None,
+                                 memory=types.SimpleNamespace(lessons_for=lambda p: ["I like short answers"]),
+                                 reply=lambda *a: None, on_tool=lambda n: None, wake=lambda *a: None, last_turn_id=None,
+                                 speaker=types.SimpleNamespace(wait_idle=lambda: None))
+    turn = Turn(fake, "delete the old logs")
+    turn.mood, turn.record = "anxious", lambda brain, outcome: {"outcome": outcome, "flags": [], "brain": brain}
+    Engine._ask(fake, turn, 0)
+    assert seen == ["I like short answers", STYLE_HINTS["anxious"]], seen
+
+    eng.memory = Memory(Path(tempfile.mkdtemp()))
+    now = time.time()
+    for tid, prompt, mood in (("p1", "open the downloads folder", None), ("p2", "what's the weather", None),
+                              ("p3", "delete my old logs", "anxious")):
+        eng.memory.record({"id": tid, "ts": now, "brain": "local", "prompt": prompt, "reply": "Done.", "tools": [],
+                           "outcome": "ok", "flags": [], "latency_s": 1, **({"mood": mood} if mood else {})})
+    eng.last_turn_id = "p1"
+    eng.silent_feedback("open my downloads folder")
+    assert eng.memory.turns["p1"]["flags"] == ["rephrased"] and Memory(eng.memory.dir).turns["p1"]["flags"] == ["rephrased"]
+    eng.last_turn_id = "p2"
+    eng.silent_feedback("thanks Jarvis")
+    assert eng.memory.turns["p2"]["rating"] == 1
+    eng.memory.turns["p2"]["ts"] = now - 300
+    eng.silent_feedback("what's the weather")  # minutes later: a new request, not a complaint
+    assert not eng.memory.turns["p2"]["flags"]
+    ex = eng.memory.export()
+    sft = {r["messages"][1]["content"]: r for r in map(json.loads, (Path(ex["dir"]) / "sft.jsonl").read_text("utf-8").splitlines())}
+    assert "open the downloads folder" not in sft and sft["what's the weather"]["verified"], "rephrased out, thanked in"
+    assert sft["delete my old logs"]["messages"][0]["content"].endswith(STYLE_HINTS["anxious"]), "trained in its style"
+    print("  voice features, own baseline, moods, style to brains (not the mood), rephrase / thanks, export", file=sys.stderr)
 
     print("address: replies end with how the user wants to be called", file=sys.stderr)
     saved_name = CFG.get("address_as")

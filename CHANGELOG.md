@@ -2,6 +2,24 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+- **Overwriting a file can't wipe it any more**: `write_file` writes beside the file and then swaps it in, so a failed or interrupted write leaves the old file whole instead of empty or half-written.
+- **Command timeouts on Windows**: a command that started another program (`ping -n 30 …`) held the call until that program ended, even past the timeout (a 2 s timeout took 14 s), and the program kept running. The whole command is now stopped on time, as on macOS and Linux.
+- **Command output on Windows** came back garbled for accented and non-Latin text ("héllo" as "h‚llo"): PowerShell now writes UTF-8.
+- **Windows on WSL (WSLg) and other displays without a full window manager**: the window list was empty, so Jarvis couldn't find or close an app it had opened. It now finds app windows inside their frames, closes them like the X button, and focuses them; minimize and maximize say they aren't available there. Apps Jarvis opens on WSLg start as X11 apps, which its window, key and mouse tools can reach.
+
+- **No display (SSH, servers)**: opening a file or app said "Opened" although nothing could open, so Jarvis told you it was done. It now says there is no display and points to the command tools.
+
+### Changed
+- **Commands before clicking**: every brain is told to do a job with a shell command or a file tool whenever one can, and to use windows, keys and the mouse only for work that is really inside an app. A command takes a moment where the screen takes many steps, and it doesn't break when a window moves.
+
+### Added
+- **Replies fit how you sound.** Jarvis learns your normal voice (loudness, pitch and how much it moves, speed, pauses) and compares each request with *your* normal, not an average speaker's, plus a few words ("not sure", "quickly", "what if I lost…"). It reads calm, confident, rushed, anxious, afraid or frustrated, and answers to suit: shorter when you're in a hurry, calmer and step by step when you sound tense, reassuring first when you sound worried. Until it has heard 8 requests, and for typed requests, it goes by your words alone. It stays on this computer (`profile.json`); brains, cloud ones included, only get the reply style ("calm and brief; say what you'll do first"), never how you sound. See and reset it in the Learning panel under **How you sound**, or turn it off on the setup wizard's Voice page (`read_mood`).
+- **Silent feedback**: asking for the same thing again in other words within a minute marks the last answer as missed ("you asked again" in Needs attention), and "thanks" / "perfect" counts as a 👍, so training data improves without pressing buttons. Exported training examples carry the reply style they were answered in.
+- **Task checks** in the self-test: write, append, overwrite (declined, accepted, and failing part way), move, refuse to overwrite and delete, each checked with a checksum; a timed-out command must leave no program behind. `--tasks` also opens a file in its editor, finds the window and closes it (Windows and Linux with a display).
+
 ## [1.1.2] - 2026-12-18
 
 Jarvis no longer answers its own voice.
