@@ -22,3 +22,7 @@ mcp.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# fine-tuning: generated data includes your own conversations; models are large
+training/data/
+training/out/

@@ -37,14 +37,21 @@ class _Unavailable(Exception):
     tool answers with."""
 
 
+class _OsText(str):
+    """This OS's text, carrying every OS's version (training data for other systems is made on this one)."""
+
+
 def _per_os(win: str, mac: str, linux: str) -> str:
-    return win if IS_WIN else mac if IS_MAC else linux
+    text = _OsText(win if IS_WIN else mac if IS_MAC else linux)
+    text.variants = {"win32": win, "darwin": mac, "linux": linux}
+    return text
 
 
 def _doc(text: str):
-    """Set a tool's description (it differs per OS) before @tool reads it."""
+    """Set a tool's description (it differs per OS) before @tool reads it; os_docs keeps every OS's version."""
     def set_doc(fn):
-        fn.__doc__ = text
+        fn.__doc__ = str(text)
+        fn.os_docs = getattr(text, "variants", None)
         return fn
     return set_doc
 

@@ -276,6 +276,22 @@ Everything stays on your computer, in the `data` folder next to the settings (se
 
 A typical loop: use Claude or a big server model day to day, export, fine-tune a small local model on what worked, load it in Ollama, and switch the default brain to Local.
 
+### Fine-tune the local model
+
+`training/` does that loop on your own GPU (a 4 GB card trains Qwen2.5-0.5B). It needs PyTorch, `transformers` and `peft`:
+
+```bash
+python training/make_data.py            # generated tasks for Windows, macOS and Linux + your exported conversations
+python training/finetune.py eval        # how often the base model picks the right tool and arguments
+python training/finetune.py train       # LoRA -> training/out/adapter
+python training/finetune.py eval --adapter training/out/adapter
+python training/finetune.py ollama      # merge and `ollama create jarvis-local`; then set the local model to jarvis-local
+```
+
+If your Ollama can't import the merged model directly ("unsupported architecture"), convert it to GGUF with llama.cpp's `convert_hf_to_gguf.py` and run `finetune.py ollama --gguf <file>`; the command prints the exact steps.
+
+The generated tasks cover apps, files, windows, keys and many shell commands (commands before clicking), in every reply style, including saying no without retrying. Your conversations are read from a copy of the Jarvis data folder; any about logins, passwords or codes are left out, so the model can't learn to repeat one. `training/data` and `training/out` stay out of git.
+
 ## Use it as an MCP server only
 
 `server.py` works on its own with any MCP client (it needs the MCP Python SDK 2.x: `mcp>=2.3`). Your agent gets the tools above, including `speak` and `ask_user`, so it can talk to you and ask you questions by voice. Risky actions are still confirmed by voice.
@@ -388,7 +404,7 @@ Jarvis gives an AI control of your computer. Treat it like giving someone your k
 - [ ] Languages other than English
 - [ ] Vision for local models (screenshots to multimodal Ollama models)
 - [ ] Plugin tools (Home Assistant, Spotify, calendar, browser control)
-- [ ] One-click fine-tune of the local model from exported data
+- [ ] One-click fine-tune of the local model from the app (the scripts are in `training/`)
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Good first issues are labelled [`good first issue`](https://github.com/kffod/jarvis-mcp-full-pc/labels/good%20first%20issue).
 
