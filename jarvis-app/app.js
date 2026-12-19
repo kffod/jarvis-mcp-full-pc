@@ -120,7 +120,7 @@ function addQuestion(id, action) {
   card.setAttribute('aria-label', 'Jarvis asks for confirmation');
   card.append(el('div', 'q', `Should I ${action}?`));
   const row = el('div', 'actions');
-  const yes = el('button', 'primary', 'Yes'), no = el('button', null, 'No');
+  const yes = el('button', 'danger', 'Yes'), no = el('button', null, 'No'); // every question is a risky action
   yes.type = no.type = 'button';
   yes.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: true });
   no.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: false });
@@ -129,7 +129,7 @@ function addQuestion(id, action) {
   current = null;              // the rest of the reply continues below the question
   questions[id] = card;
   add(card);
-  yes.focus({ preventScroll: true });
+  no.focus({ preventScroll: true }); // an Enter meant for the message box must not approve it
 }
 function endQuestion(id, value) {
   const card = questions[id];
