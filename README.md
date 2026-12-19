@@ -288,7 +288,7 @@ python training/finetune.py eval --adapter training/out/adapter
 python training/finetune.py ollama      # merge and `ollama create jarvis-local`; then set the local model to jarvis-local
 ```
 
-If your Ollama can't import the merged model directly ("unsupported architecture"), convert it to GGUF with llama.cpp's `convert_hf_to_gguf.py` and run `finetune.py ollama --gguf <file>`; the command prints the exact steps.
+If your Ollama can't import the merged model directly ("unsupported architecture"), convert it to GGUF with llama.cpp's `convert_hf_to_gguf.py` (it needs `pip install gguf sentencepiece`) and run `finetune.py ollama --gguf <file>`; the command prints the exact steps.
 
 The generated tasks cover apps, files, windows, keys and many shell commands (commands before clicking), in every reply style, including saying no without retrying. Your conversations are read from a copy of the Jarvis data folder; any about logins, passwords or codes are left out, so the model can't learn to repeat one. `training/data` and `training/out` stay out of git.
 

@@ -174,6 +174,7 @@ def to_ollama(a):
     if subprocess.run(["ollama", "create", a.name, "-f", str(modelfile)]).returncode:
         # some Ollama versions import safetensors only for some architectures; GGUF always works
         raise SystemExit(f"Ollama couldn't import {src}. Convert it with llama.cpp, then run this again with --gguf:\n"
+                         f"  pip install gguf sentencepiece\n"
                          f"  python llama.cpp/convert_hf_to_gguf.py {out} --outfile {out.parent / 'jarvis-local.gguf'}\n"
                          f"  python training/finetune.py ollama --gguf {out.parent / 'jarvis-local.gguf'}")
     print(f"Ollama model ready: {a.name}. To use it, set local_model to {a.name} in Jarvis's settings.")
