@@ -81,6 +81,7 @@
       "gatekeeperAssess": false,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Jarvis listens to your voice commands.",
+        "NSCameraUsageDescription": "Jarvis looks through the camera when you ask it to.",
         "NSAppleEventsUsageDescription": "Jarvis controls other apps when you ask it to.",
         "NSScreenCaptureUsageDescription": "Jarvis takes screenshots when you ask it to look at the screen.",
         "NSDesktopFolderUsageDescription": "Jarvis reads and writes files on your Desktop when you ask it to.",

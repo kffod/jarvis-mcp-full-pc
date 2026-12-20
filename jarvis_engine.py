@@ -628,7 +628,8 @@ def prompts(system: str = sys.platform) -> tuple:
         "screen takes many steps, and it doesn't break when a window moves. Only for work that really is inside an "
         "app's window use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
         "tools mouse_click, mouse_move, mouse_scroll and mouse_drag "
-        "(take a screenshot first to see where). Use WebSearch to look things up, reminder for reminders and timers, "
+        "(take a screenshot first to see where). To see the user or something they hold up, use camera "
+        "(it asks first). Use WebSearch to look things up, reminder for reminders and timers, "
         "and media for music and volume. If a request is unclear, ask one short question. "
         "Follow any notes the user taught you earlier.")
     local = (
@@ -647,7 +648,7 @@ def prompts(system: str = sys.platform) -> tuple:
 CLAUDE_PROMPT, LOCAL_PROMPT = prompts()
 # The local model gets the same tools minus voice (the engine speaks) and the ones that need eyes (screenshot, mouse)
 LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools())
-               if t.name not in ("speak", "ask_user", "screenshot", "mouse_move", "mouse_click", "mouse_scroll", "mouse_drag")}
+               if t.name not in ("speak", "ask_user", "screenshot", "mouse_move", "mouse_click", "mouse_scroll", "mouse_drag", "camera")}
 server.REMINDER_DIR, server.ENGINE_FIRES = DATA_DIR / "reminders", True  # Jarvis says them (_watch), in every brain
 CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
 CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
@@ -2037,6 +2038,8 @@ class Engine:
             self.status("awake", "Say yes or no")
         elif kind == "heard":
             self.status("thinking", f'Heard "{text}"')
+        elif kind == "camera":  # the camera is on: always visible in the app
+            self.status("thinking", text)
 
     # -- hearing --
     def _hear_loop(self):
@@ -2668,6 +2671,24 @@ def selftest(quick=False):
     finally:
         server.confirm_hook = None
     assert server.network_info().startswith("Adapters:")
+
+    print("camera: asks first, ffmpeg input per OS", file=sys.stderr)
+    cams = lambda: ["Integrated Camera", "USB Camera"]
+    assert server._camera_input("", "win32", cams) == ["-f", "dshow", "-i", "video=Integrated Camera"]
+    assert server._camera_input("usb", "win32", cams)[-1] == "video=USB Camera"
+    assert server._camera_input("1", "darwin")[-1] == "1:none" and server._camera_input("", "linux")[-1] == "/dev/video0"
+    try:
+        server._camera_input("nope", "win32", cams)
+        raise AssertionError("an unknown camera must not fall back to another one")
+    except server._Unavailable as e:
+        assert "USB Camera" in str(e), e
+    asked = []
+    server.confirm_hook = lambda action: asked.append(action) or False
+    try:
+        got = server.camera()
+        assert (got.startswith("NOT DONE") and asked) or (got.startswith("Error") and not asked), (got, asked)
+    finally:
+        server.confirm_hook = None
 
     print("system tools: disk hogs, find files, recent errors, startup items, app updates", file=sys.stderr)
     tree = Path(tempfile.mkdtemp(dir=DATA_DIR))

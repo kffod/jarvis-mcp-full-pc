@@ -550,6 +550,60 @@ def screenshot(scale: float = 0.5) -> Image:
     return _jpeg(img, scale)
 
 
+def _dshow_devices(kind: str) -> list:
+    """Windows: DirectShow input names of a kind ("audio" or "video"), in ffmpeg's order."""
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=10).stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return re.findall(rf'"([^"]+)" \({kind}\)', out)
+
+
+def _camera_input(device: str, system: str = sys.platform, cameras=lambda: _dshow_devices("video")) -> list:
+    """ffmpeg input arguments for a webcam. device: part of its name (Windows), its index (macOS, default 0) or its
+    /dev path (Linux, default /dev/video0); empty = PC_CAMERA, else the first camera."""
+    device = device or os.environ.get("PC_CAMERA", "")
+    if system == "darwin":
+        return ["-f", "avfoundation", "-framerate", "30", "-i", f"{device or '0'}:none"]
+    if system != "win32":
+        return ["-f", "v4l2", "-i", device or "/dev/video0"]
+    names = cameras()
+    name = next((n for n in names if device.lower() in n.lower()), None)  # "" matches the first
+    if not name:
+        raise _Unavailable(f"Error: no camera {'matches ' + repr(device) if device else 'was found'}. "
+                           f"Cameras: {', '.join(names) or 'none'}.")
+    return ["-f", "dshow", "-i", f"video={name}"]
+
+
+@tool
+def camera(device: str = "", scale: float = 0.5) -> Image:
+    """Take one photo with the webcam to see the user, the room or something they hold up. The user is asked first,
+    every time. device: part of a camera's name when there are several (e.g. 'usb'); empty = the default camera."""
+    from PIL import Image as PILImage
+    if not shutil.which("ffmpeg"):
+        raise _Unavailable("Error: the camera needs ffmpeg, which is not installed"
+                           + (" (brew install ffmpeg)." if IS_MAC else " (sudo apt install ffmpeg)." if IS_LINUX else "."))
+    args = _camera_input(device)
+    if not _voice_confirm("look through your camera"):  # a camera is private: never on without a clear yes
+        raise _Unavailable(_declined("looking through the camera"))
+    _status("camera", "Looking through the camera...")
+    try:  # -ss 1: drop the first second, while the webcam's exposure settles (its first frames are dark)
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *args, "-ss", "1", "-frames:v", "1",
+                            "-f", "image2pipe", "-c:v", "mjpeg", "-"], capture_output=True, stdin=subprocess.DEVNULL,
+                           timeout=20)
+    except subprocess.TimeoutExpired:
+        raise _Unavailable("Error: the camera didn't answer within 20 seconds; another app may be using it.") from None
+    finally:
+        _status("idle")
+    if r.returncode or not r.stdout:
+        err = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
+        if IS_MAC and re.search(r"not authori[sz]ed|permission|denied", err, re.I):
+            raise _Unavailable(_mac_permission("use the camera", "Camera"))
+        raise _Unavailable(f"Error: could not take a photo ({err}). Another app may be using the camera.")
+    return _jpeg(PILImage.open(io.BytesIO(r.stdout)), scale)
+
+
 def _clipboard_commands(which=shutil.which):
     """macOS / Linux: (read command, write command), or None when no clipboard tool is installed."""
     if IS_MAC:
@@ -1355,12 +1409,7 @@ def mouse_drag(x1: int, y1: int, x2: int, y2: int, scale: float = 0.5, button: s
 
 def _first_mic() -> str:
     """First DirectShow audio input, used when PC_MIC is not set."""
-    try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-                             capture_output=True, encoding="utf-8", errors="replace", timeout=10).stderr
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return next(iter(re.findall(r'"([^"]+)" \(audio\)', out)), "")
+    return next(iter(_dshow_devices("audio")), "")
 
 
 # Windows: names from ffmpeg -list_devices true -f dshow -i dummy. macOS / Linux: a sounddevice input name (or part of

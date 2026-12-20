@@ -4,6 +4,9 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+### Added
+- **Webcam vision**: a `camera` tool takes one photo so Claude can see you, the room or something you hold up. Jarvis asks first every time, and the app shows when the camera is on. Works on Windows (DirectShow), macOS (AVFoundation, asks for the Camera permission) and Linux (`/dev/video0`) through ffmpeg; pick a camera by part of its name or with `PC_CAMERA`. The local and API models don't get it, because they can't see images.
+
 ## [1.2.0] - 2026-12-20
 
 Pick a default brain and ticked backups (Claude, a local model, or any OpenAI-compatible server such as LM Studio, llama.cpp or vLLM), with a Test button. New tools: web pages, web search, reminders, music and volume, network checks and system checks.

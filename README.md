@@ -78,6 +78,7 @@ The installers are not signed yet, so your system warns you the first time.
   - **Microphone**: to hear you (macOS asks the first time Jarvis listens).
   - **Accessibility**: for the mouse, keyboard and window tools. Turn on **Jarvis** in the list.
   - **Screen & System Audio Recording**: for screenshots.
+  - **Camera**: for the `camera` tool, the first time Jarvis looks.
 
   After an update, macOS may ask again.
 - **Linux**: the `.deb` also installs PortAudio (`libportaudio2`), which the microphone needs. With the AppImage, install it yourself (`sudo apt install libportaudio2`) or let the setup wizard do it. On a **Wayland** desktop (the default on Ubuntu), the mouse, keyboard and window tools only reach X11 / Xwayland apps, not native Wayland windows. For full control, log in with an X11 session ("Ubuntu on Xorg") if your system still offers one. Screenshots (through the desktop's screenshot permission) and the clipboard (with `wl-clipboard` or `xclip`) work on Wayland too.
@@ -272,6 +273,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |
 | `screenshot` | Capture the screen (Claude can see it) | |
+| `camera` | Take one photo with the webcam, to see you or something you hold up (Claude can see it). Pick a camera by part of its name, or set `PC_CAMERA`. Needs ffmpeg | Asks first, every time |
 | `get_clipboard`, `set_clipboard` | Clipboard | |
 | `list_processes`, `kill_process` | Processes | Yes, before killing |
 | `system_info` | CPU, RAM, disks, battery | |
