@@ -133,12 +133,12 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 
 | Main window | Learning panel |
 |---|---|
-| <img src="docs/screenshots/main.png" width="380" alt="Main window with status orb, conversation and tool chips"> | <img src="docs/screenshots/learning.png" width="380" alt="Learning panel with stats, lessons and failures"> |
+| <img src="docs/screenshots/main.png" width="380" alt="Main window with status orb, a conversation (a reminder, an internet check, the volume) and the tools each reply used"> | <img src="docs/screenshots/learning.png" width="380" alt="Learning panel with stats, lessons and failures"> |
 | Live status orb, the conversation, which tools ran, and 👍/👎 on every reply | What it learned, what failed, and one-click export of training data |
 
 **Confirmation**: closing apps, deleting or overwriting files and risky shell commands wait for a yes. Click a button, or just say yes or no.
 
-<img src="docs/screenshots/confirm.png" width="380" alt="Confirmation card asking to run a command, with Yes and No buttons">
+<img src="docs/screenshots/confirm.png" width="380" alt="Confirmation card asking to update all apps with winget, with Yes and No buttons">
 
 **Overlay**: a click-through status bar above every window, so you see what Jarvis heard and says without switching apps.
 
@@ -149,7 +149,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 
 | 1. Your PC | 2. Performance | 3. Brain |
 |---|---|---|
-| <img src="docs/screenshots/setup-welcome.png" width="260" alt="Setup step 1: detected hardware"> | <img src="docs/screenshots/setup-performance.png" width="260" alt="Setup step 2: presets, GPU and VRAM estimate"> | <img src="docs/screenshots/setup-brain.png" width="260" alt="Setup step 3: Claude, local model, any API or own server"> |
+| <img src="docs/screenshots/setup-welcome.png" width="260" alt="Setup step 1: detected hardware"> | <img src="docs/screenshots/setup-performance.png" width="260" alt="Setup step 2: presets, graphics card and estimated video memory use"> | <img src="docs/screenshots/setup-brain.png" width="260" alt="Setup step 3: local model and LM Studio as backups, each with a passed Test, and the optional web search key"> |
 
 | 4. Voice & mic | 5. Install |
 |---|---|
