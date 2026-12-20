@@ -629,7 +629,7 @@ def prompts(system: str = sys.platform) -> tuple:
         "app's window use window (list, focus, minimize, maximize, close), press_keys, type_text, and the mouse "
         "tools mouse_click, mouse_move, mouse_scroll and mouse_drag "
         "(take a screenshot first to see where). To see the user or something they hold up, use camera "
-        "(it asks first). Use WebSearch to look things up, reminder for reminders and timers, "
+        "(it asks first; camera('list') names the cameras when the user wants another one). Use WebSearch to look things up, reminder for reminders and timers, "
         "and media for music and volume. If a request is unclear, ask one short question. "
         "Follow any notes the user taught you earlier.")
     local = (
@@ -2672,23 +2672,59 @@ def selftest(quick=False):
         server.confirm_hook = None
     assert server.network_info().startswith("Adapters:")
 
-    print("camera: asks first, ffmpeg input per OS", file=sys.stderr)
-    cams = lambda: ["Integrated Camera", "USB Camera"]
-    assert server._camera_input("", "win32", cams) == ["-f", "dshow", "-i", "video=Integrated Camera"]
-    assert server._camera_input("usb", "win32", cams)[-1] == "video=USB Camera"
-    assert server._camera_input("1", "darwin")[-1] == "1:none" and server._camera_input("", "linux")[-1] == "/dev/video0"
+    print("camera: asks first, finds every camera, picks by number or name and keeps the pick", file=sys.stderr)
+    saved_dshow, saved_file, saved_env = server._dshow_devices, server.CAMERA_FILE, os.environ.pop("PC_CAMERA", None)
+    server.CAMERA_FILE = Path(tempfile.mkdtemp(dir=DATA_DIR)) / "camera.txt"
     try:
-        server._camera_input("nope", "win32", cams)
-        raise AssertionError("an unknown camera must not fall back to another one")
-    except server._Unavailable as e:
-        assert "USB Camera" in str(e), e
-    asked = []
-    server.confirm_hook = lambda action: asked.append(action) or False
-    try:
+        server._dshow_devices = lambda kind: ["Integrated Camera", "USB Camera", "USB Camera"]
+        win = server._cameras("win32")
+        assert [c[1][-1] for c in win] == ["video=Integrated Camera", "video=USB Camera", "video=USB Camera"]
+        assert [c[1][3] for c in win] == ["0", "0", "1"]  # the second camera of one model is device number 1
+        avf = server._avf_cameras("[AVFoundation indev @ 0x1] AVFoundation video devices:\n"
+                                  "[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n"
+                                  "[AVFoundation indev @ 0x1] [1] Capture screen 0\n"
+                                  "[AVFoundation indev @ 0x1] [2] USB Camera\r\n"
+                                  "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n"
+                                  "[AVFoundation indev @ 0x1] [0] MacBook Pro Microphone\n")
+        assert avf == [("0", "FaceTime HD Camera"), ("2", "USB Camera")], avf
+        sysfs = Path(tempfile.mkdtemp(dir=DATA_DIR))
+        for node, index, name in (("video0", "0", "Integrated"), ("video1", "1", "Integrated"), ("video10", "0", "USB")):
+            (sysfs / node).mkdir()
+            (sysfs / node / "index").write_text(index + "\n")
+            (sysfs / node / "name").write_text(name + "\n")
+        assert server._v4l2_cameras(str(sysfs)) == [("/dev/video0", "Integrated"), ("/dev/video10", "USB")]
+        pick = lambda d: server._pick_camera(d, win)
+        assert pick("") is win[0] and pick("2") is win[1] and pick("3") is win[2] and pick("integrated") is win[0]
+        assert pick("usb camera") is win[1]
+        v4l2 = [(n, ["-f", "v4l2", "-i", d]) for d, n in server._v4l2_cameras(str(sysfs))]
+        assert server._pick_camera("/dev/video10", v4l2) is v4l2[1]
+        for bad in ("nope", "4", "0"):
+            try:
+                pick(bad)
+                raise AssertionError(f"{bad!r} must not fall back to another camera")
+            except server._Unavailable as e:
+                assert "3. USB Camera" in str(e), e
+        os.environ["PC_CAMERA"] = "usb"
+        assert pick("") is win[1]
+        server.CAMERA_FILE.write_text("Integrated Camera", encoding="utf-8")  # the user's own pick beats PC_CAMERA
+        assert pick("") is win[0] and "1. Integrated Camera (in use)" in server._camera_list(win)
+        server.CAMERA_FILE.write_text("Gone Camera", encoding="utf-8")  # unplugged since: the default again
+        assert pick("") is win[1]
+        try:
+            server._pick_camera("", [])
+            raise AssertionError("no camera must be an error")
+        except server._Unavailable as e:
+            assert "no camera" in str(e), e
+        asked = []
+        server.confirm_hook = lambda action: asked.append(action) or False
         got = server.camera()
         assert (got.startswith("NOT DONE") and asked) or (got.startswith("Error") and not asked), (got, asked)
+        assert not asked or "camera" in asked[0]
     finally:
-        server.confirm_hook = None
+        server._dshow_devices, server.CAMERA_FILE, server.confirm_hook = saved_dshow, saved_file, None
+        os.environ.pop("PC_CAMERA", None)
+        if saved_env is not None:
+            os.environ["PC_CAMERA"] = saved_env
 
     print("system tools: disk hogs, find files, recent errors, startup items, app updates", file=sys.stderr)
     tree = Path(tempfile.mkdtemp(dir=DATA_DIR))

@@ -273,7 +273,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |
 | `screenshot` | Capture the screen (Claude can see it) | |
-| `camera` | Take one photo with the webcam, to see you or something you hold up (Claude can see it). Pick a camera by part of its name, or set `PC_CAMERA`. Needs ffmpeg | Asks first, every time |
+| `camera` | Take one photo with the webcam, to see you or something you hold up (Claude can see it). With several cameras, ask Jarvis which ones there are and pick one by number or name ("use camera 2", "switch to the USB camera"): it keeps using that one until you pick another. `PC_CAMERA` sets the default. Needs ffmpeg | Asks first, every time |
 | `get_clipboard`, `set_clipboard` | Clipboard | |
 | `list_processes`, `kill_process` | Processes | Yes, before killing |
 | `system_info` | CPU, RAM, disks, battery | |
