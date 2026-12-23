@@ -28,7 +28,7 @@
 
   <section class="stage" id="stage" data-state="loading">
     <div class="orb-wrap" id="orbWrap" role="button" tabindex="0" title="Click (or Ctrl+Alt+V) to talk or interrupt" aria-label="Talk or interrupt">
-      <div class="ring"></div><div class="orb" id="orb"></div>
+      <canvas class="orb-net" id="orb" aria-hidden="true"></canvas>
     </div>
     <div class="caption" aria-live="polite"><span class="state" id="stateLabel">Starting up</span><span id="stateText">Loading…</span></div>
   </section>
@@ -72,6 +72,7 @@
     </div>
   </aside>
 
+  <script src="orb.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

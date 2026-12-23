@@ -12,6 +12,7 @@ app.commandLine.appendSwitch('force-device-scale-factor', '1.25');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 const hw = { ...JSON.parse(fs.readFileSync(detectPath, 'utf8')), needs: [], python_missing: [] };
+hw.mics = ['Microphone (USB Audio Device)', 'Headset Microphone']; // examples: no real device names in the docs
 hw.servers = [{ name: 'LM Studio', base_url: 'http://localhost:1234/v1', models: ['qwen3-8b', 'gemma-3-12b'] }];
 hw.ollama = { ...hw.ollama, models: ['qwen2.5:1.5b'] };
 const setupData = { detect: hw, 'get-setup': { hasKeys: {}, config: null, loginItem: true, python: 'bundled' } };

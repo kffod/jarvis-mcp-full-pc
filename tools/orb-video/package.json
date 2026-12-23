@@ -1,0 +1,16 @@
+{
+  "name": "full-pc-mcp-orb-video",
+  "private": true,
+  "description": "Renders the talking-orb loop on the website (docs/orb.mp4) with Remotion",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts Orb ../../docs/orb.mp4 --codec=h264 --crf=30 --x264-preset=veryslow --pixel-format=yuv420p",
+    "poster": "remotion still src/index.ts Orb ../../docs/orb-poster.jpg --frame=300 --image-format=jpeg --jpeg-quality=85"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551"
+  }
+}
