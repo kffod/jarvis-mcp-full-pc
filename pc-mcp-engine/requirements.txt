@@ -21,5 +21,5 @@ numpy
 soundfile
 requests
 faster-whisper
-coqui-tts ; sys_platform != "linux" or platform_machine != "aarch64"  # no Linux arm64 wheels: system voice there
+coqui-tts[codec] ; sys_platform != "linux" or platform_machine != "aarch64"  # no Linux arm64 wheels: system voice there
 huggingface_hub

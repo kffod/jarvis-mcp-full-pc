@@ -1,15 +1,13 @@
 import { useLayoutEffect, useRef } from 'react';
-import { AbsoluteFill, interpolate, interpolateColors, useCurrentFrame, Easing } from 'remotion';
+import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
 // The same orb the app draws live: one network, one drawing (full-pc-mcp-app/orb.js).
 import OrbLib from '../../../full-pc-mcp-app/orb.js';
+import { timeline, LABEL, type State } from './timeline';
 
 // One voice exchange acted out by the app's orb, with the app's state labels (app.js). Rendered on black: the
 // website shows it with mix-blend-mode: screen, so black drops out and only the light remains.
 export const FPS = 30;
 const s = (sec: number) => Math.round(sec * FPS);
-
-type State = 'idle' | 'awake' | 'thinking' | 'speaking';
-const LABEL: Record<State, string> = { idle: 'Ready', awake: 'Listening', thinking: 'Working', speaking: 'Speaking' };
 
 const ASK = "What's eating my RAM?";
 const REPLY = 'Chrome is using the most memory. Want me to close it?';
@@ -25,8 +23,7 @@ const BEATS: Beat[] = [
 ];
 export const DURATION = s(16); // ends in the same idle state it starts in, so it loops cleanly
 
-const beatAt = (f: number) => BEATS.reduce((cur, b, i) => (f >= b.from ? i : cur), 0);
-const BLEND = 9; // frames for colour and motion cross-fades
+const { beatAt, weights, colorAt, spinAt } = timeline(BEATS, DURATION, FPS, true);
 
 const level = (f: number) => {
   const i = beatAt(f), b = BEATS[i];
@@ -39,28 +36,6 @@ const level = (f: number) => {
   const v = (OrbLib.voice(t, b.voice) + OrbLib.voice(t - dt, b.voice) + OrbLib.voice(t - 2 * dt, b.voice)) / 3;
   return v * edge * (b.state === 'awake' ? 0.75 : 0.6);
 };
-
-const weights = (f: number): Record<State, number> => {
-  const i = beatAt(f), cur = BEATS[i], prev = BEATS[i - 1];
-  const k = prev && prev.state !== cur.state ? interpolate(f - cur.from, [0, BLEND], [0, 1], { extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) }) : 1;
-  const w: Record<State, number> = { idle: 0, awake: 0, thinking: 0, speaking: 0 };
-  w[cur.state] += k;
-  if (prev) w[prev.state] += 1 - k;
-  return w;
-};
-
-const colorAt = (f: number): number[] => {
-  const i = beatAt(f), cur = BEATS[i], prev = BEATS[i - 1];
-  if (!prev) return OrbLib.hexRgb(OrbLib.COLORS[cur.state]);
-  const c = interpolateColors(f - cur.from, [0, BLEND], [OrbLib.COLORS[prev.state], OrbLib.COLORS[cur.state]]);
-  return (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
-};
-
-// Rotation summed frame by frame (it speeds up while working), scaled to end on whole turns for a seamless loop.
-const SPIN: number[] = [];
-for (let f = 0, a = 0; f < DURATION; f++) { a += OrbLib.spinRate(weights(f)) / FPS; SPIN.push(a); }
-const TURNS = Math.max(1, Math.round(SPIN[DURATION - 1] / (Math.PI * 2)));
-const spinAt = (f: number) => SPIN[Math.min(f, DURATION - 1)] * (TURNS * Math.PI * 2) / SPIN[DURATION - 1];
 
 const NET = OrbLib.build();
 const FONT = '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';

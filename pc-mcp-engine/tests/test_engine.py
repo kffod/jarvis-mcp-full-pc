@@ -1,6 +1,8 @@
 """Unit tests for the engine's pure logic: local-only network checks, the wake word, voice commands, echo removal,
 system voices and brain helpers. Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v"""
 import json
+import sys
+import types
 import unittest
 from unittest import mock
 
@@ -119,6 +121,31 @@ class Address(unittest.TestCase):
     def test_off(self):
         with mock.patch.dict(engine.CFG, {"address_as": ""}):
             self.assertEqual(engine.with_address("Done."), "Done.")
+
+
+class NeuralVoiceFallback(unittest.TestCase):
+    def setUp(self):
+        for p in (mock.patch.dict(engine.CFG, {"tts_engine": "xtts", "tts_device": "cpu"}),
+                  mock.patch.object(engine.glob, "glob", return_value=["xtts/"]),  # model downloaded
+                  mock.patch.object(engine, "SystemVoice", return_value="system"),
+                  mock.patch.object(engine, "XttsVoice", return_value="neural")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_package_that_fails_to_import_uses_system_voice(self):
+        # coqui-tts is installed (find_spec finds it) but raises ImportError, as with torch 2.9+ and no torchcodec
+        with mock.patch.dict(sys.modules, {"TTS": None}), self.assertLogs("jarvis", "WARNING"):
+            self.assertFalse(engine.xtts_loads())
+            self.assertEqual(engine.make_voice(print), "system")
+        engine.XttsVoice.assert_not_called()
+
+    def test_package_that_imports_uses_neural_voice(self):
+        with mock.patch.dict(sys.modules, {"TTS": types.ModuleType("TTS")}):
+            self.assertEqual(engine.make_voice(print), "neural")
+
+    def test_torchcodec_is_required_with_the_voice(self):
+        self.assertEqual(engine.required_modules("win32", "AMD64")["torchcodec"], "torchcodec")
+        self.assertNotIn("torchcodec", engine.required_modules("linux", "aarch64"))
 
 
 class SystemVoices(unittest.TestCase):

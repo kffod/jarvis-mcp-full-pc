@@ -17,6 +17,8 @@
 <img src="docs/screenshots/main.png" width="320" alt="Full PC MCP main window: glowing orb, conversation with tool chips"> &nbsp;
 <img src="docs/screenshots/setup-brain.png" width="320" alt="Setup: pick Claude, a local model, or any API / your own server">
 
+▶ **[Watch the 8-minute live demo on YouTube](https://youtu.be/LvD0o_LCkp4)**: one take, real time, all by voice · [the 20-second version](https://sophisticated.co.in/reel.mp4)
+
 </div>
 
 > **About the name:** the project is Full PC MCP. JARVIS, Tony Stark's AI assistant from the Iron Man films, is our inspiration for building it: an assistant you just talk to while it runs your whole computer. That's also why the app it installs is still called **Jarvis** in menus, installers, system settings and folders, and "Jarvis" is its default wake word. Give the assistant your own name in Settings.
