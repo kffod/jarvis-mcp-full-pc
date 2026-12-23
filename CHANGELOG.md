@@ -4,10 +4,16 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-23
+
+A new look: the orb is now a turning 3D neural network that listens, works and talks. Plus unit tests for the app and the engine, and the project website.
+
+> **Not tested on Mac or Linux yet:** this release is tested by hand on Windows only. The macOS and Linux versions pass the automated checks (self-test, unit tests and an install from each installer on GitHub's Mac and Linux machines) but haven't been used on a real Mac or Linux PC. Please report what you find.
+
 ### Added
 - **A 3D neural-network orb**: the orb in the app is now a turning 3D network: shells of nodes like network layers, each inner node wired to its nearest nodes on the next shell out (like a CNN's local receptive fields), with signals running along the links. Signals flow inward while it listens, both ways while it works and outward while it speaks, and the network swells with the voice. It keeps the state colours, idles at a low frame rate, and holds still when the system asks for reduced motion.
 - **Tests**: `npm test` in `full-pc-mcp-app/` checks the orb and what the installers pack; `python -m unittest discover -s pc-mcp-engine/tests` runs unit tests for the engine and the MCP server. CI runs both.
-- **Website**: [sophisticated.co.in](https://sophisticated.co.in), with the orb animation rendered by `tools/orb-video` (Remotion) from the app's own orb code.
+- **Website**: [sophisticated.co.in](https://sophisticated.co.in), published by a GitHub Actions workflow, with the orb animation rendered by `tools/orb-video` (Remotion) from the app's own orb code.
 
 ### Changed
 - The README screenshots were retaken with the new orb.
@@ -158,6 +164,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.4.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.2.0
 [1.1.2]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.2
