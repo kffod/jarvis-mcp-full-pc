@@ -17,7 +17,7 @@
 <img src="docs/screenshots/main.png" width="320" alt="Full PC MCP main window: glowing orb, conversation with tool chips"> &nbsp;
 <img src="docs/screenshots/setup-brain.png" width="320" alt="Setup: pick Claude, a local model, or any API / your own server">
 
-▶ **[Watch the 20-second demo, with sound](https://sophisticated.co.in/reel.mp4)**
+▶ **[Watch the 8-minute live demo on YouTube](https://youtu.be/LvD0o_LCkp4)**: one take, real time, all by voice · [the 20-second version](https://sophisticated.co.in/reel.mp4)
 
 </div>
 

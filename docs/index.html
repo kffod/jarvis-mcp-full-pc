@@ -90,6 +90,16 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .gallery img,.gallery video{border-radius:16px;border:1px solid var(--line)}
 .gallery video{display:block;width:100%;height:auto;background:#000}
 .gallery figcaption{color:var(--mute);font-size:15px;margin-top:10px}
+/* the long demo: a thumbnail that becomes the YouTube player on click */
+.demo{margin:28px 0 0}
+.demo .yt{position:relative;display:block;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#000}
+.demo .yt img,.demo .yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.demo .yt img{object-fit:cover;transition:transform .4s cubic-bezier(.16,1,.3,1)}
+.demo .play{position:absolute;left:4.5%;bottom:7%;display:inline-flex;align-items:center;gap:.65em;padding:.65em 1.2em .65em .9em;border-radius:40px;background:var(--cyan);color:#04121a;font-weight:700;font-size:clamp(11px,1.6vw,18px);box-shadow:0 0 0 .45em rgba(94,224,255,.16),0 10px 30px rgba(0,0,0,.6);transform-origin:left center;transition:transform .2s cubic-bezier(.16,1,.3,1)}
+.demo .play::before{content:"";border-style:solid;border-width:.5em 0 .5em .85em;border-color:transparent transparent transparent #04121a}
+.demo .yt:hover img{transform:scale(1.02)}
+.demo .yt:hover .play,.demo .yt:focus-visible .play{transform:scale(1.05)}
+.demo figcaption{color:var(--mute);font-size:15px;margin-top:10px}
 
 /* download */
 .plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:26px}
@@ -156,6 +166,13 @@ footer a{color:var(--soft)}
 <section class="band alt">
   <div class="wrap">
     <h2>See it at work</h2>
+    <figure class="demo">
+      <a class="yt" id="demo-yt" href="https://youtu.be/LvD0o_LCkp4" aria-label="Play the 8-minute live demo on YouTube">
+        <img src="demo-thumb.jpg" width="1280" height="720" loading="lazy" alt="No mouse. No keyboard. Just voice: the live demo, with the presenter's face inside the network orb">
+        <span class="play" aria-hidden="true">Watch the live demo · 8:10</span>
+      </a>
+      <figcaption>The 8-minute live demo, one take, in real time: Notepad, files and folders, Chrome, a reminder, a website summary and GitHub, all by voice.</figcaption>
+    </figure>
     <div class="gallery">
       <figure><video src="reel.mp4" poster="reel-poster.jpg" width="720" height="1280" controls playsinline preload="none" aria-label="20-second demo with sound: asked what is using the most memory, it names Chrome, asks before closing it, then closes it"></video><figcaption>Watch it, with sound: one question, one yes, done.</figcaption></figure>
       <figure><img src="screenshots/main.png" width="630" height="1020" loading="lazy" alt="The app's main window: the network orb listening, and a conversation where a reminder is set, the internet is checked and the volume is turned down"><figcaption>Ask out loud. Answers come back spoken and written.</figcaption></figure>
@@ -258,6 +275,16 @@ footer a{color:var(--soft)}
   // Respect reduced motion: show the still poster instead of the moving orb.
   const orbVideo = document.getElementById("orb-video");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { orbVideo.removeAttribute("autoplay"); orbVideo.pause(); }
+  // The demo: load YouTube's player only when someone presses play.
+  document.getElementById("demo-yt").addEventListener("click", e => {
+    e.preventDefault();
+    const f = document.createElement("iframe");
+    f.src = "https://www.youtube-nocookie.com/embed/LvD0o_LCkp4?autoplay=1&rel=0";
+    f.title = "Full PC MCP: 8-minute live demo";
+    f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    f.allowFullscreen = true;
+    e.currentTarget.replaceChildren(f);
+  });
   document.addEventListener("click", async e => {
     const b = e.target.closest("button[data-copy]");
     if (!b) return;
