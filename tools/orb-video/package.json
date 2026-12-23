@@ -1,11 +1,12 @@
 {
   "name": "full-pc-mcp-orb-video",
   "private": true,
-  "description": "Renders the talking-orb loop on the website (docs/orb.mp4) with Remotion",
+  "description": "Renders the talking-orb loop on the website (docs/orb.mp4) and a 9:16 reel with Remotion",
   "scripts": {
     "studio": "remotion studio src/index.ts",
     "render": "remotion render src/index.ts Orb ../../docs/orb.mp4 --codec=h264 --crf=30 --x264-preset=veryslow --pixel-format=yuv420p",
-    "poster": "remotion still src/index.ts Orb ../../docs/orb-poster.jpg --frame=300 --image-format=jpeg --jpeg-quality=85"
+    "poster": "remotion still src/index.ts Orb ../../docs/orb-poster.jpg --frame=300 --image-format=jpeg --jpeg-quality=85",
+    "reel": "remotion render src/index.ts Reel out/reel-silent.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p && ffmpeg -v error -y -i out/reel-silent.mp4 -i out/reel-audio.wav -map 0:v -map 1:a -c:v copy -af loudnorm=I=-14:TP=-1.5:LRA=11 -c:a aac -b:a 192k -ar 48000 -shortest -movflags +faststart out/full-pc-mcp-reel.mp4"
   },
   "dependencies": {
     "@remotion/cli": "4.0.551",
