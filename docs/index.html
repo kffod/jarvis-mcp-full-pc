@@ -87,7 +87,8 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 /* gallery */
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:22px;margin-top:28px;align-items:start}
 .gallery figure{margin:0}
-.gallery img{border-radius:16px;border:1px solid var(--line)}
+.gallery img,.gallery video{border-radius:16px;border:1px solid var(--line)}
+.gallery video{display:block;width:100%;height:auto;background:#000}
 .gallery figcaption{color:var(--mute);font-size:15px;margin-top:10px}
 
 /* download */
@@ -156,6 +157,7 @@ footer a{color:var(--soft)}
   <div class="wrap">
     <h2>See it at work</h2>
     <div class="gallery">
+      <figure><video src="reel.mp4" poster="reel-poster.jpg" width="720" height="1280" controls playsinline preload="none" aria-label="20-second demo with sound: asked what is using the most memory, it names Chrome, asks before closing it, then closes it"></video><figcaption>Watch it, with sound: one question, one yes, done.</figcaption></figure>
       <figure><img src="screenshots/main.png" width="630" height="1020" loading="lazy" alt="The app's main window: the network orb listening, and a conversation where a reminder is set, the internet is checked and the volume is turned down"><figcaption>Ask out loud. Answers come back spoken and written.</figcaption></figure>
       <figure><img src="screenshots/confirm.png" width="630" height="1020" loading="lazy" alt="A card asking whether to update all apps, with Yes and No buttons"><figcaption>Risky actions wait for your yes, by voice or a click.</figcaption></figure>
       <figure><img src="screenshots/learning.png" width="630" height="1020" loading="lazy" alt="The learning panel with statistics, saved lessons and recent failures"><figcaption>It learns from "that's wrong", thumbs and your lessons.</figcaption></figure>
