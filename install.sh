@@ -53,6 +53,16 @@ download() {
   echo "Checksum OK"
 }
 
+# The release's name for a file: "Full-PC-MCP-..." from v1.4.0 on, "Jarvis-..." / "jarvis_..." before (for --version)
+asset() {
+  [ -f "$TMP/SHA256SUMS.txt" ] || fetch "$BASE/SHA256SUMS.txt" "$TMP/SHA256SUMS.txt" 2>/dev/null || true
+  if [ -f "$TMP/SHA256SUMS.txt" ] && awk -v n="$1" '$2 == n || $2 == "*" n { f = 1 } END { exit !f }' "$TMP/SHA256SUMS.txt"; then
+    printf '%s' "$1"
+  else
+    printf '%s' "$2"
+  fi
+}
+
 latest_tag() {
   local json tag
   json=$(fetch "https://api.github.com/repos/$REPO/releases/latest" -) ||
@@ -71,7 +81,8 @@ install_mac() {
   if [ "$(uname -m)" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
     die "Jarvis needs a Mac with Apple Silicon (M1 or newer). Intel Macs are not supported: PyTorch no longer makes builds for them."
   fi
-  local name="Jarvis-$VER-mac-arm64.dmg" dest=/Applications
+  local name dest=/Applications
+  name=$(asset "Full-PC-MCP-$VER-mac-arm64.dmg" "Jarvis-$VER-mac-arm64.dmg")
   download "$name"
   [ -w "$dest" ] || { dest="$HOME/Applications"; mkdir -p "$dest"; }
 
@@ -104,7 +115,8 @@ can_sudo() {
 }
 
 install_deb() {
-  local name="jarvis_${VER}_$1.deb" sudo=""
+  local name sudo=""
+  name=$(asset "full-pc-mcp_${VER}_$1.deb" "jarvis_${VER}_$1.deb")
   [ "$(id -u)" = 0 ] || sudo=sudo
   download "$name"
   chmod 755 "$TMP"; chmod 644 "$TMP/$name"  # apt reads the file as its own user
@@ -116,7 +128,8 @@ install_deb() {
 }
 
 install_appimage() {
-  local name="Jarvis-$VER-linux-$1.AppImage" dir="$HOME/Applications" icon="$HOME/.local/share/icons/jarvis.png"
+  local name dir="$HOME/Applications" icon="$HOME/.local/share/icons/jarvis.png"
+  name=$(asset "Full-PC-MCP-$VER-linux-$1.AppImage" "Jarvis-$VER-linux-$1.AppImage")
   download "$name"
   mkdir -p "$dir" "$HOME/.local/share/applications" "$(dirname "$icon")"
   # copy next to the target, then rename: replaces the file even while an older Full PC MCP is running from it
@@ -193,7 +206,7 @@ main() {
   case "$(uname -s)" in
     Darwin) install_mac ;;
     Linux) install_linux ;;
-    *) die "This installer is for macOS and Linux. On Windows, download Jarvis-Setup-$VER.exe from https://github.com/$REPO/releases" ;;
+    *) die "This installer is for macOS and Linux. On Windows, download Full-PC-MCP-Setup-$VER.exe from https://github.com/$REPO/releases" ;;
   esac
 
   step "Jarvis $VER is installed"
