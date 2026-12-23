@@ -10,6 +10,7 @@ let current = null;            // the Full PC MCP bubble being written: { id, el
 let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
 
 // ---------- status & orb ----------
+const orb = Orb.mount($('orb'));
 function setStatus(s, text) {
   state = s;
   $('stage').dataset.state = s;
@@ -17,7 +18,7 @@ function setStatus(s, text) {
   $('stateText').textContent = text || '';
   const busy = s === 'thinking' || s === 'speaking';
   $('sendBtn').textContent = busy && !$('input').value.trim() ? 'Stop' : 'Send';
-  if (s !== 'awake' && s !== 'idle') $('orb').style.setProperty('--level', 0);
+  orb.setState(s);
 }
 function setBrain(b, available) {
   if (b) brain = b;
@@ -226,7 +227,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') $('drawer').
 window.jarvis.on(ev => {
   switch (ev.type) {
     case 'status': setStatus(ev.state, ev.text); if (ev.state !== 'error') banner(''); break;
-    case 'level': if (state === 'awake' || state === 'idle') $('orb').style.setProperty('--level', ev.v); break;
+    case 'level': if (state === 'awake' || state === 'idle') orb.setLevel(ev.v); break;
     case 'ready': setBrain(ev.brain, ev.available); banner(''); showName(ev.name); break;
     case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
     case 'muted': setMuted(ev.value); break;

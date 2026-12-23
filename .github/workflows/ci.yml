@@ -43,16 +43,17 @@ jobs:
       - name: Self-test (quick)
         run: python pc-mcp-engine/jarvis_engine.py --selftest --quick --data "$RUNNER_TEMP/jarvis"
 
+      - name: Engine unit tests
+        run: python -m unittest discover -s pc-mcp-engine/tests -v
+
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      - name: Check app scripts
-        run: |
-          for f in full-pc-mcp-app/*.js full-pc-mcp-app/scripts/*.js; do
-            [ -e "$f" ] || continue
-            node --check "$f"
-          done
+      # The orb and the packaging checks (every app script parses, every packed file exists); Node built-ins only
+      - name: App tests
+        working-directory: full-pc-mcp-app
+        run: npm test
 
       - name: Check installer syntax (Windows)
         if: runner.os == 'Windows'

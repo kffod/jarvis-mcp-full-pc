@@ -4,6 +4,14 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+### Added
+- **A 3D neural-network orb**: the orb in the app is now a turning 3D network: shells of nodes like network layers, each inner node wired to its nearest nodes on the next shell out (like a CNN's local receptive fields), with signals running along the links. Signals flow inward while it listens, both ways while it works and outward while it speaks, and the network swells with the voice. It keeps the state colours, idles at a low frame rate, and holds still when the system asks for reduced motion.
+- **Tests**: `npm test` in `full-pc-mcp-app/` checks the orb and what the installers pack; `python -m unittest discover -s pc-mcp-engine/tests` runs unit tests for the engine and the MCP server. CI runs both.
+- **Website**: [sophisticated.co.in](https://sophisticated.co.in), with the orb animation rendered by `tools/orb-video` (Remotion) from the app's own orb code.
+
+### Changed
+- The README screenshots were retaken with the new orb.
+
 ## [1.3.0] - 2026-12-23
 
 Webcam vision, your own name for the assistant, "listen longer", Indian English and other newer Windows voices, and the project's new name, Full PC MCP (inspired by JARVIS from Iron Man).

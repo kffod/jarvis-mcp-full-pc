@@ -49,6 +49,13 @@ Useful engine modes (no app needed). On Windows use `.venv\Scripts\python` inste
 .venv/bin/python pc-mcp-engine/jarvis_engine.py --detect             # hardware report as JSON
 ```
 
+Unit tests (CI runs these too; neither needs an install beyond the core packages and Node):
+
+```bash
+.venv/bin/python -m unittest discover -s pc-mcp-engine/tests -v   # engine and MCP server helpers
+cd full-pc-mcp-app && npm test                                    # the orb and what the installers pack
+```
+
 When run from the app, the engine log is `engine.log` in Jarvis's folder: `%APPDATA%\Jarvis` on Windows, `~/Library/Application Support/Jarvis` on macOS, `~/.config/Jarvis` on Linux.
 
 ## Build the installers
@@ -104,7 +111,7 @@ The app and the engine talk in JSON lines; the protocol is listed at the top of 
 
 1. Open an issue first for anything bigger than a bug fix, so we agree on the approach.
 2. Keep PRs focused: one feature or fix per PR.
-3. Add a check to `selftest()` for new logic (parsers, regexes, brain protocols). Use `quick` mode for anything that doesn't need a GPU, and print a "skipped: ..." line instead of failing when a check needs a display or a sound card.
+3. Add a unit test in `pc-mcp-engine/tests/` or `full-pc-mcp-app/test/` for new logic (parsers, regexes, helpers), or a check to `selftest()` for brain protocols and anything that needs the running engine. Use `quick` mode for anything that doesn't need a GPU, and print a "skipped: ..." line instead of failing when a check needs a display or a sound card.
 4. Run the quick self-test and try the change in the app. Say which OS you tried it on.
 5. Explain what you tested in the PR description, including on what hardware for GPU or audio changes.
 
