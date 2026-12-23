@@ -12,6 +12,7 @@
 ![Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4)
 ![MCP](https://img.shields.io/badge/MCP-server-8a2be2)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa)](https://github.com/sponsors/kffod)
 
 <img src="docs/screenshots/main.png" width="320" alt="Full PC MCP main window: glowing orb, conversation with tool chips"> &nbsp;
 <img src="docs/screenshots/setup-brain.png" width="320" alt="Setup: pick Claude, a local model, or any API / your own server">
@@ -427,6 +428,14 @@ Full PC MCP gives an AI control of your computer. Treat it like giving someone y
 - [ ] One-click fine-tune of the local model from the app (the scripts are in `training/`)
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Good first issues are labelled [`good first issue`](https://github.com/kffod/jarvis-mcp-full-pc/labels/good%20first%20issue).
+
+## Support the project
+
+Full PC MCP is free and open source, built and maintained in spare time. If it saves you time, you can help keep it going:
+
+- **[Sponsor on GitHub](https://github.com/sponsors/kffod)**, monthly or once. It pays for test hardware, CI minutes and the time new features take.
+- **Star the repo**, so others can find it.
+- **Contribute**: report a bug, suggest a feature, or pick something from the [roadmap](#roadmap-help-wanted). [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start.
 
 ## Credits and licenses
 
