@@ -214,7 +214,7 @@ jobs:
           files=(out/*)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then  # a re-run: replace the files and notes
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
-            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+            gh release edit "$GITHUB_REF_NAME" --title "Full PC MCP $GITHUB_REF_NAME" --notes-file notes.md
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "Jarvis $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "Full PC MCP $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
           fi
