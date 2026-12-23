@@ -4,6 +4,10 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
+Webcam vision, your own name for the assistant, "listen longer", Indian English and other newer Windows voices, and the project's new name, Full PC MCP (inspired by JARVIS from Iron Man).
+
 > **Not tested on Mac or Linux yet:** this release is tested by hand on Windows only. The macOS and Linux versions pass the automated checks (self-test and an install from each installer on GitHub's Mac and Linux machines) but haven't been used on a real Mac or Linux PC. Please report what you find.
 
 ### Added
@@ -146,6 +150,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.3.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.2.0
 [1.1.2]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.2
 [1.1.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.1.1
