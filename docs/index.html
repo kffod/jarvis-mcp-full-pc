@@ -21,13 +21,16 @@
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:72px}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+html{scrollbar-color:#2b4257 var(--bg)}
+::selection{background:var(--cyan);color:#04121a}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,Ubuntu,Cantarell,sans-serif;overflow-x:clip}
-h1,h2,h3{font-weight:700;line-height:1.1;letter-spacing:-.015em;margin:0}
+h1,h2,h3{font-weight:700;line-height:1.1;letter-spacing:-.015em;margin:0;text-wrap:balance}
 h1{font-size:clamp(40px,6vw,68px);letter-spacing:-.01em}
 h2{font-size:clamp(28px,3.6vw,40px);margin-bottom:12px}
 h3{font-size:20px;margin-bottom:6px}
-p{margin:0 0 12px}
-a{color:var(--cyan)}
+p{margin:0 0 12px;text-wrap:pretty}
+a{color:var(--cyan);text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
 img{max-width:100%;height:auto;display:block}
 code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:14px}
 .wrap{max-width:1180px;margin:0 auto;padding-inline:max(5vw,16px)}
@@ -47,18 +50,23 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 22px;border-radius:12px;font-weight:600;text-decoration:none;border:1px solid transparent}
+.btn{transition:background-color .2s cubic-bezier(.16,1,.3,1),border-color .2s cubic-bezier(.16,1,.3,1),transform .2s cubic-bezier(.16,1,.3,1)}
 .btn.main{background:var(--cyan);color:#04121a}
+.btn.main:hover{background:#8be9ff}
 .btn.ghost{border-color:#2b4257;color:var(--ink)}
+.btn.ghost:hover{border-color:#4f7a99;background:#0f1c2a}
+.btn:active{transform:translateY(1px)}
 .btn:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 .ctas{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.meta{color:var(--mute);font-size:15px;margin-top:18px}
 
 /* hero */
 .hero{position:relative;overflow:hidden}
-.hero::before{content:"";position:absolute;right:-10%;top:-20%;width:70vw;max-width:900px;aspect-ratio:1;background:radial-gradient(circle,rgba(26,169,214,.32),rgba(7,11,18,0) 62%);pointer-events:none}
+.hero::before{content:"";position:absolute;right:-10%;top:-20%;width:70vw;max-width:900px;aspect-ratio:1;background:radial-gradient(circle,rgba(26,169,214,.32),rgba(7,11,18,0) 62%);pointer-events:none;animation:breathe 7s cubic-bezier(.45,0,.55,1) infinite alternate}
+@keyframes breathe{from{opacity:.75;transform:scale(.96)}to{opacity:1;transform:scale(1.04)}}
+@media(prefers-reduced-motion:reduce){.hero::before{animation:none}}
 .hero .wrap{position:relative;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:clamp(28px,5vw,64px);align-items:center}
 .hero h1 span{color:var(--cyan);display:block}
-.kicker{display:inline-flex;gap:8px;align-items:center;color:var(--mute);font-size:15px;margin-bottom:18px}
-.kicker i{width:8px;height:8px;border-radius:50%;background:var(--cyan)}
 .shot{border-radius:22px;border:1px solid #24506a;box-shadow:0 30px 80px rgba(0,0,0,.55);max-height:620px;width:auto;margin-inline:auto}
 
 /* say it */
@@ -70,9 +78,10 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .say span{color:var(--soft)}
 
 /* features */
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:28px}
-.card{background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:22px}
-.card p{color:var(--soft);margin:0;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:36px 40px;margin-top:40px}
+.feat{border-top:1px solid #2b4257;padding-top:20px}
+.feat h3{margin-bottom:10px}
+.feat p{color:var(--soft);margin:0;font-size:16px}
 
 /* gallery */
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:22px;margin-top:28px;align-items:start}
@@ -89,7 +98,8 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .note{border:1px solid #5a4a1c;background:#17140b;padding:16px 20px;border-radius:12px;margin-top:22px;color:#f1e3bd}
 .cmd{display:flex;gap:8px;align-items:stretch;margin-top:12px}
 .cmd pre{flex:1;background:#0a1119;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0;overflow-x:auto;white-space:pre}
-.cmd button{flex:none;min-height:44px;padding:0 14px;border-radius:9px;border:1px solid #2b4257;background:#122031;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.cmd button{flex:none;min-height:44px;padding:0 14px;border-radius:9px;border:1px solid #2b4257;background:#122031;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:border-color .2s,background-color .2s}
+.cmd button:hover{border-color:#4f7a99;background:#16283b}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
 
 /* footer */
@@ -113,13 +123,13 @@ footer a{color:var(--soft)}
 <section class="band hero">
   <div class="wrap">
     <div>
-      <div class="kicker"><i></i>Free and open source · Windows, macOS, Linux</div>
       <h1>Talk to your computer. <span>It does the work.</span></h1>
       <p class="lead" style="margin-top:22px">Full PC MCP is a voice assistant that runs commands, opens apps, manages files and answers out loud. You choose the brain: Claude, any OpenAI-compatible API, or a local model on your own GPU.</p>
       <div class="ctas">
         <a class="btn main" href="#download">Download</a>
         <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc">View on GitHub</a>
       </div>
+      <p class="meta">Free and open source · MIT license · Windows, macOS and Linux</p>
     </div>
     <img class="shot" src="screenshots/main.png" width="630" height="1020" alt="The app's main window: a glowing orb that is listening, and a conversation where a reminder is set, the internet is checked and the volume is turned down">
   </div>
@@ -231,16 +241,16 @@ footer a{color:var(--soft)}
     ["Make it yours", "Give it any name and it becomes the wake word. Pick a voice, including Indian English. It notices when you sound rushed or tense and answers to suit."],
   ];
   const plats = [
-    ["Windows 10 or 11", "Tested", "", ["Jarvis-Setup-<version>.exe", "64-bit"]],
-    ["Mac with Apple Silicon", "Not tested yet", "untested", ["Jarvis-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
-    ["Linux x64 and arm64", "Not tested yet", "untested", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
+    ["Windows 10 or 11", "Tested", "", "main", ["Jarvis-Setup-<version>.exe", "64-bit"]],
+    ["Mac with Apple Silicon", "Not tested yet", "untested", "ghost", ["Jarvis-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
+    ["Linux x64 and arm64", "Not tested yet", "untested", "ghost", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
   ];
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   document.getElementById("says").innerHTML = says.map(([a, b]) => `<div class="say"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
-  document.getElementById("features-grid").innerHTML = features.map(([a, b]) => `<div class="card"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
-  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, items]) =>
+  document.getElementById("features-grid").innerHTML = features.map(([a, b]) => `<div class="feat"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
+  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, btn, items]) =>
     `<div class="plat"><span class="tag ${cls}">${esc(t)}</span><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
-    `<a class="btn main" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
+    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
   document.addEventListener("click", async e => {
     const b = e.target.closest("button[data-copy]");
     if (!b) return;
