@@ -25,14 +25,16 @@
 
 Get the installer for your computer from the **[latest release](https://github.com/kffod/jarvis-mcp-full-pc/releases/latest)**. Nothing else needs to be installed first: Python comes inside, and the setup wizard downloads the rest.
 
-| Computer | File |
-|---|---|
-| Windows 10 or 11, 64-bit | `Jarvis-Setup-<version>.exe` |
-| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Jarvis-<version>-mac-arm64.dmg` |
-| Linux x64: Ubuntu, Debian and others with apt | `jarvis_<version>_amd64.deb` |
-| Linux x64: any distribution | `Jarvis-<version>-linux-x86_64.AppImage` |
-| Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `jarvis_<version>_arm64.deb` |
-| Linux arm64: any distribution | `Jarvis-<version>-linux-arm64.AppImage` |
+| Computer | File | Tested by hand |
+|---|---|---|
+| Windows 10 or 11, 64-bit | `Jarvis-Setup-<version>.exe` | ✅ Yes |
+| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Jarvis-<version>-mac-arm64.dmg` | ⚠️ Not yet |
+| Linux x64: Ubuntu, Debian and others with apt | `jarvis_<version>_amd64.deb` | ⚠️ Not yet |
+| Linux x64: any distribution | `Jarvis-<version>-linux-x86_64.AppImage` | ⚠️ Not yet |
+| Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `jarvis_<version>_arm64.deb` | ⚠️ Not yet |
+| Linux arm64: any distribution | `Jarvis-<version>-linux-arm64.AppImage` | ⚠️ Not yet |
+
+> **⚠️ Note: not tested on Mac or Linux yet.** Full PC MCP is developed and tested by hand on Windows. The macOS and Linux versions are built and checked automatically (the self-test and an install from each installer run on GitHub's Mac and Linux machines), and the Linux engine was tried under WSL on Windows, but nobody has used them on a real Mac or Linux PC yet. Expect rough edges there, and please [report what you find](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose).
 
 Intel Macs are not supported: PyTorch, which the speech and voice models need, no longer makes builds for them.
 Each release also has `SHA256SUMS.txt` to check your download.
