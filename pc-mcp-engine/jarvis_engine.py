@@ -167,9 +167,10 @@ def required_modules(system: str = sys.platform, machine: str = platform.machine
     """import name -> pip package, matching requirements.txt's platform markers (pynput on Linux is installed
     separately with --no-deps, but it is still needed)."""
     mods = {"mcp": "mcp", "psutil": "psutil", "PIL": "pillow", "numpy": "numpy", "soundfile": "soundfile",
-            "requests": "requests", "faster_whisper": "faster-whisper", "TTS": "coqui-tts", "torch": "torch"}
+            "requests": "requests", "faster_whisper": "faster-whisper", "TTS": "coqui-tts", "torchcodec": "torchcodec",
+            "torch": "torch"}
     if system.startswith("linux") and machine.lower() in ("aarch64", "arm64"):
-        del mods["TTS"]  # coqui-tts can't install there without a compiler: the system voice is used instead
+        del mods["TTS"], mods["torchcodec"]  # coqui-tts needs a compiler there: system voice instead
     if system == "win32":
         return {**mods, "win32com": "pywin32"}
     if system.startswith("linux"):
@@ -1516,6 +1517,27 @@ class SystemVoice(_Voice):
             self._done()
 
 
+def xtts_loads() -> bool:
+    """find_spec("TTS") is not enough: coqui-tts raises ImportError on import, e.g. torch 2.9+ without torchcodec."""
+    try:
+        import TTS  # noqa: F401
+        return True
+    except Exception:
+        log.warning("the neural voice package can't load, using the system voice", exc_info=True)
+        return False
+
+
+def make_voice(on_play) -> _Voice:
+    if not (CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB) and xtts_loads()):
+        return SystemVoice(on_play)
+    try:
+        return XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
+    except Exception:  # no usable GPU: driver gone, or a config copied from another computer
+        log.exception("neural voice failed, using the system voice")
+        emit("note", text="The neural voice could not start, so Jarvis uses the system voice. Check the graphics card in Settings.")
+        return SystemVoice(on_play)
+
+
 # ---------------- brains ----------------
 
 class ClaudeBrain:
@@ -1934,16 +1956,7 @@ class Engine:
             self.status("loading", "Loading speech recognition...")
             server._get_whisper()
             self.status("loading", "Loading voice...")
-            on_play = lambda text: self.status("speaking", text)
-            if CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB) and importlib.util.find_spec("TTS"):
-                try:
-                    self.speaker = XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
-                except Exception:  # no usable GPU: driver gone, or a config copied from another computer
-                    log.exception("neural voice failed, using the system voice")
-                    emit("note", text="The neural voice could not start, so Jarvis uses the system voice. Check the graphics card in Settings.")
-                    self.speaker = SystemVoice(on_play)
-            else:
-                self.speaker = SystemVoice(on_play)
+            self.speaker = make_voice(lambda text: self.status("speaking", text))
             self.listener = Listener(self)
             self.listener.start()
             server.confirm_hook = self.confirm  # tools run in-process (local / API brains) ask through Full PC MCP too
@@ -2330,7 +2343,7 @@ def prepare():
         from faster_whisper.utils import download_model
         download_model(CFG["stt_model"])
         emit("progress", step="stt", text="Speech recognition ready", pct=100)
-        if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB) and importlib.util.find_spec("TTS"):
+        if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB) and xtts_loads():
             emit("progress", step="tts", text="Neural voice (XTTS-v2, about 1.8 GB)...", pct=None)
             from huggingface_hub import snapshot_download
             snapshot_download("tts-hub/XTTS-v2")
