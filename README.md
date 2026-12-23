@@ -113,7 +113,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 | Shell for `run_command` | PowerShell | your login shell (zsh) | your login shell (bash) | your login shell |
 | Speech recognition (Whisper) | NVIDIA GPU or CPU | CPU | NVIDIA GPU or CPU | CPU |
 | Neural voice (XTTS-v2) | Yes | Yes (slow on the CPU; the preset uses the system voice) | Yes | No: system voice |
-| System voice | Windows voices | macOS voices (`say`) | `spd-say` or `espeak-ng` | `spd-say` or `espeak-ng` |
+| System voice | Windows voices, including the newer ones from Settings > Speech (e.g. English (India)) | macOS voices (`say`) | `spd-say` or `espeak-ng` | `spd-say` or `espeak-ng` |
 | Mouse, keyboard, windows | Yes | Yes, after you allow Accessibility | X11 and Xwayland apps | X11 and Xwayland apps |
 | Deleted files go to | Recycle Bin | Trash | Trash | Trash |
 | Local models (Ollama) | Yes | Yes (Apple GPU) | Yes | Yes |
@@ -122,7 +122,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 
 ## Why Jarvis
 
-- **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis", barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
+- **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis" (or the name you give it), barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
 - **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this computer or on another box like a **DGX Spark**. If the default brain can't answer, the backups you tick take over, in order. Setup finds LM Studio, llama.cpp and vLLM servers already running on this computer, and its **Test** button says whether a model can use tools (which is how Jarvis controls the computer).
 - **Fits your hardware.** The setup wizard detects your GPUs, VRAM, RAM and microphones and picks the biggest preset its VRAM estimate says fits (CPU only, 6 GB+ GPU, 10 GB+ GPU, Apple Silicon). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
 - **Full computer control, with guardrails.** Shell (PowerShell on Windows, your login shell on macOS and Linux), files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, system info. Anything destructive (delete, kill, shutdown, uninstall, overwrite) asks you first: say **yes** or **no**, or click in the app. The delete tool uses the Recycle Bin or Trash.
@@ -191,7 +191,8 @@ npm start
 |---|---|
 | "Jarvis, open Spotify" | Wake word + command in one breath |
 | "Jarvis" ... "what's eating my RAM?" | Just the name: it beeps and listens |
-| A follow-up within ~8 s | No wake word needed (adjustable) |
+| A follow-up within ~18 s | No wake word needed (adjustable up to 60 s) |
+| "Listen longer" / "give me a minute" | Waits a full minute for your next words, until it goes quiet |
 | "Stop" / "Jarvis" while it talks, or `Ctrl+Alt+V` | Interrupts immediately |
 | "Remember that my projects are in D:\Work" | Saves a lesson that is used in later answers |
 | "That's wrong" | Flags the last answer and asks what it should have done |
@@ -416,7 +417,8 @@ Jarvis gives an AI control of your computer. Treat it like giving someone your k
 
 - [ ] Signed Windows installer and a notarized Mac app
 - [ ] Better control of native Wayland apps on Linux
-- [ ] Custom wake words and a lighter always-on wake-word model
+- [x] Custom wake word: give the assistant your own name in Settings
+- [ ] A lighter always-on wake-word model
 - [ ] Languages other than English
 - [ ] Vision for local models (screenshots to multimodal Ollama models)
 - [ ] Plugin tools (Home Assistant, Spotify, calendar, browser control)

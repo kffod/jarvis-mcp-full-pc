@@ -227,7 +227,7 @@ window.jarvis.on(ev => {
   switch (ev.type) {
     case 'status': setStatus(ev.state, ev.text); if (ev.state !== 'error') banner(''); break;
     case 'level': if (state === 'awake' || state === 'idle') $('orb').style.setProperty('--level', ev.v); break;
-    case 'ready': setBrain(ev.brain, ev.available); banner(''); break;
+    case 'ready': setBrain(ev.brain, ev.available); banner(''); showName(ev.name); break;
     case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
     case 'muted': setMuted(ev.value); break;
     case 'note': add(el('div', 'msg note', ev.text)); break;
@@ -250,8 +250,14 @@ window.jarvis.on(ev => {
   }
 });
 
+// the name the user gave the assistant, in the header and the empty-chat hint
+function showName(name) {
+  if (!name) return;
+  document.getElementById('wakeName').textContent = name;
+  document.getElementById('brandName').textContent = name.toUpperCase();
+}
 window.jarvis.invoke('state').then(s => {
-  if (s.ready) setBrain(s.brain, s.ready.available);
+  if (s.ready) { setBrain(s.brain, s.ready.available); showName(s.ready.name); }
   if (s.status) setStatus(s.status.state, s.status.text);
   setMuted(!!s.muted);
 });

@@ -415,13 +415,15 @@ const pages = [
   () => {
     const voices = cfg.tts_engine === 'xtts' ? hw.xtts_voices : hw.system_voices;
     return `<h1>Voice and microphone</h1>
-      <p class="lead">Wake word: “Jarvis”. Ctrl+Alt+V also talks or interrupts.</p>
+      <p class="lead">Wake word: “<span id="wakeWord">${esc(cfg.name || 'Jarvis')}</span>”. Ctrl+Alt+V also talks or interrupts.</p>
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <label class="field">Assistant's name (say it to wake it)<input id="assistantName" maxlength="30" value="${esc(cfg.name || 'Jarvis')}" placeholder="Jarvis"></label>
         <label class="field">Microphone<select id="mic">${hw.mics.map(m => opt(m, m, m === cfg.mic)).join('')}</select></label>
         <label class="field">${cfg.tts_engine === 'xtts' ? 'Neural voice' : SYS_VOICE}<select id="voice">${voices.map(v => opt(v, v, v.toLowerCase().includes(String(cfg.voice).toLowerCase()))).join('')}</select></label>
-        <label class="field">Jarvis calls you<input id="addressAs" maxlength="40" value="${esc(cfg.address_as ?? 'sir')}" placeholder="Blank: no name. Or sir, madam, boss, your name"></label>
+        <label class="field">It calls you<input id="addressAs" maxlength="40" value="${esc(cfg.address_as ?? 'sir')}" placeholder="Blank: no name. Or sir, madam, boss, your name"></label>
         <label class="field">Keep listening after a reply without the wake word: <b id="fuVal">${cfg.follow_up_seconds} s</b>
-          <input type="range" id="followUp" min="0" max="15" step="1" value="${cfg.follow_up_seconds}"></label>
+          <input type="range" id="followUp" min="0" max="60" step="1" value="${cfg.follow_up_seconds}"></label>
+        <p class="small muted" style="margin:-6px 0 0">Say “listen longer” to get a full minute, until it goes quiet again.</p>
         <label class="radio${cfg.read_mood !== false ? ' on' : ''}"><input type="checkbox" id="readMood"${cfg.read_mood !== false ? ' checked' : ''}>
           <span><b>Fit replies to how I sound</b><small>Jarvis learns your normal voice and notices when you sound rushed, tense or worried, then answers to suit. It stays on this computer; brains only get the reply style, never how you sound.</small></span></label>
       </div>`;
@@ -551,6 +553,10 @@ const binders = [
   () => {
     if ($('mic')) $('mic').onchange = e => { cfg.mic = e.target.value; };
     if ($('voice')) $('voice').onchange = e => { cfg.voice = e.target.value; };
+    $('assistantName').oninput = e => {  // letters, digits, spaces, ' and - only: the engine turns it into the wake word
+      cfg.name = e.target.value.replace(/[^\p{L}\p{N}' -]/gu, '').trim() || 'Jarvis';
+      $('wakeWord').textContent = cfg.name;
+    };
     $('addressAs').onchange = e => { cfg.address_as = e.target.value.trim(); };
     $('followUp').oninput = e => { cfg.follow_up_seconds = Number(e.target.value); $('fuVal').textContent = `${e.target.value} s`; };
     $('readMood').onchange = e => { cfg.read_mood = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.read_mood); };

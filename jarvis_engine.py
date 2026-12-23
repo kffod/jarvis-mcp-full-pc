@@ -66,7 +66,8 @@ DEFAULTS = {
     "backups": ["claude", "local", "api"],  # asked in this order when the default brain can't answer
     "ollama_host": "http://localhost:11434",  # or another machine, e.g. a DGX Spark: http://spark.local:11434
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
-    "voice": "Damien Black", "mic": "", "follow_up_seconds": 8,
+    "voice": "Damien Black", "mic": "", "follow_up_seconds": 18,  # "listen longer" makes it a minute, until it goes quiet
+    "name": "Jarvis",  # the assistant's name: its wake word, and what it calls itself
     "address_as": "sir",  # Jarvis ends its replies with this ("Done, sir."); "" for nothing  # mic "": first microphone found
     "read_mood": True,  # learn how the user normally sounds and fit the reply style to the moment (profile.json)
 }
@@ -265,12 +266,25 @@ def linux_tts_tool(which=shutil.which) -> str | None:
     return next((t for t in ("spd-say", "espeak-ng") if which(t)), None)
 
 
+def _sapi_voices() -> list:
+    """Windows: (name, token) of every voice SAPI can speak with: the Desktop ones, plus the newer ones from
+    Settings > Speech (e.g. Ravi and Heera, English (India)), which live under OneCore and SAPI doesn't list itself."""
+    import win32com.client
+    voices = [(v.GetDescription(), v) for v in win32com.client.Dispatch("SAPI.SpVoice").GetVoices()]
+    try:
+        onecore = win32com.client.Dispatch("SAPI.SpObjectTokenCategory")
+        onecore.SetId(r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", False)
+        voices += [(v.GetDescription(), v) for v in onecore.EnumerateTokens()]
+    except Exception:  # older Windows without OneCore voices: the Desktop ones still work
+        pass
+    return voices
+
+
 def _system_voices() -> list:
     """Voice names the system voice accepts as CFG["voice"] on this OS."""
     try:
         if sys.platform == "win32":
-            import win32com.client
-            return [v.GetDescription() for v in win32com.client.Dispatch("SAPI.SpVoice").GetVoices()]
+            return [name for name, _ in _sapi_voices()]
         if sys.platform == "darwin":
             cmd, parse = ["say", "-v", "?"], parse_say_voices
         else:
@@ -583,10 +597,24 @@ log = logging.getLogger("jarvis")
 
 SR, FRAME = 16000, 512  # Silero VAD works on 512-sample frames at 16 kHz (32 ms)
 FOLLOW_UP_SECONDS = CFG["follow_up_seconds"]
+LONG_LISTEN_SECONDS = 60  # after "listen longer": the user needs time to think, read or fetch something
 SESSION_MINUTES = 10  # after this much quiet, start a fresh conversation (keeps context small, fast and cheap)
 END_SILENCE_FRAMES = 25  # ~0.8 s of silence ends an utterance
-WAKE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|yo)\W+)?(?:jarvis|jervis|jarvas|javis|jarvi|jarbis|jarves|travis)\b\W*", re.I)
+NAME = re.sub(r"[^\w' -]", "", str(CFG.get("name") or "")).strip()
+NAME = NAME if len(re.sub(r"\W", "", NAME)) >= 2 else "Jarvis"  # a name Whisper can write down, else the default
+
+
+def wake_pattern(name: str) -> re.Pattern:
+    """The wake word: the name at the start ("Hey Friday, ..."). For Jarvis also the ways Whisper mishears it."""
+    words = (r"jarvis|jervis|jarvas|javis|jarvi|jarbis|jarves|travis" if name.lower() == "jarvis"
+             else r"\W+".join(map(re.escape, name.split())))
+    return re.compile(rf"^\W*(?:(?:hey|hi|ok|okay|yo)\W+)?(?:{words})\b\W*", re.I)
+
+
+WAKE = wake_pattern(NAME)
 STOP = re.compile(r"\b(stop|cancel|quiet|shut up|enough|never ?mind)\b", re.I)
+LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (?:longer|for (?:a|one) minute|a bit longer)|"
+                           r"keep listening|give me (?:a minute|more time)|hold on)(?:\W+please)?\W*$", re.I)
 WRONG = re.compile(r"^\W*(?:no\W+)?(?:that'?s|that is|that was|this is)\s+(?:wrong|not right|incorrect|not what i (?:asked|wanted))", re.I)
 REMEMBER = re.compile(r"^\W*(?:please\s+)?remember(?:\s+that)?\s+(.{4,})", re.I)
 REFUSAL = re.compile(r"\b(i can'?t|i cannot|i'?m (?:not able|unable)|i am (?:not able|unable)|i don'?t have (?:access|the ability)|"
@@ -620,7 +648,7 @@ def prompts(system: str = sys.platform) -> tuple:
     pc, shell = os_words(system)
     it = pc.split()[-1]  # "PC" or "Mac"
     claude = (
-        f"You are Jarvis, a calm, quick-witted voice assistant running on the user's {pc}. You control the {it} through "
+        f"You are {NAME}, a calm, quick-witted voice assistant running on the user's {pc}. You control the {it} through "
         f"the pc-control tools. {SPOKEN_STYLE} Before a slow tool call, say a few words like 'On it.' Never call the speak "
         "or ask_user tools; just write your reply. Risky actions already ask the user for a yes or no inside the tool. "
         f"Take the fastest way: when a {shell} command (run_command) or a file tool (read_file, write_file, list_dir, "
@@ -633,7 +661,7 @@ def prompts(system: str = sys.platform) -> tuple:
         "and media for music and volume. If a request is unclear, ask one short question. "
         "Follow any notes the user taught you earlier.")
     local = (
-        f"You are Jarvis, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
+        f"You are {NAME}, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
         "Only call a tool when the request needs it; for chat or general knowledge, just answer. Use open_item to open apps, "
         "files and websites, web_fetch to read or pull data from a web page, system_info for battery, memory, disk and "
         "CPU, list_processes for running programs, window to list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
@@ -718,7 +746,7 @@ class SentenceStream:
 # With speakers instead of a headset the mic also hears Jarvis. Whisper writes that echo down a little wrong
 # ("Online, served." for "online, sir"), and it can come mixed with the user's own words.
 
-GREETING = "Jarvis online."  # it says its own wake word: one more reason to filter the echo
+GREETING = f"{NAME} online."  # it says its own wake word: one more reason to filter the echo
 ECHO_TAIL = 0.6  # speakers (Bluetooth most of all) lag the voice: speech starting this soon after Jarvis stopped is echo
 _ECHO_WORD = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*")
 
@@ -1144,7 +1172,7 @@ class Turn:
 # ---------------- ears ----------------
 
 def transcribe(audio: np.ndarray) -> str:
-    segments, _ = server._get_whisper().transcribe(audio, language="en", beam_size=1, hotwords="Jarvis",
+    segments, _ = server._get_whisper().transcribe(audio, language="en", beam_size=1, hotwords=NAME,
                                                    condition_on_previous_text=False)
     # drop Whisper's noise hallucinations ("Thank you.", "Bye.") by their confidence
     return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
@@ -1471,9 +1499,9 @@ class SystemVoice(_Voice):
         import win32com.client
         pythoncom.CoInitialize()
         voice = win32com.client.Dispatch("SAPI.SpVoice")
-        for v in voice.GetVoices():
-            if CFG["voice"].lower() in v.GetDescription().lower():
-                voice.Voice = v
+        tokens = dict(_sapi_voices())  # made on this thread: SAPI objects stay in the thread that created them
+        if name := pick_voice(CFG["voice"], list(tokens)):
+            voice.Voice = tokens[name]
         while True:
             gen, text = self.text_q.get()
             if gen == self.gen:
@@ -1864,6 +1892,7 @@ class Engine:
         self.ready = threading.Event()
         self.muted = False
         self.awake_until = 0.0
+        self.listen_long = False  # "listen longer": a minute to answer instead of FOLLOW_UP_SECONDS, until it goes quiet
         self.turn = 0  # bumped by interrupt; a finishing older turn then knows it was cancelled
         self.worker = None
         self.last_turn_id = None
@@ -1882,18 +1911,22 @@ class Engine:
 
     def go_idle(self):
         self.awake_until = 0
+        self.listen_long = False
         self.correction_for = None
         if self.muted:
             self.status("muted", "Microphone off")
         else:
-            self.status("idle", 'Say "Jarvis"')
+            self.status("idle", f'Say "{NAME}"')
 
     def wake(self, hint="Listening..."):
-        self.awake_until = time.time() + FOLLOW_UP_SECONDS
+        seconds = LONG_LISTEN_SECONDS if self.listen_long else FOLLOW_UP_SECONDS
+        self.awake_until = time.time() + seconds
         self.status("awake", hint)
         turn = self.turn
-        threading.Timer(FOLLOW_UP_SECONDS + 0.2, lambda: (turn == self.turn and not self.busy
-                                                          and time.time() >= self.awake_until and self.go_idle())).start()
+        timer = threading.Timer(seconds + 0.2, lambda: (turn == self.turn and not self.busy
+                                                        and time.time() >= self.awake_until and self.go_idle()))
+        timer.daemon = True  # a pending follow-up must not keep the engine from quitting
+        timer.start()
 
     # -- start-up --
     def boot(self):
@@ -1921,7 +1954,7 @@ class Engine:
             self._allowed_brain()
             if not self.available[self.brain] and any(self.available.values()):
                 self.brain = next(n for n, ok in self.available.items() if ok)
-            emit("ready", brain=self.brain, available=self.available)
+            emit("ready", brain=self.brain, available=self.available, name=NAME)
             if brain_allowed(self.brain):
                 threading.Thread(target=self.brains[self.brain].warm, daemon=True).start()
             threading.Thread(target=self._watch, daemon=True).start()
@@ -2121,6 +2154,11 @@ class Engine:
             self.speaker.say(with_address("Thanks, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
+        if LISTEN_LONGER.match(text):  # Jarvis's own command, so it works the same with every brain
+            self.listen_long = True
+            emit("transcript", id=uuid.uuid4().hex[:12], text=text)
+            self.speaker.say(with_address("Okay, I'm listening. Take your time."))
+            return self.wake("Listening for a minute...")
         if WRONG.match(text) and self.last_turn_id:
             self.memory.feedback(self.last_turn_id, rating=-1)
             emit("feedback_saved", id=self.last_turn_id, rating=-1)
@@ -2326,6 +2364,7 @@ def prepare():
 
 def selftest(quick=False):
     """quick: skip the parts that need a GPU, downloaded models or Ollama (used by CI)."""
+    import types
     if not quick:
         print("ears: Whisper + wake word on a synthetic command", file=sys.stderr)
         server._get_whisper()
@@ -2337,8 +2376,29 @@ def selftest(quick=False):
         m = WAKE.match(text)
         print(f"  heard {text!r} -> command {text[m.end():] if m else None!r}", file=sys.stderr)
         assert m and "battery" in text.lower()
-    for s, w in [("Hey Jarvis, open notepad", True), ("Jarvis.", True), ("I told Jarvis about it", False)]:
-        assert bool(WAKE.match(s)) == w, s
+    for s, w in [("Hey Jarvis, open notepad", True), ("Jarvis.", True), ("I told Jarvis about it", False), ("Travis, hi", True)]:
+        assert bool(wake_pattern("Jarvis").match(s)) == w, s
+    for s, w in [("Hey Friday, open notepad", True), ("friday.", True), ("I told Friday about it", False), ("Jarvis, hi", False),
+                 ("Fridays are long", False)]:
+        assert bool(wake_pattern("Friday").match(s)) == w, s
+    assert wake_pattern("Mister Bean").match("OK mister, bean, what's the time").end() == len("OK mister, bean, ")
+    assert wake_pattern("C-3PO").match("c-3po open mail") and WAKE.match(f"Hey {NAME}, hi")
+    for s, w in [("listen longer", True), ("Please keep listening.", True), ("give me a minute", True), ("hold on please", True),
+                 ("listen longer to this song", False), ("why do you keep listening", False)]:
+        assert bool(LISTEN_LONGER.match(s)) == w, s
+    eng = Engine()
+    eng.ready.set()
+    said = []
+    eng.speaker = types.SimpleNamespace(say=said.append, busy=False)
+    eng.run("Listen longer, please")  # handled by the engine itself: the same for Claude, local and API brains
+    assert eng.listen_long and 58 < eng.awake_until - time.time() <= LONG_LISTEN_SECONDS and said, (said, eng.awake_until)
+    eng.wake("Anything else?")  # after a reply the long window still holds
+    assert eng.awake_until - time.time() > 58
+    eng.go_idle()  # went quiet: back to the normal follow-up
+    eng.wake()
+    assert not eng.listen_long and eng.awake_until - time.time() <= FOLLOW_UP_SECONDS
+    eng.go_idle()
+    assert DEFAULTS["follow_up_seconds"] == 18 and f"You are {NAME}," in prompts()[0] and f"You are {NAME}," in prompts()[1]
     assert WRONG.match("That's wrong") and WRONG.match("no that is not what I asked") and not WRONG.match("what's wrong with my pc")
     assert REMEMBER.match("remember that my projects are in D drive").group(1) == "my projects are in D drive"
     said = []
@@ -3014,6 +3074,15 @@ def selftest(quick=False):
                                " 2  en-us           --/M      English_(America)  gmw/en-US            (en 3)\n") == ["af", "en-us"]
     assert pick_voice("samantha", ["Samantha (Enhanced)", "Samantha"]) == "Samantha" and pick_voice("Damien Black", ["Samantha"]) == ""
     assert pick_voice("eddy", ["Albert", "Eddy (English (US))"]) == "Eddy (English (US))"
+    if sys.platform == "win32":  # the newer Settings > Speech voices are offered too, and SAPI can really use them
+        import win32com.client
+        desktop = [v.GetDescription() for v in win32com.client.Dispatch("SAPI.SpVoice").GetVoices()]
+        voices = _sapi_voices()
+        assert desktop == [n for n, _ in voices][:len(desktop)], voices
+        if len(voices) > len(desktop):
+            sapi = win32com.client.Dispatch("SAPI.SpVoice")
+            sapi.Voice = voices[-1][1]
+            assert sapi.Voice.GetDescription() == voices[-1][0]
     has = lambda *tools: lambda t: f"/usr/bin/{t}" if t in tools else None
     assert tts_command("Hi", "Samantha", "darwin") == (["say", "-v", "Samantha", "-f", "-"], b"Hi")
     assert tts_command("-Hi", "", "linux", has("spd-say", "espeak-ng")) == (["spd-say", "-w", "-N", "jarvis", "--", "-Hi"], None)
@@ -3034,7 +3103,6 @@ def selftest(quick=False):
     print("  apple preset keeps Metal; per-OS packages, prompts, voices; silent-mic detector; beep fades", file=sys.stderr)
 
     print("fallback: a brain that isn't set up is skipped, not the end of the chain", file=sys.stderr)
-    import types
 
     class StubBrain:
         def __init__(self, avail, answer):
@@ -3176,7 +3244,7 @@ def selftest(quick=False):
         ("It is open sir. Would you like more? Wait wait wait.", "It is open, sir. Would you like more?", "Wait wait wait"),
         ("Standing by sir tell me what to do okay stop stop", "Standing by, sir. Tell me what to do.", "okay stop stop"),
         ("stop", "Here is a long story about the weather.", "stop"),  # talking over Jarvis
-        ("Jarvis close Safari and Mail", "You have Notes, Safari and Mail open, sir.", "Jarvis close Safari and Mail"),
+        (f"{NAME} close Safari and Mail", "You have Notes, Safari and Mail open, sir.", f"{NAME} close Safari and Mail"),
         ("yes", "Should I close Notes, sir? Say yes or no.", "yes"),  # a quick answer, not echo of one word
         ("Chrome", "Which browser, Safari or Chrome, sir?", "Chrome"),
         ("close notes", "Notes is open, sir.", "close notes"),

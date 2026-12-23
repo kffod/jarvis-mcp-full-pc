@@ -6,6 +6,12 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ### Added
 - **Webcam vision**: a `camera` tool takes one photo so Claude can see you, the room or something you hold up. Jarvis asks first every time, and the app shows when the camera is on. Works on Windows (DirectShow), macOS (AVFoundation, asks for the Camera permission) and Linux (`/dev/video0`) through ffmpeg; with several cameras, Jarvis lists them and you pick one by number or name, and it keeps using that one until you pick another (`PC_CAMERA` sets the default). The local and API models don't get it, because they can't see images.
+- **Give the assistant your own name**: Settings > Voice has an **Assistant's name** field. The name becomes the wake word ("Hey Friday, ..."), what it calls itself to every brain, its greeting, and the name in the app's header and overlay. Whisper listens for it.
+- **"Listen longer"**: say it (or "keep listening", "give me a minute", "hold on") and Jarvis waits a full minute for your next words, until the conversation goes quiet. It works the same with every brain.
+- **More Windows voices**: the newer voices from Windows Settings > Speech (for example **Ravi** and **Heera**, English (India)) are now offered next to the classic ones.
+
+### Changed
+- **Follow-ups**: Jarvis keeps listening 18 s after a reply by default (was 8 s), and Settings allows up to 60 s.
 
 ## [1.2.0] - 2026-12-20
 
