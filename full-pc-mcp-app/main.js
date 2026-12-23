@@ -15,7 +15,7 @@ const PACKAGED = app.isPackaged;
 // Installers ship the engine and a standalone Python in resources/. The first run copies both into the user folder and
 // runs from there: an AppImage's mount path changes every launch, the macOS app bundle must stay unmodified, and
 // Claude Desktop / Claude Code need a server.py path that stays put.
-const ENGINE_SRC = PACKAGED ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..');
+const ENGINE_SRC = PACKAGED ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'pc-mcp-engine');
 const ENGINE_DIR = PACKAGED ? path.join(USER, 'engine') : ENGINE_SRC;
 const ENGINE = path.join(ENGINE_DIR, 'jarvis_engine.py');
 // packaged only: private Python that Jarvis's packages go into (several GB, so on Windows in Local, not Roaming, AppData)

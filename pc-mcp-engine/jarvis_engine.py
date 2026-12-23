@@ -1,4 +1,4 @@
-"""Jarvis engine: the voice assistant without a window. The Electron app (jarvis-app/) starts it and talks to it
+"""Jarvis engine: the voice assistant without a window. The Electron app (full-pc-mcp-app/) starts it and talks to it
 with JSON lines: events out on stdout, commands in on stdin.
 
 Ears: always-on mic -> Silero VAD -> Whisper. Wake word "Jarvis"; follow-ups for a few seconds after a reply.

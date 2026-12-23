@@ -10,7 +10,7 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 
 ## In scope
 
-- Ways to get destructive actions past the spoken confirmation (`_RISKY`, `_voice_confirm` in `server.py`)
+- Ways to get destructive actions past the spoken confirmation (`_RISKY`, `_voice_confirm` in `pc-mcp-engine/server.py`)
 - Prompt injection that makes Jarvis act on instructions hidden in files, web pages or clipboard content
 - API keys leaking from encrypted storage, logs, config files or process arguments
 - The Electron app: escaping the preload bridge, loading remote content, IPC abuse

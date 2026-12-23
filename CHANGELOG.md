@@ -11,6 +11,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **More Windows voices**: the newer voices from Windows Settings > Speech (for example **Ravi** and **Heera**, English (India)) are now offered next to the classic ones.
 
 ### Changed
+- **Repo layout**: the desktop app moved from `jarvis-app/` to `full-pc-mcp-app/`, and the engine (`server.py`, `jarvis_engine.py`, `requirements.txt`) into `pc-mcp-engine/`. Installed apps are not affected. If you run `server.py` from a clone or an `install.ps1` source install, point your MCP client at `pc-mcp-engine/server.py` (setup's "Add to Claude" does it for you); `install.ps1` removes the old copies when it updates to a release with the new layout.
 - **Follow-ups**: Jarvis keeps listening 18 s after a reply by default (was 8 s), and Settings allows up to 60 s.
 
 ## [1.2.0] - 2026-12-20

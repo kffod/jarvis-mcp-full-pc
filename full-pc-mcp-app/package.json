@@ -45,9 +45,9 @@
       "appimage": "1.0.3"
     },
     "extraResources": [
-      { "from": "../server.py", "to": "engine/server.py" },
-      { "from": "../jarvis_engine.py", "to": "engine/jarvis_engine.py" },
-      { "from": "../requirements.txt", "to": "engine/requirements.txt" },
+      { "from": "../pc-mcp-engine/server.py", "to": "engine/server.py" },
+      { "from": "../pc-mcp-engine/jarvis_engine.py", "to": "engine/jarvis_engine.py" },
+      { "from": "../pc-mcp-engine/requirements.txt", "to": "engine/requirements.txt" },
       { "from": "../python-dist/${os}-${arch}", "to": "python" }
     ],
     "win": {

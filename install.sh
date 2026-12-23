@@ -124,7 +124,8 @@ install_appimage() {
   chmod +x "$dir/.Jarvis.AppImage.new"
   mv -f "$dir/.Jarvis.AppImage.new" "$dir/Jarvis.AppImage"
   APP="$dir/Jarvis.AppImage"
-  if fetch "https://raw.githubusercontent.com/$REPO/$TAG/jarvis-app/icon.png" "$TMP/icon.png" 2>/dev/null; then
+  if fetch "https://raw.githubusercontent.com/$REPO/$TAG/full-pc-mcp-app/icon.png" "$TMP/icon.png" 2>/dev/null ||
+     fetch "https://raw.githubusercontent.com/$REPO/$TAG/jarvis-app/icon.png" "$TMP/icon.png" 2>/dev/null; then  # releases up to 1.2.0
     mv -f "$TMP/icon.png" "$icon"
   fi
   cat > "$HOME/.local/share/applications/jarvis.desktop" <<EOF

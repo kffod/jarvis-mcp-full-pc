@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "pc-mcp-engine"))
 import jarvis_engine as j  # noqa: E402  (its prompts, tool list, reply styles and export)
 import server  # noqa: E402
 

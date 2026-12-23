@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="jarvis-app/icon.png" width="96" alt="Jarvis icon">
+<img src="full-pc-mcp-app/icon.png" width="96" alt="Jarvis icon">
 
 # Jarvis: hands-free AI for your whole computer
 
@@ -179,7 +179,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for Windows, macOS and Linux. On Windows,
 git clone https://github.com/kffod/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
 powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch   # same installer, uses this folder
-cd jarvis-app
+cd full-pc-mcp-app
 npm install       # needs Node.js; only for development
 npm start
 ```
@@ -322,8 +322,8 @@ The generated tasks cover apps, files, windows, keys and many shell commands (co
 | Windows `.exe` | `%LOCALAPPDATA%\Jarvis\runtime\python\python.exe` | `%APPDATA%\Jarvis\engine\server.py` |
 | macOS `.dmg` | `~/Library/Application Support/Jarvis/runtime/python/bin/python3` | `~/Library/Application Support/Jarvis/engine/server.py` |
 | Linux `.deb` / AppImage | `~/.config/Jarvis/runtime/python/bin/python3` | `~/.config/Jarvis/engine/server.py` |
-| `install.ps1` (Windows, from source) | `%LOCALAPPDATA%\Programs\Jarvis-source\.venv\Scripts\python.exe` | `%LOCALAPPDATA%\Programs\Jarvis-source\server.py` |
-| A Git clone | `.venv\Scripts\python.exe` or `.venv/bin/python` | `server.py` in the clone |
+| `install.ps1` (Windows, from source) | `%LOCALAPPDATA%\Programs\Jarvis-source\.venv\Scripts\python.exe` | `%LOCALAPPDATA%\Programs\Jarvis-source\pc-mcp-engine\server.py` |
+| A Git clone | `.venv\Scripts\python.exe` or `.venv/bin/python` | `pc-mcp-engine/server.py` in the clone |
 
 The installed app's paths exist after the setup wizard has run once. Claude Desktop (Settings → Developer → Edit Config):
 
@@ -370,9 +370,9 @@ flowchart LR
 
 | Path | What it is |
 |---|---|
-| [`server.py`](server.py) | MCP server: PC tools, voice confirmation, Whisper loader |
-| [`jarvis_engine.py`](jarvis_engine.py) | The assistant: ears, brains, voice, learning. Runs headless; `--detect`, `--prepare`, `--selftest` modes |
-| [`jarvis-app/`](jarvis-app) | Electron app: setup wizard, main window, learning panel, tray, click-through overlay, global hotkey, installers |
+| [`pc-mcp-engine/server.py`](pc-mcp-engine/server.py) | MCP server: PC tools, voice confirmation, Whisper loader |
+| [`pc-mcp-engine/jarvis_engine.py`](pc-mcp-engine/jarvis_engine.py) | The assistant: ears, brains, voice, learning. Runs headless; `--detect`, `--prepare`, `--selftest` modes |
+| [`full-pc-mcp-app/`](full-pc-mcp-app) | Electron app: setup wizard, main window, learning panel, tray, click-through overlay, global hotkey, installers |
 | [`install.sh`](install.sh) | One-command install of the app on macOS and Linux |
 | [`install.ps1`](install.ps1) | One-command install from source on Windows |
 
@@ -401,7 +401,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 | Local brain greyed out | Ollama isn't running, the model isn't pulled, or the remote address is unreachable |
 | Claude or API greyed out with Local only on | Expected: Local only allows only servers on this computer or your own network. Turn it off in Settings → Brain to use them |
 | A setup step failed | The wizard shows the error and what to do. Fix it, then press the button again |
-| Electron failed to install (`install.ps1`) | Delete `jarvis-app\node_modules` and run the installer again |
+| Electron failed to install (`install.ps1`) | Delete `full-pc-mcp-app\node_modules` and run the installer again |
 | Anything else | Read `engine.log` in Jarvis's folder, then [open an issue](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose) |
 
 ## Security

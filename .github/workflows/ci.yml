@@ -38,10 +38,10 @@ jobs:
           python -m pip install "mcp>=2.3,<3" psutil pillow numpy soundfile requests $extra
 
       - name: Compile
-        run: python -m py_compile server.py jarvis_engine.py
+        run: python -m py_compile pc-mcp-engine/server.py pc-mcp-engine/jarvis_engine.py
 
       - name: Self-test (quick)
-        run: python jarvis_engine.py --selftest --quick --data "$RUNNER_TEMP/jarvis"
+        run: python pc-mcp-engine/jarvis_engine.py --selftest --quick --data "$RUNNER_TEMP/jarvis"
 
       - uses: actions/setup-node@v7
         with:
@@ -49,7 +49,7 @@ jobs:
 
       - name: Check app scripts
         run: |
-          for f in jarvis-app/*.js jarvis-app/scripts/*.js; do
+          for f in full-pc-mcp-app/*.js full-pc-mcp-app/scripts/*.js; do
             [ -e "$f" ] || continue
             node --check "$f"
           done
