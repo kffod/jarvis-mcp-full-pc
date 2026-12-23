@@ -16,6 +16,7 @@ A new look: the orb is now a turning 3D neural network that listens, works and t
 - **Website**: [sophisticated.co.in](https://sophisticated.co.in), published by a GitHub Actions workflow, with the orb animation rendered by `tools/orb-video` (Remotion) from the app's own orb code.
 
 ### Changed
+- **Download names**: the installers are now called `Full-PC-MCP-Setup-1.4.0.exe`, `Full-PC-MCP-1.4.0-mac-arm64.dmg`, `full-pc-mcp_1.4.0_amd64.deb` and so on. The installed app is still **Jarvis**, so updating keeps your settings, lessons and voice profile, and the `.deb` still updates the `jarvis` package. The one-command install finds both the new and the old names, so `--version` still installs older releases.
 - The README screenshots were retaken with the new orb.
 
 ## [1.3.0] - 2026-12-23

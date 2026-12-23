@@ -136,10 +136,10 @@ jobs:
           name: jarvis-${{ matrix.name }}
           if-no-files-found: error
           path: |
-            full-pc-mcp-app/dist/Jarvis-Setup-*.exe
-            full-pc-mcp-app/dist/Jarvis-*.dmg
-            full-pc-mcp-app/dist/Jarvis-*.AppImage
-            full-pc-mcp-app/dist/jarvis_*.deb
+            full-pc-mcp-app/dist/Full-PC-MCP-Setup-*.exe
+            full-pc-mcp-app/dist/Full-PC-MCP-*.dmg
+            full-pc-mcp-app/dist/Full-PC-MCP-*.AppImage
+            full-pc-mcp-app/dist/full-pc-mcp_*.deb
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -160,11 +160,11 @@ jobs:
         working-directory: out
         run: |
           ver="${GITHUB_REF_NAME#v}"
-          for f in "Jarvis-Setup-$ver.exe" "Jarvis-$ver-mac-arm64.dmg" "Jarvis-$ver-linux-x86_64.AppImage" \
-                   "Jarvis-$ver-linux-arm64.AppImage" "jarvis_${ver}_amd64.deb" "jarvis_${ver}_arm64.deb"; do
+          for f in "Full-PC-MCP-Setup-$ver.exe" "Full-PC-MCP-$ver-mac-arm64.dmg" "Full-PC-MCP-$ver-linux-x86_64.AppImage" \
+                   "Full-PC-MCP-$ver-linux-arm64.AppImage" "full-pc-mcp_${ver}_amd64.deb" "full-pc-mcp_${ver}_arm64.deb"; do
             test -f "$f" || { echo "::error::Missing installer $f"; ls -la; exit 1; }
           done
-          sha256sum Jarvis-* jarvis_* > SHA256SUMS.txt
+          sha256sum Full-PC-MCP-* full-pc-mcp_* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Release notes from CHANGELOG.md
@@ -180,10 +180,12 @@ jobs:
 
           | Computer | Installer |
           |---|---|
-          | Windows 10/11, 64-bit | [Jarvis-Setup-$ver.exe]($dl/Jarvis-Setup-$ver.exe) |
-          | Mac with Apple Silicon (M1 or newer), macOS 14+ | [Jarvis-$ver-mac-arm64.dmg]($dl/Jarvis-$ver-mac-arm64.dmg) |
-          | Linux x64 | [jarvis_${ver}_amd64.deb]($dl/jarvis_${ver}_amd64.deb) (Ubuntu, Debian) or [Jarvis-$ver-linux-x86_64.AppImage]($dl/Jarvis-$ver-linux-x86_64.AppImage) |
-          | Linux arm64 (DGX Spark and others) | [jarvis_${ver}_arm64.deb]($dl/jarvis_${ver}_arm64.deb) or [Jarvis-$ver-linux-arm64.AppImage]($dl/Jarvis-$ver-linux-arm64.AppImage) |
+          | Windows 10/11, 64-bit | [Full-PC-MCP-Setup-$ver.exe]($dl/Full-PC-MCP-Setup-$ver.exe) |
+          | Mac with Apple Silicon (M1 or newer), macOS 14+ | [Full-PC-MCP-$ver-mac-arm64.dmg]($dl/Full-PC-MCP-$ver-mac-arm64.dmg) |
+          | Linux x64 | [full-pc-mcp_${ver}_amd64.deb]($dl/full-pc-mcp_${ver}_amd64.deb) (Ubuntu, Debian) or [Full-PC-MCP-$ver-linux-x86_64.AppImage]($dl/Full-PC-MCP-$ver-linux-x86_64.AppImage) |
+          | Linux arm64 (DGX Spark and others) | [full-pc-mcp_${ver}_arm64.deb]($dl/full-pc-mcp_${ver}_arm64.deb) or [Full-PC-MCP-$ver-linux-arm64.AppImage]($dl/Full-PC-MCP-$ver-linux-arm64.AppImage) |
+
+          The app installs as **Jarvis**, its default name and wake word; you can rename it in Settings.
 
           The installers are not signed. Windows: on "Windows protected your PC" click **More info**, then **Run anyway**.
           macOS: the one-command install below avoids the warning; with the .dmg see [First start](https://github.com/$GITHUB_REPOSITORY#first-start).

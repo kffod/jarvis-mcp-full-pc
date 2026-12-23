@@ -66,9 +66,9 @@ Each OS builds its own installer: Windows the `.exe`, a Mac the `.dmg`, Linux th
 cd full-pc-mcp-app
 npm ci
 npm run fetch-python   # downloads the standalone Python for this OS and CPU, checks its SHA-256, unpacks it to ../python-dist/
-npm run dist:win       # on Windows: dist/Jarvis-Setup-<version>.exe
-npm run dist:mac       # on a Mac:   dist/Jarvis-<version>-mac-arm64.dmg
-npm run dist:linux     # on Linux:   dist/Jarvis-<version>-linux-<arch>.AppImage and dist/jarvis_<version>_<arch>.deb
+npm run dist:win       # on Windows: dist/Full-PC-MCP-Setup-<version>.exe
+npm run dist:mac       # on a Mac:   dist/Full-PC-MCP-<version>-mac-arm64.dmg
+npm run dist:linux     # on Linux:   dist/Full-PC-MCP-<version>-linux-<arch>.AppImage and dist/full-pc-mcp_<version>_<arch>.deb
 ```
 
 `python-dist/` and `dist/` are not committed.

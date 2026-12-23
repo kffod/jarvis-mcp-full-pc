@@ -56,3 +56,43 @@ test('every app script parses', () => {
     .concat(fs.readdirSync(path.join(APP, 'scripts')).filter(f => f.endsWith('.js')).map(f => path.join('scripts', f)));
   for (const f of files) execFileSync(process.execPath, ['--check', path.join(APP, f)]);
 });
+
+// The files electron-builder makes, for a version, as named in package.json.
+function artifacts(ver) {
+  const b = pkg.build, fill = (t, arch, ext) => t.replace('${version}', ver).replace('${arch}', arch).replace('${ext}', ext);
+  return [fill(b.nsis.artifactName, 'x64', 'exe'), fill(b.dmg.artifactName, 'arm64', 'dmg'),
+    fill(b.appImage.artifactName, 'x86_64', 'AppImage'), fill(b.appImage.artifactName, 'arm64', 'AppImage'),
+    fill(b.deb.artifactName, 'amd64', 'deb'), fill(b.deb.artifactName, 'arm64', 'deb')];
+}
+
+test('installers are named Full PC MCP; the installed app stays Jarvis', () => {
+  for (const name of artifacts('9.9.9')) assert.match(name, /^(Full-PC-MCP-|full-pc-mcp_)/, name);
+  assert.equal(pkg.build.productName, 'Jarvis');
+  assert.equal(pkg.name, 'jarvis'); // the .deb package name: apt updates the installed jarvis package
+});
+
+test('the release workflow and install.sh look for the files the build makes', () => {
+  const wf = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'installers.yml'), 'utf8');
+  const sh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+  for (const name of artifacts('$ver')) {
+    const wfName = name.replace(/_\$ver_/, '_${ver}_');
+    assert.ok(wf.includes(`"${wfName}"`), `installers.yml checks ${wfName}`);
+    assert.ok(wf.includes(`(\$dl/${wfName})`), `release notes link ${wfName}`);
+  }
+  for (const name of ['Full-PC-MCP-$VER-mac-arm64.dmg', 'full-pc-mcp_${VER}_$1.deb', 'Full-PC-MCP-$VER-linux-$1.AppImage'])
+    assert.ok(sh.includes(`"${name}"`), `install.sh asks for ${name}`);
+});
+
+test('install.sh picks the new name on new releases and the old one on old releases', { skip: process.platform === 'win32' && 'runs on the Linux and macOS jobs' }, () => {
+  const sh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+  const fn = sh.match(/^asset\(\) \{[\s\S]*?^\}/m)[0];
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'asset-'));
+  const pick = sums => {
+    fs.writeFileSync(path.join(tmp, 'SHA256SUMS.txt'), sums);
+    const script = `TMP="$1"; fetch() { return 1; }\n${fn}\nasset "Full-PC-MCP-1.4.0-mac-arm64.dmg" "Jarvis-1.4.0-mac-arm64.dmg"`;
+    return execFileSync('bash', ['-c', script, 'bash', tmp.replace(/\\/g, '/')], { encoding: 'utf8' });
+  };
+  assert.equal(pick('abc  Full-PC-MCP-1.4.0-mac-arm64.dmg\n'), 'Full-PC-MCP-1.4.0-mac-arm64.dmg');
+  assert.equal(pick('abc  Jarvis-1.4.0-mac-arm64.dmg\n'), 'Jarvis-1.4.0-mac-arm64.dmg');
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

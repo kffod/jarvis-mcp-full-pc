@@ -82,13 +82,13 @@ $root = $PSScriptRoot
 if (-not $root -or -not ((Test-Path (Join-Path $root 'pc-mcp-engine\jarvis_engine.py')) -or (Test-Path (Join-Path $root 'jarvis_engine.py')))) {
   if (-not $InstallDir) {
     # 1.0.x put the source in Programs\Jarvis: keep updating it there. New installs use their own folder, because
-    # the Jarvis-Setup.exe app installs to Programs\Jarvis and its uninstaller deletes that whole folder.
+    # the app from the Windows installer (Full-PC-MCP-Setup-<version>.exe) installs to Programs\Jarvis and its uninstaller deletes that whole folder.
     $old = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis'
     $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis-source'
     if (((Test-Path (Join-Path $old 'jarvis_engine.py')) -or (Test-Path (Join-Path $old 'pc-mcp-engine\jarvis_engine.py'))) -and -not (Test-Path (Join-Path $old 'Uninstall Jarvis.exe'))) { $InstallDir = $old }
   }
   if (Test-Path (Join-Path $InstallDir 'Uninstall Jarvis.exe')) {
-    throw "$InstallDir holds the Jarvis app from Jarvis-Setup.exe. Pick another folder with -InstallDir."
+    throw "$InstallDir holds the Jarvis app from the Windows installer. Pick another folder with -InstallDir."
   }
   Step "Downloading Jarvis to $InstallDir"
   $ref = 'refs/heads/main'

@@ -27,12 +27,12 @@ Get the installer for your computer from the **[latest release](https://github.c
 
 | Computer | File | Tested by hand |
 |---|---|---|
-| Windows 10 or 11, 64-bit | `Jarvis-Setup-<version>.exe` | ✅ Yes |
-| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Jarvis-<version>-mac-arm64.dmg` | ⚠️ Not yet |
-| Linux x64: Ubuntu, Debian and others with apt | `jarvis_<version>_amd64.deb` | ⚠️ Not yet |
-| Linux x64: any distribution | `Jarvis-<version>-linux-x86_64.AppImage` | ⚠️ Not yet |
-| Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `jarvis_<version>_arm64.deb` | ⚠️ Not yet |
-| Linux arm64: any distribution | `Jarvis-<version>-linux-arm64.AppImage` | ⚠️ Not yet |
+| Windows 10 or 11, 64-bit | `Full-PC-MCP-Setup-<version>.exe` | ✅ Yes |
+| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Full-PC-MCP-<version>-mac-arm64.dmg` | ⚠️ Not yet |
+| Linux x64: Ubuntu, Debian and others with apt | `full-pc-mcp_<version>_amd64.deb` | ⚠️ Not yet |
+| Linux x64: any distribution | `Full-PC-MCP-<version>-linux-x86_64.AppImage` | ⚠️ Not yet |
+| Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `full-pc-mcp_<version>_arm64.deb` | ⚠️ Not yet |
+| Linux arm64: any distribution | `Full-PC-MCP-<version>-linux-arm64.AppImage` | ⚠️ Not yet |
 
 > **⚠️ Note: not tested on Mac or Linux yet.** Full PC MCP is developed and tested by hand on Windows. The macOS and Linux versions are built and checked automatically (the self-test and an install from each installer run on GitHub's Mac and Linux machines), and the Linux engine was tried under WSL on Windows, but nobody has used them on a real Mac or Linux PC yet. Expect rough edges there, and please [report what you find](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose).
 
@@ -73,7 +73,7 @@ This one doesn't use the `.exe`. It downloads the source to `%LOCALAPPDATA%\Prog
 The installers are not signed yet, so your system warns you the first time.
 
 - **Windows**: "Windows protected your PC" appears. Click **More info**, then **Run anyway**. Full PC MCP installs for your user only (no administrator needed) in `%LOCALAPPDATA%\Programs\Jarvis`. If Smart App Control is turned on, Windows blocks unsigned apps and has no exception for one app; use the PowerShell command above instead.
-- **macOS**: the one-command install needs nothing more. With the `.dmg`: drag **Full PC MCP** to **Applications** and open it. When macOS says it can't verify Full PC MCP, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to Full PC MCP (on macOS 14 you can instead right-click Full PC MCP and choose **Open**). Or run this once in Terminal:
+- **macOS**: the one-command install needs nothing more. With the `.dmg`: drag **Jarvis** to **Applications** and open it. When macOS says it can't verify Jarvis, click **Done**, then open **System Settings → Privacy & Security** and click **Open Anyway** next to Jarvis (on macOS 14 you can instead right-click Jarvis and choose **Open**). Or run this once in Terminal:
 
   ```bash
   xattr -dr com.apple.quarantine /Applications/Jarvis.app

@@ -57,7 +57,7 @@
       "icon": "icon.ico"
     },
     "nsis": {
-      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "artifactName": "Full-PC-MCP-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,
@@ -92,7 +92,7 @@
       }
     },
     "dmg": {
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "artifactName": "Full-PC-MCP-${version}-mac-${arch}.${ext}",
       "writeUpdateInfo": false
     },
     "linux": {
@@ -104,10 +104,10 @@
       "maintainer": "kffod <kffod@users.noreply.github.com>"
     },
     "appImage": {
-      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+      "artifactName": "Full-PC-MCP-${version}-linux-${arch}.${ext}"
     },
     "deb": {
-      "artifactName": "${name}_${version}_${arch}.${ext}",
+      "artifactName": "full-pc-mcp_${version}_${arch}.${ext}",
       "depends": [
         "libgtk-3-0",
         "libnotify4",
