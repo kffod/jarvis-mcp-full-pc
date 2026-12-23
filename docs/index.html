@@ -16,16 +16,13 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#070b12">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%235ee0ff'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#070b12;--panel:#0e1623;--line:#1d2a3a;--ink:#e8eef6;--soft:#c3d0de;--mute:#8fa3b8;--cyan:#5ee0ff;--warn:#ffcf6b;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:72px}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Space Grotesk",Inter,system-ui,sans-serif;line-height:1.08;margin:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,Ubuntu,Cantarell,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:700;line-height:1.1;letter-spacing:-.015em;margin:0}
 h1{font-size:clamp(40px,6vw,68px);letter-spacing:-.01em}
 h2{font-size:clamp(28px,3.6vw,40px);margin-bottom:12px}
 h3{font-size:20px;margin-bottom:6px}
@@ -42,7 +39,7 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 /* top bar */
 .top{position:sticky;top:0;z-index:5;background:rgba(7,11,18,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;gap:20px;min-height:64px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;font:700 18px "Space Grotesk",Inter,sans-serif;color:var(--ink);text-decoration:none;margin-right:auto}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--ink);text-decoration:none;margin-right:auto}
 .brand i{width:12px;height:12px;border-radius:50%;background:var(--cyan)}
 .top nav{display:flex;gap:18px;flex-wrap:wrap}
 .top nav a{color:var(--soft);text-decoration:none;font-size:15px;padding:8px 0}
@@ -86,13 +83,13 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 /* download */
 .plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:26px}
 .plat{background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:8px}
-.plat .tag{align-self:flex-start;font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;background:#10324a;color:var(--cyan)}
+.plat .tag{align-self:flex-start;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;background:#10324a;color:var(--cyan)}
 .plat .tag.untested{background:#3a2e10;color:var(--warn)}
-.plat ul{margin:0;padding-left:18px;color:var(--soft);font-size:15px}
-.note{border-left:3px solid var(--warn);background:#17140b;padding:14px 18px;border-radius:0 12px 12px 0;margin-top:22px;color:#f1e3bd}
+.plat ul{margin:0 0 8px;padding-left:18px;color:var(--soft);font-size:15px}
+.note{border:1px solid #5a4a1c;background:#17140b;padding:16px 20px;border-radius:12px;margin-top:22px;color:#f1e3bd}
 .cmd{display:flex;gap:8px;align-items:stretch;margin-top:12px}
 .cmd pre{flex:1;background:#0a1119;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0;overflow-x:auto;white-space:pre}
-.cmd button{flex:none;min-height:44px;padding:0 14px;border-radius:9px;border:1px solid #2b4257;background:#122031;color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}
+.cmd button{flex:none;min-height:44px;padding:0 14px;border-radius:9px;border:1px solid #2b4257;background:#122031;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
 
 /* footer */
@@ -243,7 +240,7 @@ footer a{color:var(--soft)}
   document.getElementById("features-grid").innerHTML = features.map(([a, b]) => `<div class="card"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
   document.getElementById("plats").innerHTML = plats.map(([n, t, cls, items]) =>
     `<div class="plat"><span class="tag ${cls}">${esc(t)}</span><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
-    `<a class="btn main" style="margin-top:8px" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
+    `<a class="btn main" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
   document.addEventListener("click", async e => {
     const b = e.target.closest("button[data-copy]");
     if (!b) return;
