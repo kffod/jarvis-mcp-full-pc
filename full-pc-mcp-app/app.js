@@ -6,7 +6,7 @@ const THUMB_UP = '<svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0
 const THUMB_DOWN = '<svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 0 1-2.6-1.9L11 15H5.4a2 2 0 0 1-2-2.3l1.3-7a2 2 0 0 1 2-1.7H17"/></svg>';
 const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not', failed: 'no answer', fallback: 'the other brain had to step in', interrupted: 'interrupted', rephrased: 'you asked again' };
 
-let current = null;            // the Jarvis bubble being written: { id, el, text, chips }
+let current = null;            // the Full PC MCP bubble being written: { id, el, text, chips }
 let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
 
 // ---------- status & orb ----------

@@ -1,4 +1,4 @@
-"""Training data for Jarvis's local model.
+"""Training data for Full PC MCP's local model.
 
 Generated tasks for Windows, macOS and Linux (the right tool with the right arguments, then a short spoken reply), in
 every reply style, plus your own conversations from the Learning panel's export. Writes train.jsonl and eval.jsonl:
@@ -6,8 +6,8 @@ chat messages with tool calls (the format the export uses, which Ollama, TRL and
 model is given. Eval uses phrasings and targets training never sees, so it measures what the model learned, not
 what it memorized.
 
-    python training/make_data.py                      # your conversations from the installed Jarvis, if any
-    python training/make_data.py --real-data <dir>    # a Jarvis data folder (holds interactions.jsonl)
+    python training/make_data.py                      # your conversations from the installed Full PC MCP, if any
+    python training/make_data.py --real-data <dir>    # a Full PC MCP data folder (holds interactions.jsonl)
 """
 import argparse
 import json

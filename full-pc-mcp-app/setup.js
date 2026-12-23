@@ -1,6 +1,6 @@
-// Setup wizard: detects the hardware, installs the system parts and Python packages Jarvis needs, offers presets,
+// Setup wizard: detects the hardware, installs the system parts and Python packages Full PC MCP needs, offers presets,
 // lets the user pick GPU / models / memory limits / Claude access, then sets up everything the choices need.
-// Writes config.json in the Jarvis user folder (API keys are stored separately, encrypted).
+// Writes config.json in the Full PC MCP user folder (API keys are stored separately, encrypted).
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const opt = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;

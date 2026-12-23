@@ -1,7 +1,7 @@
-"""Jarvis engine: the voice assistant without a window. The Electron app (full-pc-mcp-app/) starts it and talks to it
+"""Full PC MCP engine: the voice assistant without a window. The Electron app (full-pc-mcp-app/) starts it and talks to it
 with JSON lines: events out on stdout, commands in on stdin.
 
-Ears: always-on mic -> Silero VAD -> Whisper. Wake word "Jarvis"; follow-ups for a few seconds after a reply.
+Ears: always-on mic -> Silero VAD -> Whisper. Wake word "Jarvis" by default (the name set in Settings); follow-ups for a few seconds after a reply.
 Brains: "claude" (one long-running `claude` CLI process: subscription, or API key via ANTHROPIC_API_KEY)
         "local"  (Ollama, same tools called in-process). If one fails, the other takes over.
 Voice: XTTS-v2 (neural, GPU) or the system voice (no GPU: Windows SAPI, macOS say, Linux spd-say), sentence by sentence
@@ -68,7 +68,7 @@ DEFAULTS = {
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
     "voice": "Damien Black", "mic": "", "follow_up_seconds": 18,  # "listen longer" makes it a minute, until it goes quiet
     "name": "Jarvis",  # the assistant's name: its wake word, and what it calls itself
-    "address_as": "sir",  # Jarvis ends its replies with this ("Done, sir."); "" for nothing  # mic "": first microphone found
+    "address_as": "sir",  # Full PC MCP ends its replies with this ("Done, sir."); "" for nothing  # mic "": first microphone found
     "read_mood": True,  # learn how the user normally sounds and fit the reply style to the moment (profile.json)
 }
 CONFIG_PATH = Path(_arg("--config", os.environ.get("JARVIS_CONFIG", HERE / "config.json")))
@@ -114,7 +114,7 @@ OWN_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "10.0.0.0/8", "172.
 
 
 def on_own_network(url: str) -> bool:
-    """This computer or the user's own network (LAN, VPN, .local names): what "local only" lets Jarvis talk to.
+    """This computer or the user's own network (LAN, VPN, .local names): what "local only" lets Full PC MCP talk to.
     Read the way the HTTP client and the OS will read it, so a disguised internet address doesn't pass."""
     import socket
     url = str(url or "").strip()
@@ -501,7 +501,7 @@ _PING_TOOL = {"type": "function", "function": {"name": "ping", "description": "C
 
 
 def probe_brain(kind: str, url: str, model: str, key: str = "") -> dict:
-    """The setup wizard's Test button: can this server and model answer, and can they call tools (which is how Jarvis
+    """The setup wizard's Test button: can this server and model answer, and can they call tools (which is how Full PC MCP
     controls the computer)? {"ok", "tools": True / False / None (unknown), "text"} with a plain-English verdict."""
     url = (url or "").rstrip("/")
     if not url or not model:
@@ -605,7 +605,7 @@ NAME = NAME if len(re.sub(r"\W", "", NAME)) >= 2 else "Jarvis"  # a name Whisper
 
 
 def wake_pattern(name: str) -> re.Pattern:
-    """The wake word: the name at the start ("Hey Friday, ..."). For Jarvis also the ways Whisper mishears it."""
+    """The wake word: the name at the start ("Hey Friday, ..."). For the name Jarvis also the ways Whisper mishears it."""
     words = (r"jarvis|jervis|jarvas|javis|jarvi|jarbis|jarves|travis" if name.lower() == "jarvis"
              else r"\W+".join(map(re.escape, name.split())))
     return re.compile(rf"^\W*(?:(?:hey|hi|ok|okay|yo)\W+)?(?:{words})\b\W*", re.I)
@@ -677,7 +677,7 @@ CLAUDE_PROMPT, LOCAL_PROMPT = prompts()
 # The local model gets the same tools minus voice (the engine speaks) and the ones that need eyes (screenshot, mouse)
 LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools())
                if t.name not in ("speak", "ask_user", "screenshot", "mouse_move", "mouse_click", "mouse_scroll", "mouse_drag", "camera")}
-server.REMINDER_DIR, server.ENGINE_FIRES = DATA_DIR / "reminders", True  # Jarvis says them (_watch), in every brain
+server.REMINDER_DIR, server.ENGINE_FIRES = DATA_DIR / "reminders", True  # Full PC MCP says them (_watch), in every brain
 CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
 CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
 
@@ -743,11 +743,11 @@ class SentenceStream:
 
 
 # ---------------- own-voice echo ----------------
-# With speakers instead of a headset the mic also hears Jarvis. Whisper writes that echo down a little wrong
+# With speakers instead of a headset the mic also hears Full PC MCP. Whisper writes that echo down a little wrong
 # ("Online, served." for "online, sir"), and it can come mixed with the user's own words.
 
 GREETING = f"{NAME} online."  # it says its own wake word: one more reason to filter the echo
-ECHO_TAIL = 0.6  # speakers (Bluetooth most of all) lag the voice: speech starting this soon after Jarvis stopped is echo
+ECHO_TAIL = 0.6  # speakers (Bluetooth most of all) lag the voice: speech starting this soon after Full PC MCP stopped is echo
 _ECHO_WORD = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*")
 
 
@@ -757,10 +757,10 @@ def _echo_words(text: str) -> list:
 
 
 def strip_echo(heard: str, said: list, overlapped: bool) -> str:
-    """The user's own words in ``heard``; "" when it is only Jarvis's voice coming back through the mic.
-    said: the sentences Jarvis spoke around then. overlapped: the speech began while Jarvis was talking, so the echoed
+    """The user's own words in ``heard``; "" when it is only Full PC MCP's voice coming back through the mic.
+    said: the sentences Full PC MCP spoke around then. overlapped: the speech began while Full PC MCP was talking, so the echoed
     words are cut out and the rest is kept ("Open Chrome. Done, sir." -> "Open Chrome"). Otherwise the user spoke
-    after Jarvis had finished, and only a near-copy of one of its sentences is dropped."""
+    after Full PC MCP had finished, and only a near-copy of one of its sentences is dropped."""
     words = _echo_words(heard)
     heard_w = [w for w, _, _ in words]
     if not heard_w or not said:
@@ -772,9 +772,9 @@ def strip_echo(heard: str, said: list, overlapped: bool) -> str:
                 return ""
         return heard
     if WAKE.match(heard) and not any(WAKE.match(sentence) for sentence in said):
-        return heard  # the user calling Jarvis over its voice: its sentences don't start with its name (bar the greeting)
+        return heard  # the user calling Full PC MCP over its voice: its sentences don't start with its name (bar the greeting)
     if len(heard_w) <= 2:  # a word or two ("yes", "Chrome"): never echo for one word picked out of a longer sentence
-        # ("Say yes or no.", "Safari or Chrome, sir?"), only as a whole short sentence or two words in Jarvis's order
+        # ("Say yes or no.", "Safari or Chrome, sir?"), only as a whole short sentence or two words in Full PC MCP's order
         h = " ".join(heard_w)
         sents = [[w for w, _, _ in _echo_words(x)] for y in said for x in re.split(r"(?<=[.!?])\s+", y)]
         def near(a):
@@ -792,18 +792,18 @@ def strip_echo(heard: str, said: list, overlapped: bool) -> str:
     vocab = set(spoken)
     # a near spelling counts as the same word: Whisper mishears the echo ("assists" for "assist")
     mapped = [w if w in vocab or len(w) < 4 else (difflib.get_close_matches(w, vocab, 1, 0.8) or [w])[0] for w in heard_w]
-    # line the heard words up with what Jarvis said; "insert" = spoken words the mic didn't catch
+    # line the heard words up with what Full PC MCP said; "insert" = spoken words the mic didn't catch
     ops = [op for op in difflib.SequenceMatcher(None, mapped, spoken, autojunk=False).get_opcodes() if op[0] != "insert"]
-    # a run of 2+ words in Jarvis's order is echo; one shared word in a longer sentence could be chance
+    # a run of 2+ words in Full PC MCP's order is echo; one shared word in a longer sentence could be chance
     echo = [tag == "equal" and i2 - i1 >= 2 for tag, i1, i2, _, _ in ops]
     grew = True
-    while grew:  # 1-2 words next to echo, standing where Jarvis said other words, are echo misheard ("could" / "can")
+    while grew:  # 1-2 words next to echo, standing where Full PC MCP said other words, are echo misheard ("could" / "can")
         grew = False
         for k, (tag, i1, i2, _, _) in enumerate(ops):
             seg = " ".join(heard_w[i1:i2])
             if echo[k] or tag == "delete" or i2 - i1 > 2 or STOP.search(seg) or WAKE.match(seg) \
                     or server.parse_yes_no(seg) is not None:
-                continue  # "delete": words Jarvis never said, the user's own; stop / Jarvis / yes / no stay the user's
+                continue  # "delete": words Full PC MCP never said, the user's own; stop / its name / yes / no stay the user's
             if (k and echo[k - 1]) or (k + 1 < len(ops) and echo[k + 1]):
                 echo[k] = grew = True
     covered = [False] * len(mapped)
@@ -811,7 +811,7 @@ def strip_echo(heard: str, said: list, overlapped: bool) -> str:
         if is_echo:
             covered[i1:i2] = [True] * (i2 - i1)
     if sum(covered) < 0.5 * len(mapped):
-        return heard  # mostly the user, talking over Jarvis
+        return heard  # mostly the user, talking over Full PC MCP
     runs, start = [], None
     for i, c in enumerate(covered + [True]):
         if not c and start is None:
@@ -927,7 +927,7 @@ class Memory:
         sft, prefs, fails = [], [], []
         prev, greeting = None, with_address(GREETING)
         for t in sorted(self.turns.values(), key=lambda t: t.get("ts", 0)):
-            # logged before the echo guard: a request that repeats Jarvis's previous reply is its own voice, not a user
+            # logged before the echo guard: a request that repeats Full PC MCP's previous reply is its own voice, not a user
             said = [greeting] + ([prev["reply"]] if prev and t.get("ts", 0) - prev.get("ts", 0) < 30 else [])
             said = [y for y in said if y]
             said += [x for y in said for x in re.split(r"(?<=[.!?])\s+", y)]
@@ -1946,7 +1946,7 @@ class Engine:
                 self.speaker = SystemVoice(on_play)
             self.listener = Listener(self)
             self.listener.start()
-            server.confirm_hook = self.confirm  # tools run in-process (local / API brains) ask through Jarvis too
+            server.confirm_hook = self.confirm  # tools run in-process (local / API brains) ask through Full PC MCP too
             CONFIRM_DIR.mkdir(parents=True, exist_ok=True)
             for f in CONFIRM_DIR.iterdir():  # questions left over from a previous run
                 f.unlink(missing_ok=True)
@@ -2004,7 +2004,7 @@ class Engine:
                     emit("brain", brain=self.brain, available=av)
 
     def fire_reminders(self):
-        """Say the reminders that are due (the reminder tool only stores them). Ones missed while Jarvis was off say
+        """Say the reminders that are due (the reminder tool only stores them). Ones missed while Full PC MCP was off say
         when they were due."""
         try:
             due = server.take_due()
@@ -2064,7 +2064,7 @@ class Engine:
         return True
 
     def tool_voice_status(self, kind, text):
-        """Spoken yes/no checks inside risky tools: show them in the app like Jarvis's own states."""
+        """Spoken yes/no checks inside risky tools: show them in the app like Full PC MCP's own states."""
         if kind == "speaking":
             self.status("speaking", text)
         elif kind == "listening":
@@ -2086,9 +2086,9 @@ class Engine:
             if own != text:
                 log.info("own voice: %r -> %r", text, own)
                 if not own:
-                    continue  # only Jarvis's echo: never answer itself
+                    continue  # only Full PC MCP's echo: never answer itself
                 text = own
-                audio = None  # Jarvis's voice is mixed in: not the user's to measure
+                audio = None  # Full PC MCP's voice is mixed in: not the user's to measure
             if self.hear_answer(text, started):
                 continue
             wake = WAKE.match(text)
@@ -2110,11 +2110,11 @@ class Engine:
             self.run(command, audio)
 
     def without_echo(self, text: str, started: float, seconds: float) -> str:
-        """The user's words in what the mic heard, with Jarvis's own voice (from the speakers) taken out."""
+        """The user's words in what the mic heard, with Full PC MCP's own voice (from the speakers) taken out."""
         said = list(self.speaker.said) if self.speaker else []
         ended = started + seconds
         overlapped = any(s <= ended and started <= e + ECHO_TAIL for _, s, e in said)
-        if overlapped:  # began, or ran on, while Jarvis was talking
+        if overlapped:  # began, or ran on, while Full PC MCP was talking
             return strip_echo(text, [t for t, s, e in said if s <= ended and started <= e + ECHO_TAIL], True)
         return strip_echo(text, [t for t, s, e in said if e >= started - 8], False)
 
@@ -2154,7 +2154,7 @@ class Engine:
             self.speaker.say(with_address("Thanks, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
-        if LISTEN_LONGER.match(text):  # Jarvis's own command, so it works the same with every brain
+        if LISTEN_LONGER.match(text):  # Full PC MCP's own command, so it works the same with every brain
             self.listen_long = True
             emit("transcript", id=uuid.uuid4().hex[:12], text=text)
             self.speaker.say(with_address("Okay, I'm listening. Take your time."))
@@ -3234,7 +3234,7 @@ def selftest(quick=False):
     print("  'Done.' -> 'Done, sir.', said once per reply, off when blank", file=sys.stderr)
 
     print("echo: Jarvis never answers its own voice coming back through the mic", file=sys.stderr)
-    for heard, said, own in [  # heard while Jarvis was talking (speakers, no headset)
+    for heard, said, own in [  # heard while Full PC MCP was talking (speakers, no headset)
         ("online sir", "Jarvis online, sir.", ""),  # its greeting, wake word and all
         ("Sorry, I couldn't get an answer so...", "Sorry, I couldn't get an answer, sir.", ""),
         ("Online, served.", "Online and ready, sir.", ""),  # misheard echo
@@ -3243,7 +3243,7 @@ def selftest(quick=False):
         ("Open Notes. Done sir", "Done, sir.", "Open Notes"),  # the user's words before the echo are kept
         ("It is open sir. Would you like more? Wait wait wait.", "It is open, sir. Would you like more?", "Wait wait wait"),
         ("Standing by sir tell me what to do okay stop stop", "Standing by, sir. Tell me what to do.", "okay stop stop"),
-        ("stop", "Here is a long story about the weather.", "stop"),  # talking over Jarvis
+        ("stop", "Here is a long story about the weather.", "stop"),  # talking over Full PC MCP
         (f"{NAME} close Safari and Mail", "You have Notes, Safari and Mail open, sir.", f"{NAME} close Safari and Mail"),
         ("yes", "Should I close Notes, sir? Say yes or no.", "yes"),  # a quick answer, not echo of one word
         ("Chrome", "Which browser, Safari or Chrome, sir?", "Chrome"),
@@ -3252,7 +3252,7 @@ def selftest(quick=False):
         ("Open Safari please", "The weather today is sunny and warm, sir.", "Open Safari please"),
     ]:
         assert strip_echo(heard, [said], True) == own, (heard, strip_echo(heard, [said], True))
-    for heard, said, own in [  # said after Jarvis had finished: only a near-copy is dropped
+    for heard, said, own in [  # said after Full PC MCP had finished: only a near-copy is dropped
         ("Yes, open the App Store", "Would you like me to open the App Store for you?", "Yes, open the App Store"),
         ("yes", "Should I close Notes, sir? Say yes or no.", "yes"),
         ("Standing by, sir.", "Standing by, sir.", ""),

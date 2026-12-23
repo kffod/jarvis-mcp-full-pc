@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Installs the Jarvis desktop app on a Mac with Apple Silicon or on Linux (x64 or arm64), from the latest release.
+# Installs the Full PC MCP desktop app on a Mac with Apple Silicon or on Linux (x64 or arm64), from the latest release.
 # Paste into a terminal:
 #
 #     curl -fsSL https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.sh | bash
 #     wget -qO- https://raw.githubusercontent.com/kffod/jarvis-mcp-full-pc/main/install.sh | bash     (no curl)
 #
-# Options (after "bash -s --" when piped):  --no-launch   don't start Jarvis at the end
+# Options (after "bash -s --" when piped):  --no-launch   don't start Full PC MCP at the end
 #                                            --version v1.1.0   install that release instead of the latest
 # The app's setup wizard then installs everything else (Python packages, models, Ollama, Claude Code).
 set -euo pipefail
@@ -119,7 +119,7 @@ install_appimage() {
   local name="Jarvis-$VER-linux-$1.AppImage" dir="$HOME/Applications" icon="$HOME/.local/share/icons/jarvis.png"
   download "$name"
   mkdir -p "$dir" "$HOME/.local/share/applications" "$(dirname "$icon")"
-  # copy next to the target, then rename: replaces the file even while an older Jarvis is running from it
+  # copy next to the target, then rename: replaces the file even while an older Full PC MCP is running from it
   cp "$TMP/$name" "$dir/.Jarvis.AppImage.new"
   chmod +x "$dir/.Jarvis.AppImage.new"
   mv -f "$dir/.Jarvis.AppImage.new" "$dir/Jarvis.AppImage"

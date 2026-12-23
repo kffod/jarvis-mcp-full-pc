@@ -19,7 +19,7 @@ param(
   [switch]$Cpu,        # install CPU PyTorch even if an NVIDIA GPU is present
   [switch]$WithOllama, # install Ollama (local models on this PC)
   [switch]$NoLaunch,   # don't start the app at the end
-  [string]$InstallDir = '' # where to put Jarvis when run from the web (default: %LOCALAPPDATA%\Programs\Jarvis-source)
+  [string]$InstallDir = '' # where to put Full PC MCP when run from the web (default: %LOCALAPPDATA%\Programs\Jarvis-source)
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar makes downloads in Windows PowerShell 5.1 many times slower
@@ -77,7 +77,7 @@ function FindPython {
 }
 function HaveVcRuntime { (Test-Path "$env:WINDIR\System32\msvcp140.dll") -and (Test-Path "$env:WINDIR\System32\vcruntime140_1.dll") }
 
-# ---------- get Jarvis itself ----------
+# ---------- get Full PC MCP itself ----------
 $root = $PSScriptRoot
 if (-not $root -or -not ((Test-Path (Join-Path $root 'pc-mcp-engine\jarvis_engine.py')) -or (Test-Path (Join-Path $root 'jarvis_engine.py')))) {
   if (-not $InstallDir) {
@@ -228,7 +228,7 @@ else {
 Step 'Self-test'
 & $vpy (Join-Path $engine 'jarvis_engine.py') --selftest --quick --data (Join-Path $env:TEMP 'jarvis-selftest'); Check 'Self-test'
 
-# Start menu entry, so Jarvis can be found even before the setup wizard makes a desktop shortcut
+# Start menu entry, so Full PC MCP can be found even before the setup wizard makes a desktop shortcut
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Jarvis.lnk'))
 $lnk.TargetPath = $exe
 $lnk.Arguments = "`"$app`""

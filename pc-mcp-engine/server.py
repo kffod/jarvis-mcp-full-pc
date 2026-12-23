@@ -126,7 +126,7 @@ _RISKY_UNIX = re.compile(r"(?<![-\w.])(sudo|doas|su|pkexec|rm|rmdir|unlink|shred
 _RISKY = _RISKY_WIN if IS_WIN else _RISKY_UNIX
 
 
-# Who asks "Should I ...?": when the Jarvis engine runs these tools it asks itself, with its own voice and always-on
+# Who asks "Should I ...?": when the Full PC MCP engine runs these tools it asks itself, with its own voice and always-on
 # ears plus Yes/No buttons in the app (one microphone, no second speech model to load). Otherwise this process asks.
 confirm_hook = None  # set by the engine for tools it runs in-process (local and API brains): callable(action) -> bool
 CONFIRM_DIR = os.environ.get("JARVIS_CONFIRM_DIR")  # set by the engine when Claude runs this server as its own process
@@ -760,7 +760,7 @@ def _windows() -> list:
         if not win32gui.IsWindowVisible(h) or not win32gui.GetWindowText(h).strip():
             return
         if win32gui.GetWindowLong(h, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
-            return  # e.g. Jarvis's click-through overlay
+            return  # e.g. Full PC MCP's click-through overlay
         cloaked = ctypes.c_int(0)  # suspended Store apps are "visible" but cloaked (not on screen)
         ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
         if not cloaked.value and win32gui.GetClassName(h) != "Progman":
@@ -1603,7 +1603,7 @@ def _preload_cuda_libs():
         raise OSError(f"could not load {failed[0].name}")
 
 
-STATUS_FILE = Path(tempfile.gettempdir()) / "pc_control_status.txt"  # read by the Jarvis engine for voice prompts
+STATUS_FILE = Path(tempfile.gettempdir()) / "pc_control_status.txt"  # read by the Full PC MCP engine for voice prompts
 
 
 def _status(kind: str, text: str = ""):
@@ -2578,10 +2578,10 @@ def apps_update(action: str = "list", name: str = "") -> str:
 
 
 # ---------------- assistant: reminders, music and volume, web search ----------------
-# One file per reminder: adding, cancelling and firing never rewrite a shared file, so this server and the Jarvis
+# One file per reminder: adding, cancelling and firing never rewrite a shared file, so this server and the Full PC MCP
 # engine (separate processes when Claude is the brain) can't lose each other's changes.
 REMINDER_DIR = Path(os.environ.get("JARVIS_REMINDER_DIR") or Path.home() / ".pc_control" / "reminders")
-ENGINE_FIRES = bool(os.environ.get("JARVIS_REMINDER_DIR"))  # Jarvis speaks due reminders; standalone, a thread here does
+ENGINE_FIRES = bool(os.environ.get("JARVIS_REMINDER_DIR"))  # Full PC MCP speaks due reminders; standalone, a thread here does
 
 
 def reminder_due(minutes: float, at: str, now: float):
@@ -2631,7 +2631,7 @@ def take_due(now: float = 0) -> list:
 
 
 def reminder_words(r: dict, now: float = 0) -> str:
-    late = (now or time.time()) - r["due"] > 120  # Jarvis was off or asleep when it was due
+    late = (now or time.time()) - r["due"] > 120  # Full PC MCP was off or asleep when it was due
     return f"Reminder{' from ' + _clock(r['due']) if late else ''}: {r['name']}"
 
 
