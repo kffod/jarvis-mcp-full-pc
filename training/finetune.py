@@ -1,4 +1,4 @@
-"""Fine-tune Jarvis's local model on training/data (from make_data.py) with LoRA, check it, and hand it to Ollama.
+"""Fine-tune Full PC MCP's local model on training/data (from make_data.py) with LoRA, check it, and hand it to Ollama.
 
     python training/finetune.py train                     # LoRA on Qwen2.5-0.5B-Instruct -> training/out/adapter
     python training/finetune.py eval [--adapter DIR]      # right tool and arguments on eval.jsonl (base if no adapter)
@@ -28,7 +28,7 @@ def load(path: Path) -> list:
 
 
 def encode(tok, row: dict, max_len: int):
-    """Token ids and labels: the loss is only on Jarvis's own turns (tool calls and replies), not on the system
+    """Token ids and labels: the loss is only on Full PC MCP's own turns (tool calls and replies), not on the system
     prompt, the user or tool results. None when the example is longer than max_len."""
     msgs, tools = row["messages"], row.get("tools")
 

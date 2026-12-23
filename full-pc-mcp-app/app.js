@@ -6,7 +6,7 @@ const THUMB_UP = '<svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0
 const THUMB_DOWN = '<svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 0 1-2.6-1.9L11 15H5.4a2 2 0 0 1-2-2.3l1.3-7a2 2 0 0 1 2-1.7H17"/></svg>';
 const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not', failed: 'no answer', fallback: 'the other brain had to step in', interrupted: 'interrupted', rephrased: 'you asked again' };
 
-let current = null;            // the Jarvis bubble being written: { id, el, text, chips }
+let current = null;            // the Full PC MCP bubble being written: { id, el, text, chips }
 let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
 
 // ---------- status & orb ----------
@@ -227,7 +227,7 @@ window.jarvis.on(ev => {
   switch (ev.type) {
     case 'status': setStatus(ev.state, ev.text); if (ev.state !== 'error') banner(''); break;
     case 'level': if (state === 'awake' || state === 'idle') $('orb').style.setProperty('--level', ev.v); break;
-    case 'ready': setBrain(ev.brain, ev.available); banner(''); break;
+    case 'ready': setBrain(ev.brain, ev.available); banner(''); showName(ev.name); break;
     case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
     case 'muted': setMuted(ev.value); break;
     case 'note': add(el('div', 'msg note', ev.text)); break;
@@ -250,8 +250,14 @@ window.jarvis.on(ev => {
   }
 });
 
+// the name the user gave the assistant, in the header and the empty-chat hint
+function showName(name) {
+  if (!name) return;
+  document.getElementById('wakeName').textContent = name;
+  document.getElementById('brandName').textContent = name.toUpperCase();
+}
 window.jarvis.invoke('state').then(s => {
-  if (s.ready) setBrain(s.brain, s.ready.available);
+  if (s.ready) { setBrain(s.brain, s.ready.available); showName(s.ready.name); }
   if (s.status) setStatus(s.status.state, s.status.text);
   setMuted(!!s.muted);
 });

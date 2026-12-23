@@ -6,7 +6,7 @@
   ${endIf}
 !macroend
 
-; Jarvis copies its Python runtime (several GB once the packages are in) to %LOCALAPPDATA%\Jarvis\runtime on first run.
+; Full PC MCP copies its Python runtime (several GB once the packages are in) to %LOCALAPPDATA%\Jarvis\runtime on first run.
 ; Remove it on a real uninstall, not when an update re-runs the uninstaller. Settings in %APPDATA%\Jarvis stay.
 !macro customUnInstall
   ${ifNot} ${isUpdated}

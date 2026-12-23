@@ -1,4 +1,4 @@
-// Stand-in for jarvis-app/preload.js: same window.jarvis shape, data from the capture script, nothing runs.
+// Stand-in for full-pc-mcp-app/preload.js: same window.jarvis shape, data from the capture script, nothing runs.
 const { contextBridge } = require('electron');
 const data = JSON.parse(Buffer.from(process.argv.find(a => a.startsWith('--shot=')).slice(7), 'base64').toString());
 let listener = null;

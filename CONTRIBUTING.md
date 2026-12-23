@@ -12,7 +12,7 @@ You need Git, Python 3.12 (3.10 to 3.13 work too) and, for the app, Node.js 22.1
 git clone https://github.com/<you>/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
 powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch
-cd jarvis-app; npm install; npm start
+cd full-pc-mcp-app; npm install; npm start
 ```
 
 **macOS** (Apple Silicon):
@@ -22,8 +22,8 @@ git clone https://github.com/<you>/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
 python3.12 -m venv .venv                       # e.g. from python.org or Homebrew
 .venv/bin/python -m pip install torch torchaudio
-.venv/bin/python -m pip install -r requirements.txt
-cd jarvis-app && npm install && npm start
+.venv/bin/python -m pip install -r pc-mcp-engine/requirements.txt
+cd full-pc-mcp-app && npm install && npm start
 ```
 
 **Linux** (x64 or arm64):
@@ -34,19 +34,19 @@ git clone https://github.com/<you>/jarvis-mcp-full-pc.git
 cd jarvis-mcp-full-pc
 python3 -m venv .venv
 .venv/bin/python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu   # or cu132 / cu126, see the README
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r pc-mcp-engine/requirements.txt
 .venv/bin/python -m pip install --no-deps pynput==1.8.2   # its evdev dependency needs a compiler; the X11 part doesn't use it
-cd jarvis-app && npm install && npm start
+cd full-pc-mcp-app && npm install && npm start
 ```
 
-From a clone, the app uses `../.venv` and the repo's `server.py`, so your edits take effect on the next start. Its setup wizard can register that `server.py` with Claude Desktop and Claude Code.
+From a clone, the app uses `../.venv` and the repo's `pc-mcp-engine/server.py`, so your edits take effect on the next start. Its setup wizard can register that `server.py` with Claude Desktop and Claude Code.
 
 Useful engine modes (no app needed). On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`:
 
 ```bash
-.venv/bin/python jarvis_engine.py --selftest --quick   # fast checks, no GPU, models, display or sound card needed (this is what CI runs)
-.venv/bin/python jarvis_engine.py --selftest           # full: Whisper + voice + local model if installed
-.venv/bin/python jarvis_engine.py --detect             # hardware report as JSON
+.venv/bin/python pc-mcp-engine/jarvis_engine.py --selftest --quick   # fast checks, no GPU, models, display or sound card needed (this is what CI runs)
+.venv/bin/python pc-mcp-engine/jarvis_engine.py --selftest           # full: Whisper + voice + local model if installed
+.venv/bin/python pc-mcp-engine/jarvis_engine.py --detect             # hardware report as JSON
 ```
 
 When run from the app, the engine log is `engine.log` in Jarvis's folder: `%APPDATA%\Jarvis` on Windows, `~/Library/Application Support/Jarvis` on macOS, `~/.config/Jarvis` on Linux.
@@ -56,7 +56,7 @@ When run from the app, the engine log is `engine.log` in Jarvis's folder: `%APPD
 Each OS builds its own installer: Windows the `.exe`, a Mac the `.dmg`, Linux the AppImage and `.deb` for its CPU.
 
 ```bash
-cd jarvis-app
+cd full-pc-mcp-app
 npm ci
 npm run fetch-python   # downloads the standalone Python for this OS and CPU, checks its SHA-256, unpacks it to ../python-dist/
 npm run dist:win       # on Windows: dist/Jarvis-Setup-<version>.exe
@@ -86,19 +86,19 @@ The [Installers workflow](.github/workflows/installers.yml) does all of this on 
 
 | File | Change it to |
 |---|---|
-| `server.py` | Add or change PC tools (`@tool`). The docstring is what the model reads, so make it clear. Anything destructive must call `_voice_confirm()` first. New tools need to work, or say clearly why they can't, on Windows, macOS and Linux |
-| `jarvis_engine.py` | Ears (VAD, Whisper), brains (`ClaudeBrain`, `LocalBrain`, `ApiBrain`), voices, learning (`Memory`), presets (`PRESETS`), hardware detection and the PyTorch choice (`torch_plan`) |
-| `requirements.txt` | Python packages, with platform markers for OS-specific ones |
-| `jarvis-app/main.js` | Electron main process: windows, tray, hotkey, IPC, encrypted keys, first-run runtime copy, setup installs, MCP registration |
-| `jarvis-app/setup.js` | Setup wizard. Add API providers to `PROVIDERS` |
-| `jarvis-app/app.js`, `index.html`, `app.css` | Main window and learning panel |
-| `jarvis-app/overlay.html` | Click-through status overlay |
-| `jarvis-app/package.json` | Version and the installer settings (`build`) |
-| `jarvis-app/scripts/fetch-python.js` | Which standalone Python the installers bundle |
+| `pc-mcp-engine/server.py` | Add or change PC tools (`@tool`). The docstring is what the model reads, so make it clear. Anything destructive must call `_voice_confirm()` first. New tools need to work, or say clearly why they can't, on Windows, macOS and Linux |
+| `pc-mcp-engine/jarvis_engine.py` | Ears (VAD, Whisper), brains (`ClaudeBrain`, `LocalBrain`, `ApiBrain`), voices, learning (`Memory`), presets (`PRESETS`), hardware detection and the PyTorch choice (`torch_plan`) |
+| `pc-mcp-engine/requirements.txt` | Python packages, with platform markers for OS-specific ones |
+| `full-pc-mcp-app/main.js` | Electron main process: windows, tray, hotkey, IPC, encrypted keys, first-run runtime copy, setup installs, MCP registration |
+| `full-pc-mcp-app/setup.js` | Setup wizard. Add API providers to `PROVIDERS` |
+| `full-pc-mcp-app/app.js`, `index.html`, `app.css` | Main window and learning panel |
+| `full-pc-mcp-app/overlay.html` | Click-through status overlay |
+| `full-pc-mcp-app/package.json` | Version and the installer settings (`build`) |
+| `full-pc-mcp-app/scripts/fetch-python.js` | Which standalone Python the installers bundle |
 | `install.ps1`, `install.sh` | One-command installs (Windows from source; macOS and Linux from the release) |
 | `.github/workflows/` | CI (`ci.yml`) and installers + releases (`installers.yml`) |
 
-The app and the engine talk in JSON lines; the protocol is listed at the top of `jarvis_engine.py`.
+The app and the engine talk in JSON lines; the protocol is listed at the top of `pc-mcp-engine/jarvis_engine.py`.
 
 ## Pull requests
 
@@ -117,7 +117,7 @@ The app and the engine talk in JSON lines; the protocol is listed at the top of 
 
 ## Releasing (maintainers)
 
-1. Set the version in `jarvis-app/package.json` and add its section to `CHANGELOG.md`.
+1. Set the version in `full-pc-mcp-app/package.json` and add its section to `CHANGELOG.md`.
 2. Push a tag such as `v1.2.0`. The Installers workflow checks that the tag matches `package.json`, builds and tests every installer, and publishes the release with notes from `CHANGELOG.md` and `SHA256SUMS.txt`.
 
 ## Privacy

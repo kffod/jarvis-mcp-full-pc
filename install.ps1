@@ -19,7 +19,7 @@ param(
   [switch]$Cpu,        # install CPU PyTorch even if an NVIDIA GPU is present
   [switch]$WithOllama, # install Ollama (local models on this PC)
   [switch]$NoLaunch,   # don't start the app at the end
-  [string]$InstallDir = '' # where to put Jarvis when run from the web (default: %LOCALAPPDATA%\Programs\Jarvis-source)
+  [string]$InstallDir = '' # where to put Full PC MCP when run from the web (default: %LOCALAPPDATA%\Programs\Jarvis-source)
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar makes downloads in Windows PowerShell 5.1 many times slower
@@ -77,15 +77,15 @@ function FindPython {
 }
 function HaveVcRuntime { (Test-Path "$env:WINDIR\System32\msvcp140.dll") -and (Test-Path "$env:WINDIR\System32\vcruntime140_1.dll") }
 
-# ---------- get Jarvis itself ----------
+# ---------- get Full PC MCP itself ----------
 $root = $PSScriptRoot
-if (-not $root -or -not (Test-Path (Join-Path $root 'jarvis_engine.py'))) {
+if (-not $root -or -not ((Test-Path (Join-Path $root 'pc-mcp-engine\jarvis_engine.py')) -or (Test-Path (Join-Path $root 'jarvis_engine.py')))) {
   if (-not $InstallDir) {
     # 1.0.x put the source in Programs\Jarvis: keep updating it there. New installs use their own folder, because
     # the Jarvis-Setup.exe app installs to Programs\Jarvis and its uninstaller deletes that whole folder.
     $old = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis'
     $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis-source'
-    if ((Test-Path (Join-Path $old 'jarvis_engine.py')) -and -not (Test-Path (Join-Path $old 'Uninstall Jarvis.exe'))) { $InstallDir = $old }
+    if (((Test-Path (Join-Path $old 'jarvis_engine.py')) -or (Test-Path (Join-Path $old 'pc-mcp-engine\jarvis_engine.py'))) -and -not (Test-Path (Join-Path $old 'Uninstall Jarvis.exe'))) { $InstallDir = $old }
   }
   if (Test-Path (Join-Path $InstallDir 'Uninstall Jarvis.exe')) {
     throw "$InstallDir holds the Jarvis app from Jarvis-Setup.exe. Pick another folder with -InstallDir."
@@ -98,11 +98,17 @@ if (-not $root -or -not (Test-Path (Join-Path $root 'jarvis_engine.py'))) {
   Unzip $zip $tmp
   $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
   New-Item -ItemType Directory -Force $InstallDir | Out-Null
+  if (Test-Path (Join-Path $src.FullName 'pc-mcp-engine')) {
+    # the engine used to sit at the top and the app in jarvis-app: remove those, so nothing runs stale code
+    foreach ($f in 'server.py', 'jarvis_engine.py', 'requirements.txt', 'jarvis-app') { Remove-Item (Join-Path $InstallDir $f) -Recurse -Force -ErrorAction SilentlyContinue }
+  }
   Copy-Item (Join-Path $src.FullName '*') $InstallDir -Recurse -Force # an update keeps the Python env and app runtime
   Remove-Item $zip, $tmp -Recurse -Force -ErrorAction SilentlyContinue
   $root = $InstallDir
 }
-$app = Join-Path $root 'jarvis-app'
+# releases up to 1.2.0 have the engine at the top and the app in jarvis-app
+$engine = if (Test-Path (Join-Path $root 'pc-mcp-engine')) { Join-Path $root 'pc-mcp-engine' } else { $root }
+$app = if (Test-Path (Join-Path $root 'full-pc-mcp-app')) { Join-Path $root 'full-pc-mcp-app' } else { Join-Path $root 'jarvis-app' }
 Write-Host "Jarvis folder: $root"
 
 # ---------- system parts ----------
@@ -195,7 +201,7 @@ if ($installed -and $installed -ne $build) {
 & $vpy -c "import torch"; Check 'Loading PyTorch (a missing Visual C++ runtime is the usual cause)'
 
 Step 'Python packages (speech recognition, neural voice, MCP server)'
-& $vpy -m pip install -r (Join-Path $root 'requirements.txt'); Check 'pip install'
+& $vpy -m pip install -r (Join-Path $engine 'requirements.txt'); Check 'pip install'
 if ($build -eq 'cu132') {
   # faster-whisper's CTranslate2 is a CUDA 12 build; CUDA 13 PyTorch doesn't bring the cuBLAS 12 it loads
   & $vpy -m pip install nvidia-cublas-cu12; Check 'cuBLAS 12 install (GPU speech recognition)'
@@ -220,9 +226,9 @@ else {
 }
 
 Step 'Self-test'
-& $vpy (Join-Path $root 'jarvis_engine.py') --selftest --quick --data (Join-Path $env:TEMP 'jarvis-selftest'); Check 'Self-test'
+& $vpy (Join-Path $engine 'jarvis_engine.py') --selftest --quick --data (Join-Path $env:TEMP 'jarvis-selftest'); Check 'Self-test'
 
-# Start menu entry, so Jarvis can be found even before the setup wizard makes a desktop shortcut
+# Start menu entry, so Full PC MCP can be found even before the setup wizard makes a desktop shortcut
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Jarvis.lnk'))
 $lnk.TargetPath = $exe
 $lnk.Arguments = "`"$app`""

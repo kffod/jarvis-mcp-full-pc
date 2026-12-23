@@ -24,7 +24,7 @@
 <body>
   <div class="pill" id="pill"><i class="dot"></i><b id="label"></b><span id="text"></span></div>
   <script>
-    // Click-through status bar: shows only while Jarvis is listening, working or speaking, then fades away.
+    // Click-through status bar: shows only while Full PC MCP is listening, working or speaking, then fades away.
     const STYLE = {
       awake: ['#5ee0ff', 'Listening', true], thinking: ['#ffb547', 'Working', true],
       speaking: ['#6aa8ff', 'Jarvis', false], error: ['#ff5c6c', 'Problem', false], you: ['#4ade80', 'You', false],
@@ -42,7 +42,8 @@
       if (hideAfter) hideTimer = setTimeout(() => pill.classList.remove('show'), hideAfter);
     }
     window.jarvis.on(ev => {
-      if (ev.type === 'transcript') show('you', ev.text, 6000);
+      if (ev.type === 'ready' && ev.name) STYLE.speaking[1] = ev.name; // the name the user gave it
+      else if (ev.type === 'transcript') show('you', ev.text, 6000);
       else if (ev.type === 'status') {
         if (STYLE[ev.state]) show(ev.state, ev.text, ev.state === 'error' ? 8000 : 0);
         else { clearTimeout(hideTimer); hideTimer = setTimeout(() => pill.classList.remove('show'), 1200); }

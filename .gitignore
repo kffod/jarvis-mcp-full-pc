@@ -2,7 +2,7 @@
 node_modules/
 dist/
 out/
-jarvis-app/dist/
+full-pc-mcp-app/dist/
 python-dist/
 __pycache__/
 *.pyc

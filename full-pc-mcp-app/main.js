@@ -1,4 +1,4 @@
-// Jarvis desktop app: window, tray, overlay and global hotkey. The assistant itself is the Python engine
+// Full PC MCP desktop app: window, tray, overlay and global hotkey. The assistant itself is the Python engine
 // (jarvis_engine.py), started as a child process and spoken to with JSON lines over stdin/stdout.
 const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, shell } = require('electron');
 const { spawn, execFileSync } = require('child_process');
@@ -15,10 +15,10 @@ const PACKAGED = app.isPackaged;
 // Installers ship the engine and a standalone Python in resources/. The first run copies both into the user folder and
 // runs from there: an AppImage's mount path changes every launch, the macOS app bundle must stay unmodified, and
 // Claude Desktop / Claude Code need a server.py path that stays put.
-const ENGINE_SRC = PACKAGED ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..');
+const ENGINE_SRC = PACKAGED ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'pc-mcp-engine');
 const ENGINE_DIR = PACKAGED ? path.join(USER, 'engine') : ENGINE_SRC;
 const ENGINE = path.join(ENGINE_DIR, 'jarvis_engine.py');
-// packaged only: private Python that Jarvis's packages go into (several GB, so on Windows in Local, not Roaming, AppData)
+// packaged only: private Python that Full PC MCP's packages go into (several GB, so on Windows in Local, not Roaming, AppData)
 const RUNTIME = IS_WIN && !process.env.JARVIS_USER_DATA && process.env.LOCALAPPDATA
   ? path.join(process.env.LOCALAPPDATA, 'Jarvis', 'runtime', 'python') : path.join(USER, 'runtime', 'python');
 const TOOLS = path.join(USER, 'tools'); // programs setup downloads (ffmpeg on Windows)

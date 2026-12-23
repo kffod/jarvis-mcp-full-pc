@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="titlebar">
-    <span class="brand"><i></i>JARVIS</span>
+    <span class="brand"><i></i><span id="brandName">JARVIS</span></span>
     <div class="seg" id="brainSeg" role="radiogroup" aria-label="Brain">
       <button type="button" data-brain="claude" role="radio">Claude</button>
       <button type="button" data-brain="local" role="radio">Local</button>
@@ -37,7 +37,7 @@
 
   <main class="chat" id="chat">
     <div class="empty" id="empty">
-      Say <b>“Jarvis”</b> and ask anything, or type below.<br>
+      Say <b>“<span id="wakeName">Jarvis</span>”</b> and ask anything, or type below.<br>
       <span class="small">Ctrl+Alt+V talks or interrupts · say “remember that …” to teach me · 👎 a reply to correct it</span>
     </div>
   </main>

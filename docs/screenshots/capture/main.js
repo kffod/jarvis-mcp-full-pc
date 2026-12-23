@@ -1,13 +1,13 @@
 // Retakes the README screenshots: renders the real app pages (offscreen) with the example data below, through a
 // stand-in for preload.js, and saves them over docs/screenshots/*.png. Nothing runs: no engine, no config read.
 // The hardware comes from a --detect run; the conversations, stats and the LM Studio server are examples. From the repo:
-//   python jarvis_engine.py --detect > detect.json
-//   jarvis-app/node_modules/.bin/electron docs/screenshots/capture/main.js detect.json
+//   python pc-mcp-engine/jarvis_engine.py --detect > detect.json
+//   full-pc-mcp-app/node_modules/.bin/electron docs/screenshots/capture/main.js detect.json
 // SHOT=<name> retakes one (main, confirm, learning, overlay, setup-welcome, ...).
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs'), path = require('path');
 const detectPath = path.resolve(process.argv[process.argv.length - 1]);
-const appDir = path.join(__dirname, '..', '..', '..', 'jarvis-app'), outDir = path.join(__dirname, '..');
+const appDir = path.join(__dirname, '..', '..', '..', 'full-pc-mcp-app'), outDir = path.join(__dirname, '..');
 app.commandLine.appendSwitch('force-device-scale-factor', '1.25');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 

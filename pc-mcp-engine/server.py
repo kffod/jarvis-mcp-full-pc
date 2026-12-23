@@ -126,7 +126,7 @@ _RISKY_UNIX = re.compile(r"(?<![-\w.])(sudo|doas|su|pkexec|rm|rmdir|unlink|shred
 _RISKY = _RISKY_WIN if IS_WIN else _RISKY_UNIX
 
 
-# Who asks "Should I ...?": when the Jarvis engine runs these tools it asks itself, with its own voice and always-on
+# Who asks "Should I ...?": when the Full PC MCP engine runs these tools it asks itself, with its own voice and always-on
 # ears plus Yes/No buttons in the app (one microphone, no second speech model to load). Otherwise this process asks.
 confirm_hook = None  # set by the engine for tools it runs in-process (local and API brains): callable(action) -> bool
 CONFIRM_DIR = os.environ.get("JARVIS_CONFIRM_DIR")  # set by the engine when Claude runs this server as its own process
@@ -550,6 +550,123 @@ def screenshot(scale: float = 0.5) -> Image:
     return _jpeg(img, scale)
 
 
+def _ffmpeg_devices(fmt: str) -> str:
+    """ffmpeg's device list for an input format (dshow, avfoundation); ffmpeg prints it as an error, on stderr."""
+    try:
+        return subprocess.run(["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", fmt, "-i",
+                               "dummy" if fmt == "dshow" else ""], capture_output=True, stdin=subprocess.DEVNULL,
+                              encoding="utf-8", errors="replace", timeout=10).stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _dshow_devices(kind: str) -> list:
+    """Windows: DirectShow input names of a kind ("audio" or "video"), in ffmpeg's order."""
+    return re.findall(rf'"([^"]+)" \({kind}\)', _ffmpeg_devices("dshow"))
+
+
+def _avf_cameras(listing: str) -> list:
+    """macOS: (index, name) of each AVFoundation camera in ffmpeg's list, without the screen-capture inputs."""
+    video = listing.partition("video devices:")[2].partition("audio devices:")[0]
+    return [(i, n.strip()) for i, n in re.findall(r"\[(\d+)\] (.+)", video) if not n.startswith("Capture screen")]
+
+
+def _v4l2_cameras(root: str = "/sys/class/video4linux") -> list:
+    """Linux: (/dev path, name) of each camera. A webcam's second node (index 1, metadata only) is skipped."""
+    out = []
+    for d in sorted(Path(root).glob("video*"), key=lambda p: (len(p.name), p.name)):  # video2 before video10
+        try:
+            if (d / "index").read_text().strip() in ("", "0"):
+                out.append((f"/dev/{d.name}", (d / "name").read_text().strip()))
+        except OSError:
+            continue
+    return out
+
+
+def _cameras(system: str = sys.platform) -> list:
+    """[(name, ffmpeg input args)] for every camera, in a fixed order: the numbers camera('list') shows."""
+    if system == "win32":
+        names = _dshow_devices("video")  # two cameras of one model share a name: their number tells them apart
+        return [(n, ["-f", "dshow", "-video_device_number", str(names[:i].count(n)), "-i", f"video={n}"])
+                for i, n in enumerate(names)]
+    if system == "darwin":
+        return [(n, ["-f", "avfoundation", "-framerate", "30", "-i", f"{i}:none"])
+                for i, n in _avf_cameras(_ffmpeg_devices("avfoundation"))]
+    return [(n, ["-f", "v4l2", "-i", dev]) for dev, n in _v4l2_cameras()]
+
+
+CAMERA_FILE = Path.home() / ".pc_control" / "camera.txt"  # the camera the user picked: each Claude turn is a new process
+
+
+def _pick_camera(device: str, cams: list) -> tuple:
+    """The (name, args) of the camera named by its number in the list, its name or part of it, or (Linux) its /dev
+    path. Empty = the camera the user picked last, else PC_CAMERA, else the first one."""
+    if not cams:
+        raise _Unavailable("Error: no camera was found. Check that it is plugged in and switched on.")
+
+    def find(want):
+        if want.isdigit():
+            return cams[int(want) - 1] if 1 <= int(want) <= len(cams) else None
+        return (next((c for c in cams if want.lower() in (c[0].lower(), c[1][-1])), None)  # exact name first
+                or next((c for c in cams if want.lower() in c[0].lower()), None))
+
+    if device.strip():
+        found = find(device.strip())
+        if not found:
+            raise _Unavailable(f"Error: no camera matches {device!r}. " + _camera_list(cams))
+        return found
+    try:
+        saved = CAMERA_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        saved = ""
+    return next((c for c in map(find, filter(None, (saved, os.environ.get("PC_CAMERA", "")))) if c), cams[0])
+
+
+def _camera_list(cams: list) -> str:
+    now = _pick_camera("", cams)
+    return ("Cameras (pick one by number or name):\n"
+            + "\n".join(f"{i}. {c[0]}{' (in use)' if c is now else ''}" for i, c in enumerate(cams, 1)))
+
+
+@tool
+def camera(device: str = "", scale: float = 0.5) -> Image:
+    """Take one photo with the webcam to see the user, the room or something they hold up. The user is asked first,
+    every time. device: 'list' = name the cameras with their numbers (no photo, no camera turned on); a number from
+    that list or part of a camera's name = use that camera, now and after this; empty = the camera used last."""
+    from PIL import Image as PILImage
+    if not shutil.which("ffmpeg"):
+        raise _Unavailable("Error: the camera needs ffmpeg, which is not installed"
+                           + (" (brew install ffmpeg)." if IS_MAC else " (sudo apt install ffmpeg)." if IS_LINUX else "."))
+    cams = _cameras()
+    if device.strip().lower() == "list":
+        return _camera_list(cams)  # with no camera, says none was found
+    name, args = _pick_camera(device, cams)
+    # a camera is private: never on without a clear yes, and say which one when there are several
+    if not _voice_confirm("look through your camera" + (f" ({name})" if len(cams) > 1 else "")):
+        raise _Unavailable(_declined("looking through the camera"))
+    _status("camera", "Looking through the camera...")
+    try:  # -ss 1: drop the first second, while the webcam's exposure settles (its first frames are dark)
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *args, "-ss", "1", "-frames:v", "1",
+                            "-f", "image2pipe", "-c:v", "mjpeg", "-"], capture_output=True, stdin=subprocess.DEVNULL,
+                           timeout=20)
+    except subprocess.TimeoutExpired:
+        raise _Unavailable("Error: the camera didn't answer within 20 seconds; another app may be using it.") from None
+    finally:
+        _status("idle")
+    if r.returncode or not r.stdout:
+        err = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
+        if IS_MAC and re.search(r"not authori[sz]ed|permission|denied", err, re.I):
+            raise _Unavailable(_mac_permission("use the camera", "Camera"))
+        raise _Unavailable(f"Error: could not take a photo with {name} ({err}). Another app may be using it.")
+    if device.strip():  # the user picked this camera: keep using it
+        try:
+            CAMERA_FILE.parent.mkdir(parents=True, exist_ok=True)
+            CAMERA_FILE.write_text(name, encoding="utf-8")
+        except OSError:
+            pass
+    return _jpeg(PILImage.open(io.BytesIO(r.stdout)), scale)
+
+
 def _clipboard_commands(which=shutil.which):
     """macOS / Linux: (read command, write command), or None when no clipboard tool is installed."""
     if IS_MAC:
@@ -643,7 +760,7 @@ def _windows() -> list:
         if not win32gui.IsWindowVisible(h) or not win32gui.GetWindowText(h).strip():
             return
         if win32gui.GetWindowLong(h, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
-            return  # e.g. Jarvis's click-through overlay
+            return  # e.g. Full PC MCP's click-through overlay
         cloaked = ctypes.c_int(0)  # suspended Store apps are "visible" but cloaked (not on screen)
         ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
         if not cloaked.value and win32gui.GetClassName(h) != "Progman":
@@ -1355,12 +1472,7 @@ def mouse_drag(x1: int, y1: int, x2: int, y2: int, scale: float = 0.5, button: s
 
 def _first_mic() -> str:
     """First DirectShow audio input, used when PC_MIC is not set."""
-    try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-                             capture_output=True, encoding="utf-8", errors="replace", timeout=10).stderr
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return next(iter(re.findall(r'"([^"]+)" \(audio\)', out)), "")
+    return next(iter(_dshow_devices("audio")), "")
 
 
 # Windows: names from ffmpeg -list_devices true -f dshow -i dummy. macOS / Linux: a sounddevice input name (or part of
@@ -1491,7 +1603,7 @@ def _preload_cuda_libs():
         raise OSError(f"could not load {failed[0].name}")
 
 
-STATUS_FILE = Path(tempfile.gettempdir()) / "pc_control_status.txt"  # read by the Jarvis engine for voice prompts
+STATUS_FILE = Path(tempfile.gettempdir()) / "pc_control_status.txt"  # read by the Full PC MCP engine for voice prompts
 
 
 def _status(kind: str, text: str = ""):
@@ -2466,10 +2578,10 @@ def apps_update(action: str = "list", name: str = "") -> str:
 
 
 # ---------------- assistant: reminders, music and volume, web search ----------------
-# One file per reminder: adding, cancelling and firing never rewrite a shared file, so this server and the Jarvis
+# One file per reminder: adding, cancelling and firing never rewrite a shared file, so this server and the Full PC MCP
 # engine (separate processes when Claude is the brain) can't lose each other's changes.
 REMINDER_DIR = Path(os.environ.get("JARVIS_REMINDER_DIR") or Path.home() / ".pc_control" / "reminders")
-ENGINE_FIRES = bool(os.environ.get("JARVIS_REMINDER_DIR"))  # Jarvis speaks due reminders; standalone, a thread here does
+ENGINE_FIRES = bool(os.environ.get("JARVIS_REMINDER_DIR"))  # Full PC MCP speaks due reminders; standalone, a thread here does
 
 
 def reminder_due(minutes: float, at: str, now: float):
@@ -2519,7 +2631,7 @@ def take_due(now: float = 0) -> list:
 
 
 def reminder_words(r: dict, now: float = 0) -> str:
-    late = (now or time.time()) - r["due"] > 120  # Jarvis was off or asleep when it was due
+    late = (now or time.time()) - r["due"] > 120  # Full PC MCP was off or asleep when it was due
     return f"Reminder{' from ' + _clock(r['due']) if late else ''}: {r['name']}"
 
 
