@@ -186,7 +186,7 @@ class EndOfTurn(unittest.TestCase):
 
         def read():
             now[0] = next(frames, None)
-            return b"" if now[0] is None else bytes(engine.FRAME * 2)
+            return b"" if now[0] is None else b"\1\0" * engine.FRAME  # all zeros: macOS refused the microphone
         lis._open_mic = lambda: (read, lambda: None)
         lis.vad = types.SimpleNamespace(run=lambda _, x: (engine.np.array([float(now[0])]), x["h"], x["c"]))
 
