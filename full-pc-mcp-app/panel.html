@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+  <title>Jarvis panel</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+    /* see-through, the dark text edge keeps it readable over a white page */
+    .panel { position: absolute; width: 270px; box-sizing: border-box; padding: 10px 12px; color: #fff;
+      background: rgba(12, 16, 24, .58); border: 1px solid rgba(255, 255, 255, .12); border-radius: 12px; font-size: 12px;
+      text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+    /* where the user told Jarvis to put it; this window ignores the mouse, so it can't be dragged */
+    .panel.top { top: 12px; } .panel.middle { top: 50%; translate: 0 -50%; } .panel.bottom { bottom: 12px; }
+    .panel.left { left: 12px; } .panel.right { right: 12px; } .panel.center { left: 50%; translate: -50% 0; }
+    .panel.middle.center { translate: -50% -50%; } .panel.bottom.center { bottom: calc(100px / var(--zoom, 1)); } /* above the status pill */
+    .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+    .lists { display: grid; gap: 8px; }
+    .charts:not(:empty) + .lists:not(:empty) { margin-top: 8px; }
+    .panel h2 { margin: 0; font-size: 11px; font-weight: 600; color: #dde5ee; }
+    .panel p { margin: 0; color: #dde5ee; font-size: 11px; }
+    .panel .foot:not(:empty) { margin-top: 6px; }
+    .panel .value { font-size: 16px; font-weight: 600; }
+    .panel svg { display: block; width: 100%; height: 26px; margin: 2px 0; border-bottom: 1px solid rgba(255, 255, 255, .25); }
+    .panel polyline { fill: none; stroke: #5ee0ff; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+    .panel polygon { fill: #5ee0ff; opacity: .12; }
+    .row { display: grid; grid-template-columns: 1fr 34px 54px; column-gap: 6px; padding: 1px 0; font-variant-numeric: tabular-nums; }
+    .row > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row > div + div { text-align: right; }
+    .row i { grid-column: 1 / -1; height: 2px; border-radius: 0 2px 2px 0; background: #5ee0ff; min-width: 1px; }
+  </style>
+</head>
+<body>
+  <script>
+    // The live panels, only while the user asked for them. Click-through, so every value is written out: nothing to hover.
+    const POINTS = 40; // one sample every 1.5 s: the last minute
+    const ZOOM = { small: 0.8, medium: 1, large: 1.3, 'extra large': 1.65 };
+    const boxes = new Map(); // panel id -> its element
+    let history = {};
+    const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls || '' });
+    const rate = b => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB/s` : `${Math.round(b / 1e3)} KB/s`);
+    const size = mb => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+    function chart(title, key, text, note, top) {
+      const h = history[key];
+      const max = top || Math.max(1e5, ...h);
+      const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 100 44');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const pts = h.map((v, i) => `${(100 - (h.length - 1 - i) * 100 / (POINTS - 1)).toFixed(2)},${(43 - 41 * Math.min(v / max, 1)).toFixed(2)}`);
+      const area = document.createElementNS(NS, 'polygon'), line = document.createElementNS(NS, 'polyline');
+      area.setAttribute('points', [`${pts[0].split(',')[0]},44`, ...pts, '100,44'].join(' '));
+      line.setAttribute('points', pts.join(' '));
+      svg.append(area, line);
+      const box = el('div');
+      box.append(el('h2', title), el('div', text, 'value'), svg, el('p', note || `peak ${top ? `${Math.round(Math.max(...h))}%` : rate(Math.max(...h))}`));
+      return box;
+    }
+    function list(title, rows, empty) {
+      const box = el('div');
+      box.append(el('h2', title));
+      if (!rows.length) box.append(el('p', empty));
+      for (const r of rows.slice(0, 4)) {
+        const row = el('div', '', 'row'), bar = el('i');
+        bar.style.width = `${Math.min(100, r.cpu)}%`;
+        row.append(el('div', r.count > 1 ? `${r.name} (${r.count})` : r.name), el('div', `${Math.round(r.cpu)}%`), el('div', size(r.mb)), bar);
+        box.append(row);
+      }
+      return box;
+    }
+    function draw(box, view, d, foot) {
+      const charts = [], lists = [], has = v => view === 'all' || view === v;
+      if (has('system')) {
+        if (history.cpu) charts.push(chart('CPU', 'cpu', `${Math.round(d.cpu)}%`, '', 100));
+        if (history.memory) charts.push(chart('Memory', 'memory', `${Math.round(d.memory)}%`, d.memory_text, 100));
+        if (history.gpu) charts.push(chart('GPU', 'gpu', `${d.gpu}%`, '', 100));
+        if (history.down) charts.push(chart('Download', 'down', rate(d.down), `upload ${rate(d.up)}`));
+      }
+      if (has('processes') && d.apps) lists.push(list('Busiest apps: CPU, memory', d.apps, 'Nothing is running.'));
+      if (has('agents') && d.agents) {
+        const agents = list('AI agents: CPU, memory', d.agents, 'No AI agents are running.');
+        if (d.doing) agents.append(el('p', `Working on "${d.doing.text}"${d.doing.tool ? ` with ${d.doing.tool}` : ''}, ${d.doing.seconds} s`));
+        lists.push(agents);
+      }
+      const [top, middle, end] = box.children;
+      top.replaceChildren(...charts);
+      middle.replaceChildren(...lists);
+      end.textContent = [foot, ...(charts.length ? ['Last minute', d.battery] : [])].filter(Boolean).join(' · ');
+    }
+    // The size asked for, or as large as fits: panels in the same column or row share it, so they never cover each other
+    function fit(box, p, panels) {
+      const [v, h] = p.position.split(' '), share = (same, mid) => (same.length < 2 ? 1 : same.some(o => o.position.split(' ').includes(mid)) ? 3 : 2);
+      const rows = share(panels.filter(o => o.position.split(' ')[1] === h), 'middle'), cols = share(panels.filter(o => o.position.split(' ')[0] === v), 'center');
+      const spare = 36 + (p.position === 'bottom center' ? 100 : 0); // edges, and the status pill below
+      box.style.zoom = 1;
+      const z = Math.min(ZOOM[p.size] || 1, (innerHeight / rows - spare) / box.offsetHeight, (innerWidth / cols - 24) / box.offsetWidth);
+      box.style.zoom = z;
+      box.style.setProperty('--zoom', z);
+    }
+    window.jarvis.on(ev => {
+      if (ev.type !== 'panels') return;
+      const { panels, data: d, fresh } = ev;
+      if (!d || !('cpu' in d)) history = {}; // no graphs on screen: they start fresh when they come back
+      else if (fresh) for (const k of ['cpu', 'memory', 'gpu', 'down']) if (k in d) history[k] = [...(history[k] || []), d[k]].slice(-POINTS);
+      for (const [id, box] of boxes) if (!panels.some(p => p.id === id)) { box.remove(); boxes.delete(id); }
+      for (const p of d ? panels : []) {
+        if (!boxes.has(p.id)) {
+          const box = el('section');
+          box.append(el('div', '', 'charts'), el('div', '', 'lists'), el('p', '', 'foot'));
+          boxes.set(p.id, box);
+          document.body.append(box);
+        }
+        const box = boxes.get(p.id);
+        box.className = `panel ${p.position}`;
+        draw(box, p.view, d, panels.length > 1 ? `Panel ${p.id}` : '');
+        fit(box, p, panels);
+      }
+    });
+  </script>
+</body>
+</html>

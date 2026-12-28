@@ -16,7 +16,7 @@ test('the entry point exists', () => {
 });
 
 test('every local script and stylesheet a page loads exists', () => {
-  for (const page of ['index.html', 'setup.html', 'overlay.html']) {
+  for (const page of ['index.html', 'setup.html', 'overlay.html', 'labels.html', 'panel.html']) {
     const refs = [...read(page).matchAll(/<(?:script[^>]*\ssrc|link[^>]*\shref)="([^"]+)"/g)].map(m => m[1])
       .filter(r => !/^[a-z]+:/i.test(r));
     for (const r of refs) assert.ok(fs.existsSync(path.join(APP, r)), `${page} loads ${r}`);

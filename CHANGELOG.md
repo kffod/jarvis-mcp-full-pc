@@ -2,7 +2,28 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-29
+
+Jarvis sees what's on screen, clicks by name, shows live graphs, checks its own work, and holds a more natural conversation.
+
+> **Not tested on Mac or Linux yet:** this release is tested by hand on Windows only. The macOS and Linux versions pass the automated checks but haven't been used on a real Mac or Linux PC. Please report what you find.
+
+### Added
+- **Inspect a website**: `web_inspect` opens a page in a hidden Chrome or Edge with an empty profile and reports what developer tools show (console, network, load times, structure, accessibility), plus tags, security headers, robots.txt and the sitemap.
+- **Click by name** (Windows): `click_on("View Details")` finds buttons, links, tabs and fields through Windows' accessibility interface, without a screenshot. When several fit it numbers them instead of guessing; it won't click something another window covers; and it asks before Delete, Buy and the like.
+- **Self-checking tools** (Windows; files on every OS): opening, closing, focusing, typing, clipboard, file and process actions look at the result and answer "Not confirmed" when it isn't there. Keys are no longer sent when the window could not be brought to the front, and `open_item` reports what Windows could not open.
+- **Close or restart by voice**: "restart yourself", "shut yourself down".
+- **Faster start**: Jarvis listens and answers with the system voice at once, and changes to the neural voice when it has loaded.
+- **Live panel on the overlay**: say "show graphs", "show running processes" or "show agents" for CPU, memory, GPU and network over the last minute, the busiest apps and the AI agents running. A small see-through card in the bottom-right corner that clicks pass through, only while you want it, and nothing is measured while it is closed. It ignores the mouse; ask Jarvis to move it, resize it, switch its view, put it on another monitor or hide it after a time you choose. Changes stay until you ask again or close it. Several panels can be open at once, one per view, each named by its view, place or number.
+- **Shortcut keys by name** (Windows): `shortcut("new tab")` presses the right keys for the app in front, and saying just "new tab", "copy this" or "show desktop" does it at once, without a brain. `press_keys` can now press the Windows key (`{WIN}d`).
+- **Numbered labels** (Windows): "show numbers" puts a number on everything clickable, "click 7" clicks it. Neither needs a brain.
+- **What's on screen** (Windows): models on your own network get the active window, the selected text and the open windows with each request. Off for Claude and cloud models until you turn it on under Settings > Brain.
+- **Waits while you think**: a request that stops at a word like "the", "and" or "um" waits about 2 seconds for the rest and is joined with it. A small model (Smart Turn v3.2, 8 MB, on the CPU) also listens for a mid-sentence tone; it misses many, so it can only lengthen the pause, never shorten it.
+- **Talk over it**: speaking during a reply stops it and becomes the new request, while "okay" or "uh-huh" lets it carry on. While it works in silence only "stop", its name or a correction ("no, ...", "wait") interrupts, so talk in the room doesn't cancel a task. If the microphone hears the speakers, only "stop" or its name interrupts. `natural_talk: false` turns both off.
+
+### Fixed
+- **Stuck at "Loading voice..."** on Windows once the neural voice's packages were complete.
+- Typing left out characters the keyboard has no key for (é, –, हिन्दी, emoji), and on Windows a file written with Windows line endings got doubled blank lines.
 
 ## [1.4.0] - 2026-12-23
 
@@ -165,6 +186,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.5.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.5.0
 [1.4.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.2.0

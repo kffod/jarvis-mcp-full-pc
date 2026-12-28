@@ -1,5 +1,7 @@
 """Unit tests for the MCP server's pure helpers: yes / no answers, risky-command detection and camera choice.
 Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v"""
+import json
+import types
 import os
 import unittest
 from pathlib import Path
@@ -115,6 +117,309 @@ class PickCamera(unittest.TestCase):
         listing = server._camera_list(self.CAMS)
         self.assertIn("2. USB Camera (in use)", listing)
         self.assertNotIn("1. Integrated Webcam (in use)", listing)
+
+
+class ClickByName(unittest.TestCase):
+    CONTROLS = [{"name": n, "kind": "button", "x": i * 50, "y": 9} for i, n in
+                enumerate(["Save", "Save As...", "View Details", "Don't save", "Close", "Close", ""])]
+
+    def names(self, said):
+        return [c["name"] for c in server._match_controls(said, self.CONTROLS)]
+
+    def test_best_match(self):
+        self.assertEqual(self.names("save"), ["Save"])  # not Save As
+        self.assertEqual(self.names("Save as"), ["Save As..."])
+        self.assertEqual(self.names("details"), ["View Details"])
+        self.assertEqual(self.names("view detail"), ["View Details"])  # misheard
+        self.assertEqual(self.names("close"), ["Close", "Close"])
+        self.assertEqual((self.names("print"), self.names("...")), ([], []))
+
+    def test_risky_buttons(self):
+        for name in ("Delete", "Buy now", "Don't save", "Don\u2019t Save", "Place your order", "Uninstall"):
+            self.assertTrue(server._RISKY_BUTTON.search(name), name)
+        for name in ("Save", "Payments overview", "Format", "Undeleted files"):
+            self.assertFalse(server._RISKY_BUTTON.search(name), name)
+
+    def test_labels_expire(self):
+        with mock.patch.object(server, "LABELS_FILE", server.LABELS_FILE.with_name("pc_mcp_test_labels.json")):
+            self.addCleanup(server.LABELS_FILE.unlink, missing_ok=True)
+            server.LABELS_FILE.write_text(json.dumps({"until": 1, "items": []}))
+            self.assertIsNone(server.labels_now())
+            server.LABELS_FILE.write_text(json.dumps({"until": 9e9, "items": []}))
+            self.assertEqual(server.labels_now()["items"], [])
+            server.hide_labels()
+            self.assertIsNone(server.labels_now())
+
+
+class WebInspect(unittest.TestCase):
+    def site(self, pages):
+        """_web_get answering from a dict of address -> body (missing: 404)."""
+        def get(url, asked):
+            r = mock.MagicMock(status_code=200 if url in pages else 404)
+            r.iter_content.return_value = [pages.get(url, b"")]
+            return r, url
+        return mock.patch.object(server, "_web_get", side_effect=get)
+
+    def test_sitemap_index_from_robots(self):
+        import gzip
+        pages = {"https://a.com/map.xml": b"<sitemapindex><sitemap><loc>https://a.com/one.xml.gz</loc></sitemap></sitemapindex>",
+                 "https://a.com/one.xml.gz": gzip.compress(b"<urlset><url><loc> https://a.com/?a=1&amp;b=2 </loc></url></urlset>")}
+        with self.site(pages):
+            got = server._sitemap("https://a.com", "User-agent: *\nSitemap: https://a.com/map.xml", set())
+            self.assertEqual(got, "Sitemap: 1 pages. First ones:\n- https://a.com/?a=1&b=2")
+            self.assertEqual(server._sitemap("https://b.com", "", set()), "Sitemap: none found.")
+
+    def test_report_names_what_is_wrong(self):
+        call = {"type": "Script", "bytes": 10, "error": "", "status": 200}
+        got = "\n".join(server._browser_report({}, [{**call, "url": "https://a.com/x.js", "status": 404}, {**call, "url": "https://cdn.net/y.js"},
+                                                    {**call, "url": "data:text/css,"}], ["error: boom", "error: boom"], "a.com"))
+        for part in ("2 requests", "1 failed; 1 other sites (cdn.net)", "failed: 404 https://a.com/x.js", "Console: 1 errors"):
+            self.assertIn(part, got)
+
+    def test_report_does_not_call_an_unfinished_page_instant(self):
+        got = server._browser_report({"paint": 900, "ready": 0, "load": 0}, [], [], "a.com")[0]
+        self.assertIn("first content 900 ms", got)
+        self.assertIn("fully loaded not reached", got)
+        self.assertNotIn(" 0 ms", got)
+
+    def test_devtools_messages_split_and_interrupted(self):
+        import socket
+        ours, chrome = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(chrome.close)
+        dev = server._DevTools.__new__(server._DevTools)
+        dev.sock, dev.buf, dev.id, dev.events = ours, b"", 0, []
+        body = json.dumps({"id": 1, "x": "y" * 300}).encode()
+        frames = b"\x01\x05" + body[:5] + b"\x80\x7e" + (len(body) - 5).to_bytes(2, "big") + body[5:]
+        chrome.sendall(frames[:40])
+        self.assertIsNone(dev.read(0.05))  # only part of it arrived: nothing yet, and nothing lost
+        chrome.sendall(frames[40:])
+        self.assertEqual(dev.read(1)["x"], "y" * 300)
+
+    def test_only_web_addresses(self):
+        self.assertTrue(server.web_inspect("file:///etc/passwd").startswith("Error: only http"))
+
+
+class Shortcuts(unittest.TestCase):
+    def test_only_a_whole_request_is_a_shortcut(self):
+        known = server._shortcuts_in(None) | server._WINDOW_KEYS | server._BROWSER_KEYS
+        for said, name in (("Open a new tab, please.", "new tab"), ("copy this", "copy"), ("Go back.", "go back"), ("back", "go back"),
+                           ("Scroll to the top", "top"), ("reload the page", "refresh"), ("Show the desktop.", "show desktop"),
+                           ("save this file as report", ""), ("copy the invoice to my desktop", ""), ("find my keys", ""), ("open", ""), ("", "")):
+            self.assertEqual(server._shortcut_name(said, known), name, said)
+
+    def test_every_shortcut_can_be_pressed(self):
+        for keys in (server._SYSTEM_KEYS, server._WINDOW_KEYS, *server._APP_KEYS.values()):
+            for name, k in keys.items():
+                if k:
+                    for mods, key in server._parse_keys(k):
+                        self.assertTrue(len(key) == 1 or key in server._VK, name)
+                        self.assertTrue(set(mods) <= set(server._VK), name)
+        self.assertLessEqual({k for k in server._KEY_NAMES.values() if len(k) > 1}, set(server._VK))
+
+    def test_aliases_lead_somewhere(self):
+        known = set(server._SYSTEM_KEYS).union(*server._APP_KEYS.values())
+        self.assertLessEqual(set(server._SHORTCUT_ALIASES.values()), known)
+
+    def test_the_app_decides_the_keys(self):
+        with mock.patch.object(server, "_proc_name", side_effect=lambda h: h):
+            self.assertNotIn("find", server._shortcuts_in("OUTLOOK.EXE"))  # Ctrl+F forwards there
+            self.assertNotEqual(server._shortcuts_in("WindowsTerminal.exe")["copy"], "^c")  # stops the program
+            self.assertNotIn("print", server._shortcuts_in("Code.exe"))
+            self.assertEqual(server._shortcuts_in("unknown.exe")["save"], "^s")
+
+
+class Panel(unittest.TestCase):
+    def test_agents_are_known_by_name_or_script(self):
+        for process, script, name in (("claude.exe", "", "Claude"), ("ollama.exe", "", "Ollama"), ("chrome.exe", "", ""),
+                                      ("node.exe", r"C:\x\node_modules\@openai\codex\bin\codex.js", "Codex"), ("node.exe", "vite.js", ""),
+                                      ("python.exe", "engine/jarvis_engine.py", "Jarvis")):
+            self.assertEqual(server._agent_name(process, script), name, process)
+
+    def test_process_table_has_this_process(self):
+        me = server.psutil.Process()
+        pid, name, cpu, rss = next(r for r in server._process_table() if r[0] == me.pid)
+        self.assertEqual(name.lower(), me.name().lower())
+        self.assertAlmostEqual(cpu, sum(me.cpu_times()[:2]), delta=1)
+        self.assertLess(abs(rss - me.memory_info().rss), 50 * 2 ** 20)
+
+    def test_cpu_is_a_share_of_the_whole_computer(self):
+        with mock.patch.object(server, "_process_table", return_value=[(0, "", 99, 0), (7, "app.exe", 5.0, 2 ** 20), (8, "app.exe", 9.0, 2 ** 20)]), \
+                mock.patch.object(server.psutil, "cpu_count", return_value=4), mock.patch.object(server.time, "monotonic", return_value=12.0):
+            apps, agents, _ = server._running((10.0, {7: 3.0}))  # 2 CPU seconds in 2 s on 4 cores; 8 is new
+        self.assertEqual((apps, agents), ([{"name": "app", "count": 2, "cpu": 25.0, "mb": 2}], []))
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.now = server.time.time()
+        for target, name, value in ((server, "PANEL_FILE", Path(d.name) / "p.json"), (server.time, "sleep", lambda s: None),
+                                    (server.time, "time", lambda: self.now), (server, "_monitors", lambda: [(0, 0), (-1920, 0), (1920, 0)])):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def shown(self):
+        return {p["view"]: p["position"] for p in server.open_panels()}
+
+    def test_open_until_hidden_or_too_old(self):
+        self.assertEqual(server.open_panels(), [])
+        self.assertIn("Busiest apps: ", server.show_panel("processes"))
+        self.assertEqual(self.shown(), {"processes": "bottom right"})
+        self.assertTrue(server.show_panel("nonsense").startswith("Error"))
+        self.now += 601
+        self.assertEqual(server.open_panels(), [])
+        server.show_panel("agents")
+        server.show_panel(hide=True)
+        self.assertEqual(server.open_panels(), [])
+
+    def test_several_at_once(self):
+        server.show_panel("system", position="top left")
+        server.show_panel("agents", position="top right", minutes=2)
+        server.show_panel("processes")
+        self.assertEqual(self.shown(), {"system": "top left", "agents": "top right", "processes": "bottom right"})
+        self.assertEqual([p["id"] for p in server.open_panels()], [1, 2, 3])
+        self.assertIn("is already there", server.show_panel("all", position="top left"))
+        server.show_panel("system", position="bottom left")  # the same view again: moved, not doubled
+        self.assertEqual(self.shown()["system"], "bottom left")
+        self.now += 121  # each has its own time
+        self.assertEqual(set(self.shown()), {"system", "processes"})
+        server.show_panel(hide=True, panel="bottom left")
+        self.assertEqual(self.shown(), {"processes": "bottom right"})
+
+    def test_a_free_place_when_none_is_asked_for(self):
+        for v in server._PANEL_VIEWS:
+            server.show_panel(v)
+        self.assertEqual(len(set(self.shown().values())), 4)
+
+    def test_change_one_of_several(self):
+        server.show_panel("system", position="top left")
+        server.show_panel("agents", position="top right")
+        self.assertTrue(server.change_panel(size="bigger").startswith("Error: say which one"))
+        for target, size in (("agents", "small"), ("top right", "large"), ("2", "medium"), ("the right one", "extra large"), ("top right agents", "small")):
+            self.assertFalse(server.change_panel(size=size, panel=target).startswith("Error"), target)
+            self.assertEqual([p["size"] for p in sorted(server.open_panels(), key=lambda p: p["id"])], ["medium", size], target)
+        for target in ("processes", "bottom left", "7", "blue", "top"):
+            self.assertTrue(server.change_panel(size="small", panel=target).startswith("Error"), target)
+        self.assertIn("already there", server.change_panel(position="right", panel="system"))
+        self.assertIn("already shows that", server.change_panel(view="agents", panel="system"))
+        self.assertFalse(server.change_panel(position="right", monitor="2", panel="system").startswith("Error"))  # same corner, other screen
+        server.change_panel(view="processes", panel="agents")
+        self.assertEqual(self.shown(), {"system": "top right", "processes": "top right"})
+
+    def test_a_part_of_the_all_panel_means_that_panel(self):
+        server.show_panel("all")
+        self.assertFalse(server.change_panel(size="large", panel="system").startswith("Error"))
+
+    def test_places(self):
+        for said, now, place in (("top left", "bottom right", "top left"), ("to the upper-right corner", "bottom left", "top right"),
+                                 ("left", "top right", "top left"), ("up", "bottom left", "top left"), ("the middle", "top left", "middle center"),
+                                 ("top center", "bottom left", "top center"), ("center left", "top right", "middle left"), ("over there", "top left", "")):
+            self.assertEqual(server._place(said, now), place, said)
+
+    def test_changes_stay_until_closed(self):
+        self.assertTrue(server.change_panel("top left").startswith("Error: the panel is not open"))
+        server.show_panel("processes")
+        opened = server.open_panels()[0]["until"]
+        server.change_panel(position="top left", size="bigger", view="agents", monitor="right monitor")
+        mine = {"id": 1, "view": "agents", "position": "top left", "size": "large", "monitor": 3, "minutes": 10, "until": opened}
+        self.assertEqual(server.open_panels(), [mine])
+        for bad in ({"position": "somewhere"}, {"size": "blue"}, {"view": "x"}, {"monitor": "4"}, {"monitor": "x"}, {"minutes": -1},
+                    {"minutes": 9999}, {}, {"size": "small", "view": "x"}):
+            self.assertTrue(server.change_panel(**bad).startswith("Error"), bad)
+        self.assertEqual(server.open_panels(), [mine])  # a refused change changes nothing
+        server.change_panel(size="extra large")
+        self.assertIn("as large as it gets", server.change_panel(size="bigger"))
+        self.now += 601  # time ran out: not closed by the user
+        self.assertEqual(server.open_panels(), [])
+        server.show_panel("agents")
+        self.assertEqual((server.open_panels()[0]["position"], server.open_panels()[0]["size"]), ("top left", "extra large"))
+        server.show_panel(hide=True)
+        server.show_panel("agents")
+        self.assertEqual((server.open_panels()[0]["position"], server.open_panels()[0]["size"]), ("bottom right", "medium"))
+
+    def test_custom_time(self):
+        server.show_panel("agents", minutes=2)
+        self.assertEqual(server.open_panels()[0]["until"], self.now + 120)
+        server.change_panel(minutes=30)
+        self.now += 1790
+        self.assertEqual(len(server.open_panels()), 1)
+        self.now += 11
+        self.assertEqual(server.open_panels(), [])
+        self.assertTrue(server.show_panel(minutes=-1).startswith("Error"))
+
+    def test_monitor_words(self):
+        screens = [(0, 0), (-1920, 0), (1920, 0)]
+        for said, now, number in (("2", 1, 2), ("second monitor", 1, 2), ("screen three", 1, 3), ("the left display", 1, 2), ("right", 1, 3),
+                                  ("other", 3, 1), ("main screen", 2, 1), ("top left screen", 1, 0), ("monitor 9", 1, 9)):
+            self.assertEqual(server._monitor(said, now, screens), number, said)
+        self.assertEqual(server._monitor("other", 1, [(0, 0)]), 2)  # reported as "only one monitor"
+
+    def test_network_speed_is_per_second(self):
+        net = types.SimpleNamespace
+        with mock.patch.object(server.psutil, "net_io_counters", return_value=net(bytes_recv=3000, bytes_sent=500)), \
+                mock.patch.object(server.time, "monotonic", return_value=12.0), mock.patch.object(server.shutil, "which", return_value=None):
+            got, _ = server.panel_sample("system", (net(bytes_recv=1000, bytes_sent=900), 10.0, None))
+        self.assertEqual((got["down"], got["up"]), (1000, 0))  # a counter that went back is not negative traffic
+
+
+class SelfChecks(unittest.TestCase):
+    def test_files(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "a.txt")
+            self.assertTrue(server.write_file(str(f), "one\r\ntwo\n").startswith("Wrote"))
+            self.assertEqual(f.read_bytes().split(), [b"one", b"two"])
+            self.assertNotIn(b"\r\r", f.read_bytes())
+            self.assertTrue(server.write_file(str(f), "three é", append=True).startswith("Wrote"))
+            self.assertTrue(server.move_path(str(f), str(Path(d, "b.txt"))).startswith("Moved"))
+            with mock.patch.object(server.shutil, "move", return_value=str(f)):
+                self.assertTrue(server.move_path(str(Path(d, "b.txt")), str(f)).startswith("Not confirmed"))
+
+    @unittest.skipUnless(server.IS_WIN, "Windows only")
+    def test_typed_text_is_looked_for(self):
+        def typed(text, *fields):
+            left = list(fields)
+            with mock.patch.object(server, "_target", return_value=(1, "Notes")), mock.patch.object(server, "_send_keys"), \
+                    mock.patch.object(server, "_wait_for", lambda seen, s: seen()), \
+                    mock.patch.object(server, "_field_text", lambda: left.pop(0) if len(left) > 1 else left[0]):
+                return server.type_text(text)
+        self.assertIn("it is there", typed("hi there", "", "well, hi there"))
+        self.assertIn("did not change", typed("hi", "old", "old"))
+        self.assertIn("something else", typed("hi", "old", "new"))
+        self.assertIn("can't be read back", typed("hi", None))
+        with mock.patch.object(server, "_send_unicode") as sent:  # SendKeys would leave the é out
+            self.assertIn("it is there", typed("café", "", "café"))
+            sent.assert_called_once_with("café")
+        self.assertTrue(typed("send\n", "", "").startswith("Typed"))
+
+    @unittest.skipUnless(server.IS_WIN, "Windows only")
+    def test_no_keys_when_the_window_is_not_in_front(self):
+        import win32gui
+        with mock.patch.object(server, "_find_window", return_value=1), mock.patch.object(server, "_focus"), \
+                mock.patch.object(win32gui, "GetWindowText", return_value="Notes"), mock.patch.object(server, "_in_front", return_value=False), \
+                mock.patch.object(server, "_send_keys") as keys:
+            for did in (server.press_keys("^s"), server.type_text("x")):
+                self.assertTrue(did.startswith("Error: nothing done"), did)
+        keys.assert_not_called()
+
+
+class CudaLibs(unittest.TestCase):
+    @unittest.skipUnless(server.IS_WIN, "Windows only")
+    def test_every_folder_is_searched(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(server.os.environ), mock.patch.object(server.os, "add_dll_directory") as add:
+            for part in ("cublas", "cudnn"):
+                Path(d, part, "bin").mkdir(parents=True)
+            nvidia = types.SimpleNamespace(submodule_search_locations=[d])
+            with mock.patch("importlib.util.find_spec", side_effect=lambda n: nvidia if n == "nvidia" else None):
+                server.find_cuda_libs.__wrapped__()
+            self.assertEqual([Path(c.args[0]).parent.name for c in add.call_args_list], ["cublas", "cudnn"])
+            self.assertIn(str(Path(d, "cudnn", "bin")), server.os.environ["PATH"])
 
 
 if __name__ == "__main__":

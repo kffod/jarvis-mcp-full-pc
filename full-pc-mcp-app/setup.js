@@ -395,6 +395,8 @@ const pages = [
       <p class="lead">Who answers your requests. If the default can't, Jarvis asks the backups you tick, in the order shown.</p>
       <label class="radio${cfg.local_only ? ' on' : ''}" style="margin-bottom:18px"><input type="checkbox" id="localOnly"${cfg.local_only ? ' checked' : ''}>
         <span><b>Local only</b><small>Jarvis never uses Claude or a cloud API, not even as a backup. Only the local model and model servers on this computer or your own network answer. Setup still downloads the models once.</small></span></label>
+      ${PLATFORM === 'win32' && !cfg.local_only ? `<label class="radio${cfg.screen_context_cloud ? ' on' : ''}" style="margin-bottom:18px"><input type="checkbox" id="screenCloud"${cfg.screen_context_cloud ? ' checked' : ''}>
+        <span><b>Tell Claude and cloud models what's on screen</b><small>Sends the active window's title, the text you have selected and the titles of other open windows with every request, so “fix this” just works. Never password fields, password managers or private browsing. Models on your own network always get it.</small></span></label>` : ''}
       <h3>Default</h3>
       <div class="seg" id="brainSeg" style="margin-bottom:${cfg.local_only ? 8 : 18}px">
         ${[['claude', 'Claude'], ['local', 'Local model'], ['api', 'API / server']].map(([v, l]) => `<button type="button" data-b="${v}" class="${cfg.brain === v ? 'on' : ''}"${brainBlocked(v) ? ' disabled' : ''}>${l}</button>`).join('')}
@@ -483,6 +485,7 @@ const binders = [
       render();
     };
     for (const c of document.querySelectorAll('[data-backup]')) c.onchange = () => { setBackup(c.dataset.backup, c.checked); render(); };
+    if ($('screenCloud')) $('screenCloud').onchange = e => { cfg.screen_context_cloud = e.target.checked; e.target.closest('label').classList.toggle('on', e.target.checked); };
     $('localOnly').onchange = e => {
       cfg.local_only = e.target.checked;
       if (cfg.local_only && brainBlocked(cfg.brain)) {

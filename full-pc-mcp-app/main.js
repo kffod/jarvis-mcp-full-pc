@@ -31,7 +31,7 @@ const ICON = path.join(__dirname, 'icon.png');
 const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'jarvis.desktop'); // Linux
 const MENU_ENTRY = path.join(os.homedir(), '.local', 'share', 'applications', 'jarvis.desktop'); // Linux
 
-let win = null, overlay = null, tray = null, engine = null, quitting = false, recovered = false;
+let win = null, overlay = null, labels = null, tray = null, engine = null, quitting = false, recovered = false;
 let lastReady = null, lastStatus = { state: 'loading', text: 'Starting...' }, brain = null, muted = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -169,13 +169,18 @@ function startEngine() {
     if (ev.type === 'brain') brain = ev.brain;
     if (ev.type === 'muted') muted = ev.value;
     if (ev.type === 'status') lastStatus = ev;
-    if (ev.type !== 'level') updateTray();
-    broadcast(ev);
+    if (ev.type !== 'level' && ev.type !== 'panels') updateTray();
+    if (ev.type === 'leave') return leave(ev.restart);
+    if (ev.type === 'panels') showPanels(ev);
+    else if (ev.type === 'labels') showLabels(ev.items);
+    else broadcast(ev);
   });
   child.on('exit', async code => {
     if (engine !== child) return;
     engine = null;
+    showLabels([]);
     if (quitting) return;
+    showPanels({ panels: [] });
     // an update that needs new Python packages crashes the engine at once: open setup, which installs them
     if (code && Date.now() - started < 20000 && !recovered) {
       recovered = true;
@@ -192,6 +197,17 @@ function stopEngine() {
   engine = null;
   try { old.stdin.write('{"cmd":"quit"}\n'); } catch { }
   setTimeout(() => { try { old.kill(); } catch { } }, 1500);
+}
+// The user told Jarvis to close or restart itself. The old engine must be gone first: two don't fit on a small graphics card.
+function leave(restart) {
+  const child = engine;
+  quitting = true;
+  let gone = false;
+  const go = () => { if (gone) return; gone = true; if (restart) app.relaunch(); app.quit(); };
+  if (!child) return go();
+  child.once('exit', go);
+  setTimeout(go, 5000);
+  stopEngine();
 }
 function send(cmd) {
   if (engine && engine.stdin.writable) engine.stdin.write(JSON.stringify(cmd) + '\n');
@@ -239,6 +255,66 @@ function createOverlay() {
   overlay.once('ready-to-show', () => overlay.showInactive());
 }
 
+// Numbers over everything clickable, on the monitor the window is on. Click-through, like the overlay.
+function showLabels(items) {
+  if (!items.length || quitting) { if (labels) labels.hide(); return; }
+  const dip = items.map(i => ({ n: i.n, ...screen.screenToDipPoint({ x: i.left, y: i.top }) })); // screen pixels -> CSS pixels
+  const { bounds } = screen.getDisplayNearestPoint(dip[0]);
+  const draw = () => {
+    labels.setBounds(bounds);
+    labels.webContents.send('engine', { type: 'labels', items: dip.map(({ n, x, y }) => ({ n, x: x - bounds.x, y: y - bounds.y })) });
+    labels.showInactive();
+  };
+  if (labels) return labels.webContents.isLoading() ? labels.webContents.once('did-finish-load', draw) : draw();
+  labels = new BrowserWindow({
+    ...bounds, transparent: true, frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true,
+    hasShadow: false, alwaysOnTop: true, show: false, title: 'Jarvis labels',
+    webPreferences: { preload: path.join(__dirname, 'preload.js') },
+  });
+  labels.setIgnoreMouseEvents(true);
+  labels.setAlwaysOnTop(true, 'screen-saver');
+  labels.webContents.once('did-finish-load', draw);
+  labels.loadFile('labels.html');
+}
+
+// The live panels: one window per monitor that has any. Click-through like the overlay, so only Jarvis can move them.
+const panelWins = new Map(); // display id -> window
+let panelData = null;
+function panelDisplays() { // counted as in the engine: the main one, then left to right
+  const main = screen.getPrimaryDisplay();
+  return [main, ...screen.getAllDisplays().filter(d => d.id !== main.id).sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)];
+}
+function showPanels({ panels, data }) {
+  if (quitting) return;
+  panelData = panels.length ? data || panelData : null;
+  const displays = panelDisplays(), on = new Map(displays.map(d => [d.id, []]));
+  for (const p of panels) on.get((displays[p.monitor - 1] || displays[0]).id).push(p); // unplugged: back to the main one
+  for (const [id, w] of panelWins) if (!on.has(id)) { w.destroy(); panelWins.delete(id); }
+  for (const d of displays) {
+    const mine = on.get(d.id);
+    let w = panelWins.get(d.id);
+    if (!w && !mine.length) continue;
+    const msg = { type: 'panels', panels: mine, data: panelData, fresh: !!data };
+    const draw = () => {
+      if (w.isDestroyed()) return;
+      w.setBounds(d.workArea);
+      w.webContents.send('engine', msg);
+      if (mine.length) w.showInactive(); else w.hide();
+    };
+    if (w) { if (w.webContents.isLoading()) w.webContents.once('did-finish-load', draw); else draw(); continue; }
+    w = new BrowserWindow({
+      ...d.workArea, transparent: true, frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true,
+      hasShadow: false, alwaysOnTop: true, show: false, title: 'Jarvis panel',
+      webPreferences: { preload: path.join(__dirname, 'preload.js') },
+    });
+    panelWins.set(d.id, w);
+    w.setIgnoreMouseEvents(true);
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.webContents.once('did-finish-load', draw);
+    w.loadFile('panel.html');
+  }
+}
+
 // ---------- tray ----------
 function updateTray() {
   if (!tray) return;
@@ -265,6 +341,9 @@ function setBrain(name) {
 function openSetup() {
   stopEngine();
   if (overlay) { overlay.destroy(); overlay = null; }
+  if (labels) { labels.destroy(); labels = null; }
+  for (const w of panelWins.values()) w.destroy();
+  panelWins.clear();
   win.loadFile('setup.html');
   showWindow();
 }

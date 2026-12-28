@@ -129,6 +129,8 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 
 ## Why Full PC MCP
 
+- **Checks its own work.** After opening, closing, typing, moving, writing or deleting, the tools look whether it really happened and say so when it didn't, so Jarvis tries again or tells you instead of saying "done".
+- **"Restart yourself", "shut yourself down"** restart or close Jarvis. "Shut down" alone could mean the PC, so it asks.
 - **Voice first, no clicking.** Always-on wake word, follow-up questions without repeating "Jarvis" (or the name you give it), barge-in ("stop"), and a global hotkey (`Ctrl+Alt+V`). Replies start speaking while the model is still writing.
 - **Bring any brain.** Claude (your subscription or an API key), **any OpenAI-compatible API** (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together), your **own model server** (vLLM, NVIDIA NIM, SGLang, llama.cpp, LM Studio), or **Ollama** on this computer or on another box like a **DGX Spark**. If the default brain can't answer, the backups you tick take over, in order. Setup finds LM Studio, llama.cpp and vLLM servers already running on this computer, and its **Test** button says whether a model can use tools (which is how Full PC MCP controls the computer).
 - **Fits your hardware.** The setup wizard detects your GPUs, VRAM, RAM and microphones and picks the biggest preset its VRAM estimate says fits (CPU only, 6 GB+ GPU, 10 GB+ GPU, Apple Silicon). You can choose the GPU, the models, the context size, how many layers go on the GPU and how long models stay loaded, with a live VRAM estimate.
@@ -201,6 +203,9 @@ npm start
 | A follow-up within ~18 s | No wake word needed (adjustable up to 60 s) |
 | "Listen longer" / "give me a minute" | Waits a full minute for your next words, until it goes quiet |
 | "Stop" / "Jarvis" while it talks, or `Ctrl+Alt+V` | Interrupts immediately |
+| Just talk over a reply ("no, the other one") | It stops and does that instead; "okay" or "uh-huh" lets it carry on. With speakers instead of a headset, once it has heard its own voice only "stop" or its name interrupts |
+| Pause in the middle of a sentence | It waits about 2 seconds for the rest when the last word ("the", "and", "um") or your tone says there is more ([Smart Turn](https://github.com/pipecat-ai/smart-turn), 8 MB, downloaded once, runs on the CPU). `"natural_talk": false` in the config turns this and talking over it off |
+| "Show numbers", then "click 7" (Windows) | Numbers everything clickable in the window you're in; no AI needed. "Hide numbers" removes them |
 | "Remember that my projects are in D:\Work" | Saves a lesson that is used in later answers |
 | "That's wrong" | Flags the last answer and asks what it should have done |
 | "Should I close Edge?" (Full PC MCP asks) | Say yes or no, type it, or click **Yes** / **No** in the app. Silence means no |
@@ -263,6 +268,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `delete_path` | Delete (to the Recycle Bin or Trash) | Yes |
 | `move_path` | Move or rename (never overwrites) | |
 | `open_item` | Open apps, files, folders, URLs | |
+| `web_inspect` | Inspect a website like a browser's developer tools: console errors, network requests, load times, tags, structure, accessibility gaps, security headers, robots.txt and sitemap. Uses your Chrome or Edge, hidden, with an empty profile (not signed in). On Windows, without an address: the page open in your browser | Yes, for addresses on this computer or your own network |
 | `web_fetch` | Fetch a web page and return its readable text, tables and links (no browser window); long pages come in parts | Yes, for addresses on this computer or your own network |
 | `net_check` | Is a site or server reachable, and if not, is it the site or this computer's internet? Name lookup, connection, web request | |
 | `port_check` | Is something answering on a host and port | |
@@ -278,6 +284,9 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `media` | Play / pause, next, previous, stop for whatever is playing; volume: read, set 0-100, up, down, mute | |
 | `web_search` | Search the web: titles, links and snippets (Brave Search; add a free key in setup). The Claude brain uses Claude's own web search instead | |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
+| `click_on`, `show_labels` (Windows) | Click a button, link, tab or field by its name, or by a number shown on it. No screenshot, so the local model can use them too | Yes, before buttons such as Delete, Uninstall, Buy or Pay |
+| `show_panel`, `change_panel` | "Show graphs", "show running processes", "show agents": a live panel on the overlay with CPU, memory, GPU (NVIDIA) and network graphs, the busiest apps, and the AI agents running (Claude, Codex, Ollama and others) with what Jarvis is working on. It ignores the mouse and changes only when you ask (`change_panel`): "move the panel to the top left", "make the panel bigger", "switch the panel to agents", "put the panel on monitor 2", "hide the panel after 5 minutes". Your changes stay until you ask again or close it. "Hide graphs" closes it; otherwise it closes after 10 minutes or the time you gave. Several can be open at once, one per view, each with its own place, size and time: "system graphs in the top left corner", "agents in the top right corner", then "make the top left panel bigger" or "hide the agents" (or by the number each one shows) | |
+| `shortcut` (Windows) | Do something with the app's own keyboard shortcut, by name: "new tab", "save", "command palette", "snap left", "show desktop". Knows the keys for browsers, File Explorer, VS Code, terminals, Office, Outlook and Notepad. Said on its own ("new tab"), it needs no brain | Before sending an email |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
 | `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |
 | `screenshot` | Capture the screen (Claude can see it) | |
@@ -312,9 +321,11 @@ python training/finetune.py eval --adapter training/out/adapter
 python training/finetune.py ollama      # merge and `ollama create jarvis-local`; then set the local model to jarvis-local
 ```
 
+No GPU, or want a bigger model? Open `training/colab.ipynb` in [Google Colab](https://colab.research.google.com): it trains Qwen2.5-1.5B on Google's GPU, from generated tasks only unless you choose to upload your conversations.
+
 If your Ollama can't import the merged model directly ("unsupported architecture"), convert it to GGUF with llama.cpp's `convert_hf_to_gguf.py` (it needs `pip install gguf sentencepiece`) and run `finetune.py ollama --gguf <file>`; the command prints the exact steps.
 
-The generated tasks cover apps, files, windows, keys and many shell commands (commands before clicking), in every reply style, including saying no without retrying. Your conversations are read from a copy of the Full PC MCP data folder; any about logins, passwords or codes are left out, so the model can't learn to repeat one. `training/data` and `training/out` stay out of git.
+The generated tasks cover apps, files, windows, keys and many shell commands (commands before clicking), in every reply style, including saying no without retrying. Your conversations are read from a copy of the Full PC MCP data folder; any about logins, passwords or codes, or that name people or employers found in email addresses and Teams window titles, are left out, so the model can't learn to repeat them (other names can remain: look through `training/data` before you share a model). So are requests that need tools a small local model doesn't get, such as clicking on a screenshot. `training/data` and `training/out` stay out of git.
 
 ## Use it as an MCP server only
 
