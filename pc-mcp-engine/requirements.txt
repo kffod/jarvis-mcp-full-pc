@@ -10,6 +10,7 @@ mcp>=2.3,<3  # MCP Python SDK 2.x (MCPServer)
 psutil
 pillow
 pywin32 ; sys_platform == "win32"
+comtypes>=1.4 ; sys_platform == "win32"  # Windows UI Automation: click_on, show_labels, what's on screen
 pynput==1.8.2 ; sys_platform == "darwin"
 six ; sys_platform == "linux"
 python-xlib>=0.33 ; sys_platform == "linux"

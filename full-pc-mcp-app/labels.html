@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+  <title>Jarvis labels</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    /* black on yellow with a dark edge: readable over light and dark apps */
+    b { position: absolute; transform: translate(-35%, -35%); padding: 0 4px; min-width: 9px; text-align: center;
+      font: 700 12px/16px "Segoe UI", system-ui, sans-serif; color: #000; background: #ffd83d;
+      border: 1px solid #000; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <script>
+    // Numbers over everything clickable ("click 7"). The app sends positions already in this window's coordinates.
+    window.jarvis.on(ev => {
+      if (ev.type !== 'labels') return;
+      document.body.replaceChildren(...ev.items.map(({ n, x, y }) => {
+        const b = document.createElement('b');
+        b.textContent = n;
+        b.style.left = `${Math.max(6, x)}px`;
+        b.style.top = `${Math.max(6, y)}px`;
+        return b;
+      }));
+    });
+  </script>
+</body>
+</html>

@@ -10,8 +10,10 @@ what it memorized.
     python training/make_data.py --real-data <dir>    # a Full PC MCP data folder (holds interactions.jsonl)
 """
 import argparse
+import collections
 import json
 import os
+import platform
 import random
 import re
 import shutil
@@ -61,6 +63,8 @@ COMMANDS = [
       "linux": "mkdir -p ~/Documents/{x}"}, "", "I made the {x} folder in Documents."),
 ]
 FOLDERS = (["Downloads", "Desktop", "Documents"], ["Pictures", "Music"])
+FILES = ([("Documents", "notes.txt", "buy milk"), ("Downloads", "list.txt", "water the plants"),  # (folder, file, text)
+          ("Desktop", "ideas.txt", "paint the fence")], [("Desktop", "todo.txt", "call the bank")])
 NAMES = (["Invoices", "Taxes", "Holiday"], ["Projects2027", "Recipes"])
 CHAT = (  # (question, answer): general knowledge needs no tool
     [("what's 15 percent of 80", "That's 12."), ("tell me a joke", "I told my computer a joke. It didn't laugh; it just crashed."),
@@ -97,23 +101,28 @@ def task_bank(osn: str, split: int) -> list:
     out.append((("save this file", "save what I'm working on")[split], "press_keys", {"keys": "^s"}, "Pressed ^s", "Saved.", "keys"))
     out.append((("type hello team", "write good morning everyone")[split], "type_text",
                 {"text": ("hello team", "good morning everyone")[split]}, "Typed it", "Typed it.", "keys"))
-    note = ("~/Documents/notes.txt", "~/Desktop/todo.txt")[split]
-    item = ("buy milk", "call the bank")[split]
-    out += [
-        ((f"make a note that says {item}", f"write {item} into a new note")[split], "write_file",
-         {"path": note, "content": item + "\n"}, f"Wrote {len(item) + 1} chars to {note}", "Saved the note.", "file"),
-        ((f"add pay rent to {note}", f"append pay rent to my {Path(note).stem} file")[split], "write_file",
-         {"path": note, "content": "pay rent\n", "append": True}, f"Wrote 9 chars to {note}", "Added it.", "file"),
-        ((f"read me {note}", f"what's in {Path(note).name}")[split], "read_file", {"path": note},
-         f"{item}\npay rent\n", f"It says: {item}, and pay rent.", "file"),
-        ((f"what's in my {folders[0]} folder", f"list the files in {folders[0]}")[split], "list_dir", {"path": f"~/{folders[0]}"},
-         "D   photos\n      2048 report.pdf", "There's a photos folder and report.pdf.", "file"),
-        ((f"rename {note} to old-{Path(note).name}", f"change the name of {Path(note).name} to old-{Path(note).name}")[split],
-         "move_path", {"src": note, "dst": str(Path(note).with_name("old-" + Path(note).name)).replace("\\", "/")},
-         "Moved to ...", "Renamed it.", "risky"),
-        ((f"delete {note}", f"get rid of {Path(note).name}")[split], "delete_path", {"path": note},
-         f"Moved to {TRASH[osn].replace('the ', '').title()}: {note}", f"Moved it to {TRASH[osn]}.", "risky"),
-    ]
+    if split == 0:  # no place named: notes go to Documents
+        out.append(("make a note that says buy milk", "write_file", {"path": "~/Documents/notes.txt", "content": "buy milk\n"},
+                    "Wrote 9 chars to ~/Documents/notes.txt", "Saved the note.", "file"))
+    for folder, name, item in FILES[split]:
+        path, old = f"~/{folder}/{name}", f"~/{folder}/old-{name}"
+        for w in ((path, f"{name} in my {folder} folder"), (f"{name} on my {folder}",))[split]:
+            out += [
+                ((f"write {item} to {w}", f"put {item} into a new file, {w}")[split], "write_file",
+                 {"path": path, "content": item + "\n"}, f"Wrote {len(item) + 1} chars to {path}", "Saved the note.", "file"),
+                ((f"add pay rent to {w}", f"append pay rent to {w}")[split], "write_file",
+                 {"path": path, "content": "pay rent\n", "append": True}, f"Wrote 9 chars to {path}", "Added it.", "file"),
+                ((f"read me {w}", f"what's in {w}")[split], "read_file", {"path": path},
+                 f"{item}\npay rent\n", f"It says: {item}, and pay rent.", "file"),
+                ((f"rename {w} to old-{name}", f"change the name of {w} to old-{name}")[split], "move_path",
+                 {"src": path, "dst": old}, "Moved to ...", "Renamed it.", "risky"),
+                ((f"delete {w}", f"get rid of {w}")[split], "delete_path", {"path": path},
+                 f"Moved to {TRASH[osn].replace('the ', '').title()}: {path}", f"Moved it to {TRASH[osn]}.", "risky"),
+            ]
+    for f in (folders, folders[:1])[split]:
+        for p in (["what's in my {x} folder", "what files are in {x}"], ["list the files in {x}"])[split]:
+            out.append((p.format(x=f), "list_dir", {"path": f"~/{f}"}, "D   photos\n      2048 report.pdf",
+                        "There's a photos folder and report.pdf.", "file"))
     for train_p, eval_p, slot, cmd, result, reply in COMMANDS:
         for p in (train_p, eval_p)[split]:
             for x in {"folder": folders, "name": names}.get(slot, [""]):
@@ -156,9 +165,10 @@ def example(osn: str, tools: list, text: str, tool, args: dict, result: str, rep
 
 
 def os_tools(osn: str) -> list:
-    """The tool list the local model gets on that OS (descriptions differ: PowerShell vs bash, Recycle Bin vs Trash)."""
+    """The core tools, all a small local model gets (more don't fit finetune.py's --max-len), on that OS
+    (descriptions differ: PowerShell vs bash, Recycle Bin vs Trash)."""
     tools = []
-    for t in j.LOCAL_TOOLS.values():
+    for t in (j.LOCAL_TOOLS[name] for name in j.CORE_TOOLS):
         docs = getattr(getattr(server, t.name, None), "os_docs", None) or {}
         tools.append({"type": "function", "function": {"name": t.name, "description": docs.get(osn, t.description or ""),
                                                        "parameters": t.input_schema}})
@@ -171,9 +181,53 @@ SENSITIVE = re.compile(r"pass(?:word|code|phrase)?\b|\bpin\b|\botp\b|token|secre
 assert SENSITIVE.search("type my password") and SENSITIVE.search("the code is 492817") and not SENSITIVE.search("open chrome")
 
 
+EMAIL = re.compile(r"([\w.+-]+)@([\w-]+)\.\w+")
+TITLE_NAME = re.compile(r"(\w+), (\w+)(?: \(You\))? \|[^|\"]*\| \S+@")  # a Teams window title: "Doe, Jane | Org | mail"
+COMMON = {"gmail", "outlook", "hotmail", "yahoo", "icloud", "github", "example", "info", "support", "admin", "contact",
+          "hello", "team", "noreply", "reply", "mail"}  # in email addresses, but nobody's name
+HOME = re.compile(rf"(?:[a-z]:)?[\\/]+(?:users|home)[\\/]+(?:{re.escape(Path.home().name)}|[^\\/\"'\s]+)", re.I)
+
+
+def private_words(text: str) -> set:
+    """Names of people and employers in the log, from its email addresses and Teams window titles."""
+    words = {w for names in TITLE_NAME.findall(text) for w in names}
+    for user, domain in EMAIL.findall(text):
+        words |= {domain, *(w for w in re.split(r"[\W\d_]+", user) if len(w) > 3)}
+    return {w.lower() for w in words if len(w) > 2} - COMMON
+
+
+assert private_words("Doe, Jane | Acme Corp | j.smithson2@acme.com | Teams") == {"doe", "jane", "smithson", "acme"}
+assert HOME.sub("~", r"C:\Users\jane\Desktop\a.txt") == r"~\Desktop\a.txt"
+
+
+def scrub(v):
+    """v with home folders shortened to ~ and this computer's name removed, in every string inside it."""
+    if isinstance(v, str):
+        return re.sub(rf"\b{re.escape(platform.node() or 'localhost')}\b", "PC", HOME.sub("~", v), flags=re.I)
+    if isinstance(v, dict):
+        return {k: scrub(x) for k, x in v.items()}
+    return [scrub(x) for x in v] if isinstance(v, list) else v
+
+
+def why_not(msgs: list, offered: set, private: re.Pattern) -> str:
+    """Why a logged conversation (without its system prompt) can't be trained on; "" when it can."""
+    text, asked = json.dumps(msgs, ensure_ascii=False), msgs[0]["content"]
+    if SENSITIVE.search(text):
+        return "logins or codes"
+    if EMAIL.search(text) or private.search(text):
+        return "names or email addresses"
+    if any(c["function"]["name"] not in offered for m in msgs for c in m.get("tool_calls", [])):
+        return "tools the local model doesn't have"
+    if len(msgs) == 2 and len(asked.split()) < 3:
+        return "too short to mean anything alone"
+    if re.search(r"\bcall me\b|\bboss\b", f"{asked} {msgs[-1]['content']}", re.I):
+        return "another way to address you"  # the prompt fixes one
+    return ""
+
+
 def real_examples(data_dir: Path) -> list:
     """Your logged conversations, exported the way the Learning panel does, from a copy (your folder is not touched).
-    Conversations about logins and codes are left out."""
+    Left out: logins and codes, people's names, and what the local model can't do or learn from (why_not)."""
     if not (data_dir / "interactions.jsonl").exists():
         return []
     tmp = Path(tempfile.mkdtemp())
@@ -184,10 +238,19 @@ def real_examples(data_dir: Path) -> list:
     rows = [json.loads(line) for line in (Path(ex["dir"]) / "sft.jsonl").read_text(encoding="utf-8").splitlines()]
     shutil.rmtree(tmp, ignore_errors=True)
     tools = os_tools(sys.platform if sys.platform in TRASH else "linux")
-    kept = [r for r in rows if not SENSITIVE.search(json.dumps(r["messages"][1:], ensure_ascii=False))]
-    print(f"your conversations: {len(rows)}, left out {len(rows) - len(kept)} about logins or codes")
-    return [{"messages": r["messages"], "tools": tools, "os": sys.platform, "kind": "real", "mood": None,
-             "expect": None} for r in kept]
+    words = private_words(json.dumps([r["messages"][1:] for r in rows], ensure_ascii=False))
+    private = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(words)))})" if words else r"(?!)", re.I)
+    offered, kept, dropped = {t["function"]["name"] for t in tools}, [], collections.Counter()
+    for r in rows:
+        msgs = scrub(r["messages"][1:])
+        if why := why_not(msgs, offered, private):
+            dropped[why] += 1
+            continue
+        msgs[-1]["content"] = j.with_address(msgs[-1]["content"])
+        kept.append({"messages": [r["messages"][0], *msgs], "tools": tools, "os": sys.platform, "kind": "real",
+                     "mood": None, "expect": None})
+    print(f"your conversations: {len(rows)}, kept {len(kept)}, left out: {dict(dropped)}")
+    return kept
 
 
 def main():

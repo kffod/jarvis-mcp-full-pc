@@ -21,6 +21,9 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 
 - The risky-command check is keyword-based. A disguised command (aliases, encoded commands, scripts written to disk and then run) can slip past it. Hardening ideas are welcome.
 - The keyboard and mouse tools (`press_keys`, `type_text`, `mouse_click`, `mouse_drag` and the others) can do anything you could do at the keyboard and mouse, and what they type is not checked for risky commands.
+- `shortcut` asks before sending an email. Its other shortcuts, "close window" and "cut" included, are pressed without asking.
+- `click_on` asks before clicking a button whose name sounds destructive or costs money (Delete, Uninstall, Buy, Pay and similar), by keyword. Other names, "Send" included, are clicked without asking.
+- On Windows, models on your own network are told the active window's title, the text selected in it and other open windows' titles. Claude and cloud models get this only when you turn it on in Settings. Password fields, and windows whose titles look like password managers or private browsing, are left out; other sensitive titles or selections are not recognised.
 - Whoever can speak to your microphone can talk to Jarvis. Mute it (tray or title bar) when you don't want that.
 - The brain that answers sees your prompt, the lessons that apply to it and tool results. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service. For anything that must stay on your PC, set up only the local model.
 

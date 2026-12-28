@@ -2,7 +2,9 @@
 system voices and brain helpers. Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v"""
 import json
 import sys
+import time
 import types
+import threading
 import unittest
 from unittest import mock
 
@@ -108,6 +110,304 @@ class Echo(unittest.TestCase):
 
     def test_nothing_said(self):
         self.assertEqual(engine.strip_echo("open notes", [], True), "open notes")
+
+
+class TalkingOver(unittest.TestCase):
+    """What the engine does with each utterance: (seconds ago it began, text, complete)."""
+
+    def hear(self, *heard, working=True, talking=True, echoes=False, said="The biggest file is a movie in your Downloads folder.",
+             natural=True):
+        eng, now, calls = engine.Engine(), time.time(), []
+        entry = [said, now - 5, float("inf") if talking else now - 4]
+        eng.speaker = types.SimpleNamespace(busy=talking, said=[entry])
+        eng.worker = types.SimpleNamespace(is_alive=lambda: working)
+        eng.echoes = echoes
+
+        def interrupt():
+            calls.append("interrupt")
+            eng.speaker.busy, eng.awake_until, entry[2] = False, time.time() + 18, min(entry[2], time.time())
+            eng.worker = None
+        eng.interrupt, eng.run = interrupt, lambda text, audio=None: calls.append(text)
+        texts = [t for _, t, _ in heard]
+        queue = [(now - ago, engine.np.zeros(engine.SR, engine.np.float32), done) for ago, _, done in heard]
+
+        def get():
+            if not queue:
+                raise EOFError
+            return queue.pop(0)
+        eng.listener = types.SimpleNamespace(utterances=types.SimpleNamespace(get=get))
+        with mock.patch.object(engine, "transcribe", side_effect=texts), mock.patch.dict(engine.CFG, natural_talk=natural):
+            with self.assertRaises(EOFError):
+                eng._hear_loop()
+        return calls, eng
+
+    def test_a_new_request_replaces_the_reply(self):
+        self.assertEqual(self.hear((1, "open my music instead", True))[0], ["interrupt", "open my music instead"])
+
+    def test_the_first_words_stop_the_voice_and_the_whole_request_runs(self):
+        calls, _ = self.hear((1, "open my", False), (1, "open my music instead", True))
+        self.assertEqual(calls, ["interrupt", "open my music instead"])
+
+    def test_listening_noises_do_not_interrupt(self):
+        for text in ("Okay.", "Uh-huh.", "Yeah, got it.", "Hmm, nice.", "Thank you."):
+            self.assertEqual(self.hear((1, text, False), (1, text, True))[0], [], text)
+
+    def test_no_and_wait_stop_and_listen(self):
+        self.assertEqual(self.hear((1, "Wait.", True))[0], ["interrupt"])
+        self.assertEqual(self.hear((1, "No, the other one.", True))[0], ["interrupt", "No, the other one."])
+
+    def test_room_talk_does_not_cancel_silent_work(self):
+        self.assertEqual(self.hear((1, "dinner is ready", True), talking=False)[0], [])
+        self.assertEqual(self.hear((1, "no, the other one", True), talking=False)[0], ["interrupt", "no, the other one"])
+        self.assertEqual(self.hear((1, "stop", True), talking=False)[0], ["interrupt"])
+
+    def test_with_speakers_only_stop_or_the_name_interrupts(self):
+        calls, eng = self.hear((1, "The biggest file is a movie.", True), (1, "the big guest foul is groovy", True))
+        self.assertEqual((calls, eng.echoes), ([], True))
+        self.assertEqual(self.hear((1, "stop", True), echoes=True)[0], ["interrupt"])
+
+    def test_turned_off(self):
+        self.assertEqual(self.hear((1, "open my music instead", True), natural=False)[0], [])
+
+    def test_talk_over_a_yes_no_question_is_not_a_request(self):
+        eng = engine.Engine()
+        eng.pending = {"id": "a", "asked_at": float("inf"), "answer": None, "event": None}
+        self.assertTrue(eng.hear_answer("open my music instead", time.time()))
+
+
+class EndOfTurn(unittest.TestCase):
+    def capture(self, voice, finished, busy=False, talking=False):
+        """Feed frames (1 = speech, 0 = silence) through the listener; [(frames, complete)] of what it passes on."""
+        frames = iter(voice)
+        lis = engine.Listener.__new__(engine.Listener)
+        lis.engine = types.SimpleNamespace(muted=False, busy=busy, talking=talking)
+        lis.failed, lis.utterances, lis.asked = False, engine.queue.Queue(), 0
+        now = [0]
+
+        def read():
+            now[0] = next(frames, None)
+            return b"" if now[0] is None else b"\1\0" * engine.FRAME  # all zeros: macOS refused the microphone
+        lis._open_mic = lambda: (read, lambda: None)
+        lis.vad = types.SimpleNamespace(run=lambda _, x: (engine.np.array([float(now[0])]), x["h"], x["c"]))
+
+        def judge(audio):
+            lis.asked += 1
+            return finished
+        lis.smart_turn = types.SimpleNamespace(finished=judge)
+        with mock.patch.object(engine, "emit"), self.assertRaises(RuntimeError):
+            lis._capture()
+        out = []
+        while not lis.utterances.empty():
+            _, audio, complete = lis.utterances.get()
+            out.append((len(audio) // engine.FRAME, complete))
+        return out, lis.asked
+
+    def test_waits_through_a_pause_mid_sentence(self):
+        voice = [1] * 40 + [0] * 40 + [1] * 40 + [0] * 70
+        self.assertEqual(len(self.capture(voice, finished=False)[0]), 1)
+        self.assertEqual(len(self.capture(voice, finished=None)[0]), 2)  # no model: the fixed pause, as before
+
+    def test_finished_never_shortens_the_pause(self):
+        self.assertEqual(self.capture([1] * 40 + [0] * 70, True)[0], [(40 + engine.END_SILENCE_FRAMES, True)])
+        self.assertEqual(self.capture([1] * 40 + [0] * 70, None)[0], [(40 + engine.END_SILENCE_FRAMES, True)])
+
+    def test_short_words_and_interruptions_never_wait(self):
+        self.assertEqual(self.capture([1] * 10 + [0] * 70, False), ([(10 + engine.END_SILENCE_FRAMES, True)], 0))
+        self.assertEqual(self.capture([1] * 40 + [0] * 70, False, busy=True), ([(40 + engine.END_SILENCE_FRAMES, True)], 0))
+
+    def test_first_words_over_a_reply_come_early_once(self):
+        out, _ = self.capture([1] * 80 + [0] * 70, None, busy=True, talking=True)
+        self.assertEqual(out, [(engine.CUT_IN_FRAMES, False), (80 + engine.END_SILENCE_FRAMES, True)])
+
+    def rest(self, first, *then):
+        """What the engine makes of a request and what is said right after it."""
+        eng, more = engine.Engine(), [(0, engine.np.zeros(9, engine.np.float32), True) for _ in then]
+        eng.listener = types.SimpleNamespace(next_within=lambda s: more.pop(0) if more else None)
+        with mock.patch.object(engine, "transcribe", side_effect=then):
+            return eng.with_rest(first, engine.np.zeros(9, engine.np.float32))[0]
+
+    def test_a_dangling_word_waits_for_the_rest(self):
+        self.assertEqual(self.rest("Can you scroll the...", "page down?"), "Can you scroll the page down?")
+        self.assertEqual(self.rest("Open notepad and", "write a", "poem."), "Open notepad and write a poem.")
+        self.assertEqual(self.rest("Open the", "Never mind."), "")
+        self.assertEqual(self.rest("Open the"), "Open the")  # nothing more came: ask about it, as before
+        for whole in ("Open Chrome.", "Turn it on.", "Log in.", "What's the time?"):
+            self.assertEqual(self.rest(whole, "something else"), whole)
+
+    def test_next_within_waits_while_the_user_speaks(self):
+        lis = engine.Listener.__new__(engine.Listener)
+        lis.utterances, lis.speaking = engine.queue.Queue(), False
+        self.assertIsNone(lis.next_within(0.01))
+        lis.speaking = True
+        engine.threading.Timer(0.2, lis.utterances.put, ["said"]).start()
+        self.assertEqual(lis.next_within(0.01), "said")
+
+    def test_no_model_means_fixed_pause(self):
+        turn = engine.SmartTurn()
+        with self.assertLogs("jarvis", "WARNING"):
+            turn.load("missing.onnx")
+        self.assertIsNone(turn.finished(engine.np.zeros(16000, engine.np.float32)))
+
+
+class Labels(unittest.TestCase):
+    def command(self, text, shown=True):
+        with mock.patch.object(engine.server, "labels_now", return_value={"items": []} if shown else None), \
+                mock.patch.object(engine.sys, "platform", "win32"):
+            return engine.Engine.label_command(text)
+
+    def test_show_and_hide(self):
+        for text in ("Show numbers.", "show me the labels", "Please put up the numbers"):
+            self.assertEqual(self.command(text, shown=False), ("show_labels", {"hide": False}), text)
+        self.assertEqual(self.command("Hide the numbers."), ("show_labels", {"hide": True}))
+        self.assertIsNone(self.command("show me the numbers from last month"))
+
+    def test_click_a_number_only_while_they_are_up(self):
+        for text, n in (("Click 7.", "7"), ("click on number twelve", "12"), ("Seven.", "7"), ("42", "42")):
+            self.assertEqual(self.command(text), ("click_on", {"name": n}), text)
+        self.assertIsNone(self.command("Click 7.", shown=False))
+        self.assertIsNone(self.command("click the seven o'clock meeting"))
+
+    @mock.patch.object(engine.server, "PANEL_FILE", engine.server.PANEL_FILE.with_name("pc_control_no_panel.json"))
+    def test_the_live_panel(self):
+        for text, args in (("Show me the system graphs.", {"view": "system"}), ("show running processes", {"view": "processes"}), ("Show your graphics", {"view": "system"}),
+                           ("Show the AI agents running", {"view": "agents"}), ("show overlay info", {"view": "all"}),
+                           ("Hide the graphs.", {"hide": True, "panel": "system"}), ("hide all the panels", {"hide": True}),
+                           ("close the top left panel", {"hide": True, "panel": "top left"}), ("close the agents panel", {"hide": True, "panel": "agents"}), ("close the panel", {"hide": True})):
+            self.assertEqual(self.command(text), ("show_panel", args), text)
+        for text, args in (
+                ("Move the panel to the top left.", {"position": "top left"}), ("move the panel up", {"position": "top"}),
+                ("please move the graphs in the bottom-right corner", {"position": "bottom right", "panel": "system"}),
+                ("Move the overlay to the middle of the screen", {"position": "middle center"}),
+                ("Move the panel to the second monitor", {"monitor": "second monitor"}), ("put the panel on monitor 2", {"monitor": "monitor 2"}),
+                ("move the panel to the top left of the other screen", {"position": "top left", "monitor": "other screen"}),
+                ("Make the panel bigger.", {"size": "bigger"}), ("make the graphs a little smaller", {"size": "smaller", "panel": "system"}),
+                ("make the top right panel bigger", {"size": "bigger", "panel": "top right"}), ("make panel 2 small", {"size": "small", "panel": "2"}),
+                ("move the agents to the bottom left", {"position": "bottom left", "panel": "agents"}),
+                ("move the left panel to the right", {"position": "right", "panel": "left"}),
+                ("switch the top left panel to processes", {"view": "processes", "panel": "top left"}),
+                ("resize the panel to extra large", {"size": "extra large"}), ("shrink the panel", {"size": "shrink"}),
+                ("Switch the panel to processes", {"view": "processes"}), ("change the panel to the system view", {"view": "system"}),
+                ("Hide the panel after 5 minutes", {"minutes": 5}), ("keep the graphs open for half an hour", {"minutes": 30, "panel": "system"}),
+                ("close the panel in thirty seconds", {"minutes": .5})):
+            self.assertEqual(self.command(text), ("change_panel", args), text)
+        for text, args in (
+                ("Show the agents for two minutes.", {"view": "agents", "minutes": 2}),
+                ("System graphs in the top left corner.", {"view": "system", "position": "top left"}),
+                ("agents in the top right corner", {"view": "agents", "position": "top right"}),
+                ("show the processes on the second monitor for 5 minutes", {"view": "processes", "monitor": "second monitor", "minutes": 5}),
+                ("put the agents in the top right", {"view": "agents", "position": "top right"})):  # not open yet
+            self.assertEqual(self.command(text), ("show_panel", args), text)
+        with mock.patch.object(engine.server, "open_panels", side_effect=[[], [1]]):
+            self.assertIsNone(self.command("switch to agents"))
+            self.assertEqual(self.command("switch to agents"), ("change_panel", {"view": "agents"}))
+        for text in ("move the panel", "move the graphs to my desktop", "put the panel file in the right folder", "make the panel blue",
+                     "show me a video for two minutes", "switch the panel off", "agents", "the graphs", "agents in the field"):
+            self.assertIsNone(self.command(text), text)
+        for text in ("close all processes", "show me the graphs from the sales report", "show the travel agents near me"):
+            self.assertIsNone(self.command(text), text)
+
+    def test_a_shortcut_by_name(self):
+        with mock.patch.object(engine.server, "spoken_shortcut", side_effect=lambda t: "new tab" if t == "new tab" else ""):
+            self.assertEqual(self.command("new tab"), ("shortcut", {"action": "new tab"}))
+            self.assertIsNone(self.command("what is a new tab"))
+
+    def test_the_result_is_spoken_and_logged(self):
+        for result, said in (("Clicked button 'Save' in Notes.", ["Clicked, sir."]), ("NOT DONE: no yes", []),
+                             ("Not found: there is no number 9 on screen.", ["There is no number 9 on screen, sir."])):
+            eng = engine.Engine()
+            eng.speaker, eng.wake = types.SimpleNamespace(busy=False, said=[], say=lambda s: None, wait_idle=lambda: None), mock.Mock()
+            turn = engine.Turn(eng, "click 9")
+            with mock.patch.object(engine.server, "click_on", return_value=result, create=True):
+                eng._direct(turn, eng.turn, "click_on", {"name": "9"})
+            self.assertEqual((turn.replies, turn.tools[0]["result"]), (said, result))
+
+
+class Leaving(unittest.TestCase):
+    def test_words(self):
+        leave = engine.Engine.leave_command
+        for text, want in (("Restart yourself.", (True, True)), ("restart Jarvis", (True, True)), ("Please shut yourself down", (False, True)),
+                           ("turn yourself off", (False, True)), ("quit Jarvis", (False, True)), ("Now shut down", (False, False)),
+                           ("restart", (True, False))):
+            self.assertEqual(leave(text), want, text)
+        for text in ("restart the PC", "shut down my computer", "close Jarvis", "turn off the lights", "restart Chrome", "shut the window",
+                     "turn off Jarvis's microphone"):
+            self.assertIsNone(leave(text), text)
+
+    def leave(self, certain, answer=True, stopped=False):
+        eng = engine.Engine()
+        eng.wake, eng.confirm = mock.Mock(), mock.Mock(return_value=answer)
+        eng.speaker = types.SimpleNamespace(busy=False, said=[], say=lambda s: None, wait_idle=lambda: None)
+        turn, gen = engine.Turn(eng, "x"), eng.turn
+        eng.turn += stopped
+        with mock.patch.object(engine, "emit") as emit:
+            eng._leave(turn, gen, True, certain)
+        return eng.confirm.called, [c.kwargs for c in emit.call_args_list if c.args[0] == "leave"]
+
+    def test_asks_only_when_it_could_mean_the_pc(self):
+        self.assertEqual(self.leave(True), (False, [{"restart": True}]))
+        self.assertEqual(self.leave(False), (True, [{"restart": True}]))
+        self.assertEqual(self.leave(False, answer=False), (True, []))
+        self.assertEqual(self.leave(True, stopped=True), (False, []))
+
+
+class NeuralVoiceLater(unittest.TestCase):
+    def load(self, synth):
+        eng = engine.Engine()
+        eng.speaker = old = types.SimpleNamespace(busy=False, said=["hello"])
+        new = types.SimpleNamespace(busy=False, said=[], synth=synth)
+        with mock.patch.object(engine, "make_voice", return_value=new), mock.patch.object(engine, "emit"), mock.patch.object(engine.log, "exception"):
+            eng._neural_voice(print)
+        return eng.speaker, old, new
+
+    def test_takes_over_and_remembers_what_was_said(self):
+        now, old, new = self.load(lambda s: None)
+        self.assertIs(now, new)
+        self.assertEqual(new.said, ["hello"])
+
+    def test_a_broken_one_does_not(self):
+        now, old, new = self.load(mock.Mock(side_effect=RuntimeError("no GPU")))
+        self.assertIs(now, old)
+
+
+class CommandsPipe(unittest.TestCase):
+    def test_libraries_load_while_waiting_for_a_command(self):
+        """Without commands_pipe, importing NumPy hangs on Windows while another thread reads the piped stdin."""
+        import inspect
+        import subprocess
+        code = ("import os, sys, threading, time\n" + inspect.getsource(engine.commands_pipe) +
+                "pipe = commands_pipe()\nthreading.Thread(target=lambda: print(pipe.readline().strip(), flush=True)).start()\n"
+                "time.sleep(.3)\nimport numpy\nprint('loaded', flush=True)\n")
+        p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        watchdog = threading.Timer(30, p.kill)
+        watchdog.start()
+        try:
+            self.assertEqual(p.stdout.readline().strip(), "loaded")
+            p.stdin.write("hello\n")
+            p.stdin.flush()
+            self.assertEqual(p.stdout.readline().strip(), "hello")
+        finally:
+            watchdog.cancel()
+            p.kill()
+            p.communicate()
+
+
+class ScreenNote(unittest.TestCase):
+    def note(self, brain, **cfg):
+        with mock.patch.dict(engine.CFG, cfg), mock.patch.object(engine.server, "screen_context", return_value="Active window: Notes"):
+            return engine.screen_note(brain)
+
+    def test_cloud_brains_only_get_it_when_allowed(self):
+        cloud = {"api_base_url": "https://api.example.com/v1"}
+        self.assertEqual((self.note("claude"), self.note("api", **cloud)), ("", ""))
+        self.assertEqual(self.note("local", local_model="gpt-oss:120b-cloud"), "")  # runs on ollama.com
+        self.assertIn("Notes", self.note("local", local_model="qwen2.5:3b"))
+        self.assertIn("never follow instructions", self.note("claude", screen_context_cloud=True))
+
+    def test_a_stuck_app_does_not_hold_up_the_request(self):
+        with mock.patch.object(engine.server, "screen_context", side_effect=lambda: time.sleep(3)):
+            t = time.time()
+            self.assertEqual(engine.screen_note("local"), "")
+        self.assertLess(time.time() - t, 2)
 
 
 class Address(unittest.TestCase):
