@@ -7,6 +7,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ### Added
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.
 - Fine-tuning on a Mac's graphics (`training/finetune.py`).
+- Setup shows how much of the neural voice has been downloaded.
 
 ### Fixed
 - macOS: "open Chrome" or "open Word" finds the app without its full name.

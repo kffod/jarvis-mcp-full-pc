@@ -19,6 +19,7 @@ Events  {"type": ...}: status{state,text} ready{brain,available} brain{brain,ava
                        progress{step,text,pct} done{ok,error}
 Commands {"cmd": ...}: text{text} interrupt hotkey brain{value} mute{value} confirm{id,value}
                        feedback{id,rating,correction} learning delete_lesson{id} add_lesson{text} export quit"""
+import contextlib
 import os
 import sys
 
@@ -3545,6 +3546,43 @@ def read_commands(engine: Engine):
 
 # ---------------- install helpers ----------------
 
+def arrived(folder: Path) -> int:
+    """Bytes of a Hugging Face download so far, unfinished files too. Newer versions of its library move a finished file
+    elsewhere and leave a link, so links are followed and each real file counts once."""
+    found = {}
+    for f in folder.rglob("*"):
+        with contextlib.suppress(OSError):  # renamed or removed meanwhile
+            if f.is_file():
+                s = f.stat()
+                found[s.st_dev, s.st_ino] = s.st_size
+    return sum(found.values())
+
+
+def download_voice(every: float = 1.0):
+    """The neural voice, with how much of it is here: one big file, and the library tells only which files are complete."""
+    from huggingface_hub import HfApi, snapshot_download
+    repo, folder, done = "tts-hub/XTTS-v2", Path(XTTS_GLOB).parent.parent, threading.Event()
+    try:
+        size = sum(f.size or 0 for f in HfApi().model_info(repo, files_metadata=True, timeout=15).siblings)
+    except Exception as e:  # the bar is a nicety: the download itself says what is wrong
+        log.info("size of the neural voice unknown: %s", type(e).__name__)
+        size = 0
+
+    def watch():
+        while not done.wait(every):
+            here = min(arrived(folder), size)
+            emit("progress", step="tts", text=f"Neural voice (XTTS-v2): {here / 1e9:.1f} of {size / 1e9:.1f} GB", pct=min(99, 100 * here // size))
+    watcher = threading.Thread(target=watch, daemon=True)
+    if size:
+        watcher.start()
+    try:
+        snapshot_download(repo)
+    finally:
+        done.set()
+        if size:
+            watcher.join()  # nothing may come after "Voice ready"
+
+
 def prepare():
     """Download whatever the saved config needs, reporting progress for the installer screen."""
     try:
@@ -3554,8 +3592,7 @@ def prepare():
         emit("progress", step="stt", text="Speech recognition ready", pct=100)
         if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB) and xtts_loads():
             emit("progress", step="tts", text="Neural voice (XTTS-v2, about 1.8 GB)...", pct=None)
-            from huggingface_hub import snapshot_download
-            snapshot_download("tts-hub/XTTS-v2")
+            download_voice()
         emit("progress", step="tts", text="Voice ready", pct=100)
         if not CFG["local_enabled"]:
             emit("progress", step="local", text="Local model turned off", pct=100)
