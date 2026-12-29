@@ -339,6 +339,7 @@ function updateTray() {
     { label: 'Brain: API', type: 'radio', checked: brain === 'api', enabled: avail.api !== false, click: () => setBrain('api') },
     { label: 'Microphone on', type: 'checkbox', checked: !muted, click: m => send({ cmd: 'mute', value: !m.checked }) },
     { type: 'separator' },
+    { label: 'Link another PC...', click: () => { showWindow(); send({ cmd: 'text', text: 'link another PC' }); } },
     { label: 'Settings / setup...', click: openSetup },
     { label: 'Restart engine', click: startEngine },
     { label: 'Quit Jarvis', click: () => { quitting = true; app.quit(); } },
