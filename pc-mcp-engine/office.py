@@ -474,7 +474,7 @@ def slides(target: Path, title: str, text: str, subtitle: str = "", color: str =
         for i, r in enumerate(rows):
             last = b["total"] and i == len(rows) - 1
             out += f'<a:tr h="{high}">' + "".join(
-                f'<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr{f" algn={chr(34)}{dict(r="r", c="ctr")[side]}{chr(34)}" if side else ""}/>{runs(c, [], size, "FFFFFF" if not i else "22272C", last or not i)}</a:p></a:txBody>'
+                f'<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr{f" algn={chr(34)}{dict(r='r', c='ctr')[side]}{chr(34)}" if side else ""}/>{runs(c, [], size, "FFFFFF" if not i else "22272C", last or not i)}</a:p></a:txBody>'
                 f'<a:tcPr anchor="ctr"><a:lnL w="0"><a:noFill/></a:lnL><a:lnR w="0"><a:noFill/></a:lnR>{edge(accent, 19050, "lnT") if last else NO_TOP}{edge(accent, 19050) if b["total"] and i == len(rows) - 2 else edge("D9DEE3", 9525)}{solid(accent if not i else "F5F7F9" if i % 2 == 0 and not last else "FFFFFF")}</a:tcPr></a:tc>'
                 for c, side in r) + "</a:tr>"
         return (f'<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>{place(_EDGE, y, wide, high * len(rows), "p")}'
