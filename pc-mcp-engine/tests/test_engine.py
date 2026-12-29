@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest import mock
 
-from support import engine
+from support import engine, server
 
 
 class OwnNetwork(unittest.TestCase):
@@ -512,6 +512,122 @@ class BrainHelpers(unittest.TestCase):
 
     def test_camera_is_not_a_local_model_tool(self):
         self.assertNotIn("camera", engine.LOCAL_TOOLS)
+
+
+class EveryBrainCanDoEverything(unittest.TestCase):
+    """The features work with local models too: small contexts get the tools a request asks for, models with eyes get pictures."""
+    names = staticmethod(lambda specs: {t["function"]["name"] for t in specs})
+
+    def test_a_small_context_gets_the_tool_asked_for(self):
+        room = len(json.dumps(engine.tool_specs(engine.CORE_TOOLS)))
+        for text, tool in (("tell me when chrome closes", "alert"), ("send the report to my phone", "send_to_phone"),
+                           ("keep the pc awake for an hour", "power"), ("remind me in 5 minutes", "reminder"), ("turn the volume down", "media"),
+                           ("what is using my disk space", "disk_hogs"), ("show the agents panel", "show_panel")):
+            specs = engine.tools_for(text, 2048)
+            self.assertIn(tool, self.names(specs), text)
+            self.assertLessEqual(len(json.dumps(specs)), room + 100, text)
+        self.assertEqual(self.names(engine.tools_for("hello", 2048)), set(engine.CORE_TOOLS))
+        self.assertEqual(self.names(engine.tools_for("hello", 8192)), set(engine.LOCAL_TOOLS))
+        self.assertNotIn("screenshot", self.names(engine.tools_for("what is on my screen", 4096)))
+        self.assertIn("screenshot", self.names(engine.tools_for("what is on my screen", 4096, sees=True)))
+
+    def test_commands_without_a_brain(self):
+        for text, want in (("lock the pc", {"action": "lock"}), ("Please lock my computer now", {"action": "lock"}),
+                           ("stay awake", {"action": "stay_awake"}), ("keep the pc awake for 2 hours", {"action": "stay_awake", "minutes": 120}),
+                           ("keep my laptop awake for half an hour", {"action": "stay_awake", "minutes": 30}),
+                           ("stay awake until my downloads are finished", {"action": "stay_awake", "until_downloads_finish": True}),
+                           ("you can sleep now", {"action": "allow_sleep"})):
+            self.assertEqual(engine.pc_command(text), ("power", want), text)
+        for text in ("tell me when my downloads are done", "let me know when the download finishes", "alert me once all downloads are complete"):
+            self.assertEqual(engine.pc_command(text), ("alert", {"action": "add", "kind": "downloads"}), text)
+        self.assertEqual(engine.pc_command("Warn me when drive C has less than 20 GB free"),
+                         ("alert", {"action": "add", "kind": "disk", "target": "C", "amount": 20.0}))
+        with mock.patch.object(server, "_program_open", lambda name: name == "Photoshop"):
+            self.assertEqual(engine.pc_command("tell me when Photoshop closes"), ("alert", {"action": "add", "kind": "closed", "target": "Photoshop"}))
+            self.assertIsNone(engine.pc_command("tell me when my editor closes"))
+        for text, want in (("remind me to drink water in 10 minutes", {"text": "drink water", "minutes": 10}),
+                           ("Remind me in half an hour to call the bank", {"text": "call the bank", "minutes": 30}),
+                           ("remind me to take the bins out at 6:30 pm", {"text": "take the bins out", "at": "6:30 pm"})):
+            self.assertEqual(engine.pc_command(text), ("reminder", {"action": "add", **want}), text)
+        for text in ("remind me to call mum tomorrow", "remind me what I did at 5", "lock the folder", "how do I keep a baby awake", "lock the pc in 10 minutes", "stay awake until 6 pm",
+                     "is my download done"):
+            self.assertIsNone(engine.pc_command(text), text)
+
+    def ask(self, make, reply, prompt="what is on my screen"):
+        """Ask a brain whose server answers reply(path, body) -> (code, bytes); the bodies it was sent."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        bodies = []
+
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if "messages" in body:
+                    bodies.append(body)
+                code, data = reply(self.path, body)
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        url = f"http://127.0.0.1:{srv.server_port}"
+        eng = types.SimpleNamespace(reply=lambda *a: None, on_tool=lambda *a: None)
+        picture = server.Image(data=b"jpeg", format="jpeg")
+        with mock.patch.object(engine, "OLLAMA", url), mock.patch.object(server, "screenshot", lambda scale=0.5: picture), \
+                mock.patch.dict(engine.CFG, {"api_base_url": url, "api_model": "fake", "local_only": False}):
+            brain, turn = make(), engine.Turn(eng, prompt)
+            self.assertTrue(brain.ask(prompt, turn, []))
+        return bodies, turn
+
+    def test_a_local_model_that_sees_gets_the_picture(self):
+        def reply(path, body):
+            if path == "/api/show":
+                return 200, b'{"capabilities": ["completion", "tools", "vision"]}'
+            m = {"role": "assistant", "content": "Notepad is open."} if "images" in body["messages"][-1] else \
+                {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "screenshot", "arguments": {}}}]}
+            return 200, (json.dumps({"message": m, "done": True}) + "\n").encode()
+        bodies, turn = self.ask(engine.LocalBrain, reply)
+        self.assertEqual(bodies[1]["messages"][-1]["images"], ["anBlZw=="])
+        self.assertIn("Notepad", " ".join(turn.replies))
+        self.assertNotIn("anBlZw==", json.dumps(turn.tools))  # not into the log or the training data
+
+    def failing(self, *answers):
+        """A model that calls reminder without a time, then gives these answers; (bodies, what was said)."""
+        left = [{"content": "", "tool_calls": [{"function": {"name": "reminder", "arguments": {"text": "drink water"}}}]}, *answers]
+
+        def reply(path, body):
+            if path == "/api/show":
+                return 200, b"{}"
+            return 200, (json.dumps({"message": {"role": "assistant", **left.pop(0)}, "done": True}) + "\n").encode()
+        bodies, turn = self.ask(engine.LocalBrain, reply, "remind me to drink water")
+        return bodies, " ".join(turn.replies)
+
+    def test_a_failed_tool_is_never_reported_as_done(self):
+        done = {"content": "Okay, I'll remind you."}
+        bodies, said = self.failing(done, done)
+        self.assertIn("NOT done", bodies[1]["messages"][-1]["content"])
+        self.assertNotIn("remind you", said)
+        self.assertIn("didn't work", said)
+        self.assertIn("When should I", self.failing({"content": "When should I remind you?"})[1])
+        self.assertIn("didn't get a time", self.failing(done, {"content": "I didn't get a time."})[1])
+
+    def test_an_api_model_without_eyes_is_told_so(self):
+        def reply(path, body):
+            last = body["messages"][-1]
+            if isinstance(last["content"], list):
+                return 400, b'{"error": "this model does not support image input"}'
+            delta = {"content": "I can't see the screen, désolé."} if last["role"] == "user" and "can't see pictures" in last["content"] else \
+                {"tool_calls": [{"index": 0, "id": "1", "function": {"name": "screenshot", "arguments": "{}"}}]}
+            return 200, f"data: {json.dumps({'choices': [{'delta': delta}]}, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
+        bodies, turn = self.ask(engine.ApiBrain, reply)
+        self.assertEqual(len(bodies), 3)
+        self.assertNotIn("screenshot", self.names(bodies[2]["tools"]))
+        self.assertIn("désolé", " ".join(turn.replies))  # the server names no encoding
 
 
 if __name__ == "__main__":

@@ -220,11 +220,15 @@ Text your PC or send it voice notes from anywhere, through your own Telegram bot
 2. Put the key in **Settings > Voice & phone** and finish setup. Never share it: whoever has it controls the bot.
 3. Full PC MCP shows an 8-digit code in its window. Send it to your bot. From then on it obeys only your Telegram account.
 
-It answers in the chat, not out loud. "Send me a screenshot" (or "SS", or "open Notepad and send a screenshot") sends a picture of the screen. A voice note is answered with a voice message as well as text; for a written request, ask for "a voice message". "Stop" stops what it's doing, and risky actions ask with **Yes** / **No** buttons (two minutes without an answer means no). Several requests are done one after the other. Reminders arrive there too.
+It answers in the chat, not out loud, with short messages: the answer first, lists one item per line. When it asks for your go-ahead ("Want me to delete them?"), tap **Yes** or **No**. "Send me a screenshot" (or "SS", or "open Notepad and send a screenshot") sends a picture of the screen. A voice note is answered with a voice message as well as text; for a written request, ask for "a voice message". "Stop" stops what it's doing, and risky actions ask with **Yes** / **No** buttons (two minutes without an answer means no). Several requests are done one after the other. Reminders arrive there too.
+
+**Quick buttons** stay under the chat: Screenshot, Downloads, PC status, Lock PC and Stop. They need no model, so they answer at once. **Downloads** is one message that updates itself: how many are left, the speed and the free space, until all are done (browsers and Internet Download Manager).
+
+**Files, both ways.** Send the bot a file or photo (up to 20 MB) and it is saved in **Downloads > From phone**, never opened by itself and never over another file; a caption ("print this") is the request. "Send the report from my desktop to my phone" sends one the other way (up to 50 MB). "Tell me when my downloads finish", "stay awake until my downloads finish" and "lock the PC" work from the phone too; a locked PC can only be unlocked at the PC.
 
 Rate an answer with the 👍 / 👎 under it (an emoji reaction counts too, if Telegram passes it on to the bot). That counts like the thumbs in the app: good answers are marked as verified in the exported training data, bad ones are left out, and after a 👎 your reply to "What should I have done?" becomes a lesson.
 
-The computer must be on, awake and online with Full PC MCP running; a message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
+The computer must be on, awake and online with Full PC MCP running; a message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes, files and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
 
 ## Brains
 
@@ -236,7 +240,7 @@ The computer must be on, awake and online with Full PC MCP running; a message it
 
 Order of fallback: your default brain first, then the others that are set up. A failed attempt is logged so it can become training data.
 
-**Local only.** Turn on **Local only** on the Brain page of the setup wizard to keep every request on your own hardware. Full PC MCP then never uses Claude, not even as a backup, and uses the local model or an API server only when its address is on this computer or your own network: `localhost`, private addresses such as `192.168.x.x` or `10.x.x.x`, VPN addresses such as Tailscale's `100.x.x.x`, and names like `spark.local` or `gpu-box`. Internet addresses are never used, and neither are Ollama's cloud models (names ending in `-cloud`), which run on ollama.com. The local model doesn't get the screenshot and mouse tools, so Full PC MCP can't see the screen or use the mouse in this mode. Setup still needs the internet once, to download the models.
+**Local only.** Turn on **Local only** on the Brain page of the setup wizard to keep every request on your own hardware. Full PC MCP then never uses Claude, not even as a backup, and uses the local model or an API server only when its address is on this computer or your own network: `localhost`, private addresses such as `192.168.x.x` or `10.x.x.x`, VPN addresses such as Tailscale's `100.x.x.x`, and names like `spark.local` or `gpu-box`. Internet addresses are never used, and neither are Ollama's cloud models (names ending in `-cloud`), which run on ollama.com. Seeing the screen, using the camera and pointing with the mouse need a local model that can see pictures (one with *vision* in Ollama's list); everything else works with any model that can use tools, though small ones make more mistakes. Setup still needs the internet once, to download the models.
 
 ### Big hardware: DGX Spark, GPU servers, multi-GPU boxes
 
@@ -295,6 +299,9 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `startup_apps` | Programs that start at sign-in, on or off (Task Manager's list on Windows, login items on macOS, autostart on Linux) | Yes, to turn one on or off |
 | `apps_update` | Apps with updates, and updating one or all (winget, Homebrew, apt / dnf / pacman / flatpak) | Yes, before updating |
 | `reminder` | Reminders and timers ("in 20 minutes", "at 6:30 pm"); Full PC MCP says them when due, and ones missed while it was off when it starts. As an MCP server only, the server says them | |
+| `alert` | "Tell me when my downloads finish" (browsers and Internet Download Manager), when a drive has less than X GB free, when a program closes or when a file appears: said out loud, and on your phone if it's connected | |
+| `power` | Keep the computer awake for a time, until the downloads finish or until you say so ("stay awake for 2 hours", "you can sleep now"), or lock it ("lock the PC"). The screen may still turn off. Closing the lid can still make a laptop sleep, and so can running on battery | |
+| `send_to_phone` | Send a file, up to 50 MB, to your [connected phone](#from-your-phone) | Yes, for files that look like they hold passwords or keys |
 | `media` | Play / pause, next, previous, stop for whatever is playing; volume: read, set 0-100, up, down, mute | |
 | `web_search` | Search the web: titles, links and snippets (Brave Search; add a free key in setup). The Claude brain uses Claude's own web search instead | |
 | `window` | List, focus, minimize, maximize, restore or close windows | |
@@ -302,9 +309,9 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `show_panel`, `change_panel` | "Show graphs", "show running processes", "show agents": a live panel on the overlay with CPU, memory, GPU (NVIDIA) and network graphs, the busiest apps, and the AI agents running (Claude, Codex, Ollama and others) with what Jarvis is working on. It ignores the mouse and changes only when you ask (`change_panel`): "move the panel to the top left", "make the panel bigger", "switch the panel to agents", "put the panel on monitor 2", "hide the panel after 5 minutes". Your changes stay until you ask again or close it. "Hide graphs" closes it; otherwise it closes after 10 minutes or the time you gave. Several can be open at once, one per view, each with its own place, size and time: "system graphs in the top left corner", "agents in the top right corner", then "make the top left panel bigger" or "hide the agents" (or by the number each one shows) | |
 | `shortcut` (Windows) | Do something with the app's own keyboard shortcut, by name: "new tab", "save", "command palette", "snap left", "show desktop". Knows the keys for browsers, File Explorer, VS Code, terminals, Office, Outlook and Notepad. Said on its own ("new tab"), it needs no brain | Before sending an email |
 | `press_keys`, `type_text` | Keyboard shortcuts and typing into any app (e.g. Space in the Camera app takes the photo) | |
-| `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. Only for brains that can see screenshots (Claude); the local model doesn't get them | |
-| `screenshot` | Capture the screen (Claude can see it) | |
-| `camera` | Take one photo with the webcam, to see you or something you hold up (Claude can see it). With several cameras, ask Full PC MCP which ones there are and pick one by number or name ("use camera 2", "switch to the USB camera"): it keeps using that one until you pick another. `PC_CAMERA` sets the default. Needs ffmpeg | Asks first, every time |
+| `mouse_move`, `mouse_click`, `mouse_scroll`, `mouse_drag` | Point, click (left, right, middle, double), scroll and drag where a screenshot shows something. Coordinates are screenshot pixels. For Claude and for models that can see pictures | |
+| `screenshot` | Capture the screen, for Claude and for models that can see pictures | |
+| `camera` | Take one photo with the webcam, to see you or something you hold up, for Claude and for models that can see pictures. With several cameras, ask Full PC MCP which ones there are and pick one by number or name ("use camera 2", "switch to the USB camera"): it keeps using that one until you pick another. `PC_CAMERA` sets the default. Needs ffmpeg | Asks first, every time |
 | `get_clipboard`, `set_clipboard` | Clipboard | |
 | `list_processes`, `kill_process` | Processes | Yes, before killing |
 | `system_info` | CPU, RAM, disks, battery | |
@@ -452,7 +459,6 @@ Full PC MCP gives an AI control of your computer. Treat it like giving someone y
 - [x] Custom wake word: give the assistant your own name in Settings
 - [ ] A lighter always-on wake-word model
 - [ ] Languages other than English
-- [ ] Vision for local models (screenshots to multimodal Ollama models)
 - [ ] Plugin tools (Home Assistant, Spotify, calendar, browser control)
 - [ ] One-click fine-tune of the local model from the app (the scripts are in `training/`)
 

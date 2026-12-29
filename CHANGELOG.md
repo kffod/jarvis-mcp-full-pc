@@ -2,6 +2,24 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.7.0] - 2026-12-29
+
+Alerts, files to and from your phone, quick buttons in the chat, and everything with local models too.
+
+### Added
+- **Alerts**: "tell me when my downloads finish" (browsers and Internet Download Manager), when a drive runs low, a program closes or a file appears. Out loud and on your phone.
+- **Files to and from your phone**: files you send the bot are saved in Downloads > From phone, with the caption as the request; "send the report to my phone" sends one back.
+- **Quick buttons on your phone**: Screenshot, Downloads, PC status, Lock PC and Stop, always under the chat.
+- **Live download progress**: one chat message that updates itself with what is left, the speed and the free space until all are done.
+- **Clearer chat on your phone**: short messages with the answer first, lists one item per line, no filler or stray formatting signs, whichever model answers. When Jarvis asks for your go-ahead, Yes / No buttons are under the question.
+- **Stay awake and lock**: "stay awake until my downloads finish", "you can sleep now", "lock the PC".
+- **Everything with local models too**: a model with a small context now gets the tools a request asks for (reminders, music, panels, alerts and the rest) instead of only the core ones, and models that can see pictures (such as a vision model in Ollama) get screenshots, the camera and the mouse. Plain alert, awake, lock and reminder requests need no model at all.
+
+### Fixed
+- Local and API models no longer say something is done when the tool failed: they are told to correct the call, and if they still claim it, Jarvis says it didn't work.
+- Letters such as é came out garbled from API servers that don't name their text encoding.
+- A live panel could fail to open on Windows when its file was being read at that moment.
+
 ## [1.6.0] - 2026-12-29
 
 Use Jarvis from your phone, by text or voice.
@@ -198,6 +216,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.7.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.7.0
 [1.6.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.6.0
 [1.5.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.5.0
 [1.4.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.4.0

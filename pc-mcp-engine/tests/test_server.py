@@ -3,11 +3,111 @@ Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v""
 import json
 import types
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from support import server, TMP
+
+
+class Names(unittest.TestCase):
+    def test_nothing_is_defined_twice(self):
+        """In files this long a second function of the same name silently replaces the first."""
+        import ast
+        for file in ("server.py", "jarvis_engine.py", "phone.py"):
+            tree = ast.parse((Path(server.__file__).parent / file).read_text(encoding="utf-8"))
+            names = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+            names += [t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
+                      if isinstance(t, ast.Name) and "compile" in ast.dump(n.value)]
+            self.assertEqual(sorted({n for n in names if names.count(n) > 1}), [], file)
+
+
+class AlertsAndPower(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.downloads = self.dir / "Downloads"
+        self.downloads.mkdir()
+        for name, value in (("REMINDER_DIR", self.dir / "reminders"), ("downloads_folder", lambda: self.downloads)):
+            p = mock.patch.object(server, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"APPDATA": str(self.dir / "AppData")})  # not the real download manager
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_downloads_finish_once_after_three_looks(self):
+        self.assertTrue(server.alert(kind="downloads").startswith("Error"))
+        old = self.downloads / "given-up.crdownload"
+        old.write_text("x")
+        os.utime(old, (1, 1))
+        self.assertTrue(server.alert(kind="downloads").startswith("Error"))
+        part = self.downloads / "film.crdownload"
+        part.write_text("x")
+        self.assertIn("downloads finish", server.alert(kind="downloads"))
+        looks = {}
+        self.assertEqual(server.take_alerts(looks), [])
+        part.unlink()
+        self.assertEqual([server.take_alerts(looks), server.take_alerts(looks)], [[], []])
+        part.write_text("the next one started")
+        self.assertEqual(server.take_alerts(looks), [])
+        part.unlink()
+        self.assertEqual([len(server.take_alerts(looks)) for _ in range(4)], [0, 0, 1, 0])
+        self.assertEqual(server.alert("list"), "No alerts.")
+
+    @unittest.skipUnless(server.IS_WIN, "Internet Download Manager")
+    def test_idm_folder_with_parts_is_unfinished(self):
+        d = self.dir / "AppData" / "IDM" / "DwnlData" / "me" / "game_12"
+        d.mkdir(parents=True)
+        self.assertEqual(server.unfinished_downloads(), {})
+        (d / "part1").write_text("x")
+        self.assertEqual(list(server.unfinished_downloads()), [str(d)])
+
+    def test_disk_file_and_program(self):
+        with mock.patch.object(server, "_free_gb", lambda drive: 30.0):
+            self.assertTrue(server.alert(kind="disk", amount=40).startswith("No alert needed"))
+            self.assertIn("less than 20 GB", server.alert(kind="disk", amount=20))
+            self.assertEqual(server.take_alerts({}), [])
+        with mock.patch.object(server, "_free_gb", lambda drive: 19.0):
+            self.assertIn("19.0 GB free", server.take_alerts({})[0])
+        f = self.dir / "result.txt"
+        server.alert(kind="file", target=str(f))
+        self.assertEqual(server.take_alerts({}), [])
+        f.write_text("x")
+        self.assertEqual(len(server.take_alerts({})), 1)
+        self.assertTrue(server.alert(kind="closed", target="no-such-program-xyz").startswith("Error"))
+        self.assertTrue(server.alert(kind="file", target="result.txt").startswith("Error"))
+        with mock.patch.object(server, "_program_open", lambda name: True):
+            server.alert(kind="closed", target="Photoshop")
+            self.assertIn("Word closes", server.alert("closed", "disk", target="Word"))  # as a small model says it
+        self.assertIn("Photoshop closes", server.alert("list"))
+        self.assertTrue(server.alert("cancel", which="photoshop").startswith("Cancelled"))
+
+    def test_stay_awake_until_time_or_downloads(self):
+        self.assertFalse(server._awake_wanted({}, True))
+        self.assertIn("until you tell me", server.power("stay_awake"))
+        self.assertTrue(server._awake_wanted({}, True))
+        self.assertIn("can sleep", server.power("allow_sleep"))
+        self.assertFalse(server._awake_wanted({}, True))
+        self.assertTrue(server.power("stay_awake", until_downloads_finish=True).startswith("Error"))
+        part = self.downloads / "a.part"
+        part.write_text("x")
+        self.assertIn("downloads finish", server.power("stay_awake", until_downloads_finish=True))
+        looks = {}
+        self.assertTrue(server._awake_wanted(looks, True))
+        part.unlink()
+        self.assertEqual([server._awake_wanted(looks, True) for _ in range(3)], [True, True, False])
+        server.power("stay_awake", minutes=5)
+        self.assertTrue(server._awake_wanted({}, True))
+        with mock.patch.object(server.time, "time", lambda: 9e9):
+            self.assertFalse(server._awake_wanted({}, True))
+        self.assertIn("as usual", server.power())
+
+    def test_files_that_may_hold_keys(self):
+        for name in ("C:/u/.ssh/config", "/home/u/.env", "D:/x/passwords.xlsx", "vault.kdbx", "C:/u/telegram.key", "aws_credentials"):
+            self.assertTrue(server._PRIVATE_FILE.search(name), name)
+        for name in ("C:/u/holiday.jpg", "D:/work/report.pdf", "keyboard.txt"):
+            self.assertFalse(server._PRIVATE_FILE.search(name), name)
 
 
 class YesNo(unittest.TestCase):
@@ -255,8 +355,9 @@ class Panel(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.now = server.time.time()
-        for target, name, value in ((server, "PANEL_FILE", Path(d.name) / "p.json"), (server.time, "sleep", lambda s: None),
-                                    (server.time, "time", lambda: self.now), (server, "_monitors", lambda: [(0, 0), (-1920, 0), (1920, 0)])):
+        # the server's own copy: threads left from other tests would spin at full speed without a real sleep
+        clock = types.SimpleNamespace(**{**vars(server.time), "sleep": lambda s: None, "time": lambda: self.now})
+        for target, name, value in ((server, "PANEL_FILE", Path(d.name) / "p.json"), (server, "time", clock), (server, "_monitors", lambda: [(0, 0), (-1920, 0), (1920, 0)])):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)

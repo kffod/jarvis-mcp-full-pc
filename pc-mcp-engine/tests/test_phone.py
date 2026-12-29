@@ -21,7 +21,7 @@ OWNER, STRANGER = 7, 8
 class FakeTelegram(ThreadingHTTPServer):
     def __init__(self):
         self.updates, self.calls, self.voice, self.refuse = [], [], b"", None
-        self.slow = {}
+        self.slow, self.file_path = {}, "voice/a b.oga"
         super().__init__(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -73,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(0.05)
         else:
             s.calls.append((method, fields))
-            result = {"message_id": len(s.calls), "file_path": "voice/a b.oga"}
+            result = {"message_id": len(s.calls), "file_path": s.file_path}
         self.answer(json.dumps({"ok": True, "result": result}).encode())
 
 
@@ -95,12 +95,17 @@ class Case(unittest.TestCase):
         self.file = TMP / f"phone-{self.id()}.json"
         self.heard, self.notes = [], []
 
-    def make(self, paired=True, **kw):
+    def make(self, paired=True, state={"buttons": phone.BUTTONS_VERSION}, **kw):
         if paired:
-            self.file.write_text(json.dumps({"bot": "123456", "owner": OWNER, "offset": 0}), encoding="utf-8")
+            self.file.write_text(json.dumps({"bot": "123456", "owner": OWNER, "offset": 0, **state}), encoding="utf-8")
         args = {"on_text": lambda text, spoken: self.heard.append(text), "on_answer": lambda yes, qid: True, "transcribe": lambda a: "open notes",
                 "note": self.notes.append, **kw}
-        return phone.Phone(KEY, self.file, **args)
+        p = phone.Phone(KEY, self.file, **args)
+
+        def over(*a, **k):
+            raise SystemExit  # ends its thread: it would answer the next test's messages too
+        self.addCleanup(setattr, p, "_call", over)
+        return p
 
     def feed(self, p):
         for u in self.tg.updates:
@@ -238,7 +243,7 @@ class Messages(Case):
 class Brain:
     """Answers like a brain; "risky" asks first."""
     def __init__(self, eng):
-        self.eng, self.asked, self.hold = eng, [], None
+        self.eng, self.asked, self.hold, self.says = eng, [], None, None
 
     available = staticmethod(lambda: True)
     warm = cancel = lambda self: None
@@ -247,12 +252,109 @@ class Brain:
         self.asked.append((text, lessons))
         if self.hold:
             self.hold.wait(5)
-        if "risky" in text:
+        if self.says:
+            for s in self.says:
+                turn.say(s, last=s is self.says[-1])
+        elif "risky" in text:
             turn.say("Deleted." if self.eng.confirm("delete notes.txt") else "Left alone.", last=True)
         else:
             turn.say("On it.")
             turn.say("Done.", last=True)
         return True
+
+
+class QuickButtons(Case):
+    def keyboards(self):
+        return [c for c in self.tg.sent() if "keyboard" in c.get("reply_markup", {})]
+
+    def test_a_connected_phone_gets_them_once_and_help_shows_them_again(self):
+        p = self.make(state={})
+        p.start()
+        self.assertTrue(until(self.keyboards))
+        self.assertTrue(self.keyboards()[0]["reply_markup"]["is_persistent"])
+        self.assertTrue(until(lambda: p.buttons == phone.BUTTONS_VERSION))
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["buttons"], phone.BUTTONS_VERSION)
+        again = phone.Phone(KEY, self.file, None, None, None, None)
+        self.assertEqual(again.buttons, phone.BUTTONS_VERSION)
+        self.tg.add(text="/help")
+        self.assertTrue(until(lambda: len(self.keyboards()) == 2))
+
+    def test_every_button_is_understood_without_a_brain(self):
+        names = [b for row in phone.BUTTONS for b in row]
+        for name, rule in zip(names, (engine.SCREEN, engine.DOWNLOADS, engine.PC_STATUS, engine.LOCK, engine.STOP_ONLY), strict=True):
+            self.assertTrue(rule.match(name), name)
+        for text in ("open my downloads folder", "delete my downloads", "tell me when my downloads are done", "download the report", "clean my downloads"):
+            self.assertFalse(engine.DOWNLOADS.match(text), text)
+        for text in ("is my download finished?", "show my downloads", "what's my download status", "downloads progress"):
+            self.assertTrue(engine.DOWNLOADS.match(text), text)
+
+    def test_a_deleted_live_message_ends_the_updates_but_a_slow_network_does_not(self):
+        p = self.make()
+        self.tg.slow["editMessageText"] = True
+        self.assertTrue(p.edit(5, "x"))
+        self.tg.refuse = 400
+        self.assertFalse(p.edit(5, "x"))
+
+
+class FilesFromThePhone(Case):
+    def setUp(self):
+        super().setUp()
+        self.inbox = TMP / f"inbox-{self.id()}"
+        self.p = self.make(inbox=self.inbox)
+        self.tg.voice, self.tg.file_path = b"content", "photos/file_1.jpg"
+
+    def saved(self, **message):
+        self.tg.updates.clear()
+        self.tg.calls.clear()
+        self.tg.add(**message)
+        self.feed(self.p)
+        self.assertTrue(until(self.tg.texts))
+        return self.tg.texts()[-1]
+
+    def names(self):
+        return sorted(f.name for f in self.inbox.iterdir()) if self.inbox.exists() else []
+
+    def test_saved_never_over_another_and_marked_as_from_the_internet(self):
+        doc = {"file_id": "f", "file_name": "notes.txt"}
+        self.assertIn("notes.txt", self.saved(document=doc))
+        self.assertIn("notes (2).txt", self.saved(document=doc))
+        self.assertEqual(self.names(), ["notes (2).txt", "notes.txt"])
+        self.assertEqual((self.inbox / "notes.txt").read_bytes(), b"content")
+        self.assertEqual(self.heard, [])  # no caption: only saved
+        if engine.sys.platform == "win32":
+            self.assertIn("ZoneId=3", open(f"{self.inbox / 'notes.txt'}:Zone.Identifier").read())
+
+    def test_names_cannot_leave_the_folder(self):
+        for name in ("../../evil.txt", "C:\\Windows\\evil.txt", "a\u202etxt.exe", "CON.txt", "...", "x:y.txt", "n" * 300 + ".pdf"):
+            self.saved(document={"file_id": "f", "file_name": name})
+        names = self.names()
+        self.assertEqual(len(names), 7)
+        self.assertIn("evil.txt", names)
+        self.assertIn("atxt.exe", names)
+        self.assertIn("_CON.txt", names)
+        self.assertIn("file", names)
+
+    def test_a_caption_is_the_request_and_a_photo_gets_a_name(self):
+        self.saved(photo=[{"file_id": "small"}, {"file_id": "large"}], caption="make this my wallpaper")
+        self.assertTrue(until(lambda: self.heard))
+        self.assertEqual(self.tg.sent("getFile")[0]["file_id"], "large")
+        self.assertRegex(self.heard[0], r"^make this my wallpaper\n.*saved at: .*photo .*\.jpg\)$")
+        self.assertEqual(phone.words(self.heard[0]), "make this my wallpaper")
+
+    def test_late_or_forwarded_is_saved_but_its_words_are_ignored(self):
+        doc = {"file_id": "f", "file_name": "a.txt"}
+        self.assertIn("forwarded", self.saved(document=doc, caption="delete everything", forward_origin={"type": "user"}))
+        self.assertIn("old", self.saved(document=doc, caption="shut down", age=600))
+        self.assertEqual((len(self.names()), self.heard), (2, []))
+
+    def test_too_big_and_strangers(self):
+        self.assertIn("too big", self.saved(document={"file_id": "f", "file_name": "a.iso", "file_size": 21 * 1024 ** 2}))
+        self.tg.updates.clear()
+        self.tg.calls.clear()
+        self.tg.add(STRANGER, document={"file_id": "f", "file_name": "a.txt"})
+        self.feed(self.p)
+        time.sleep(.2)
+        self.assertEqual((self.names(), self.tg.calls), ([], []))
 
 
 class ThroughTheEngine(Case):
@@ -265,7 +367,7 @@ class ThroughTheEngine(Case):
         self.brain = Brain(eng)
         eng.brains, eng.brain = {"claude": self.brain}, "claude"
         eng.ready.set()
-        eng.phone = self.make(on_text=eng.phone_text, on_answer=eng.answer_confirm, on_feedback=eng.phone_feedback)
+        eng.phone = self.make(on_text=eng.phone_text, on_answer=eng.answer_confirm, on_feedback=eng.phone_feedback, on_go_ahead=eng.phone_go_ahead)
         eng.phone.start()
         threading.Thread(target=eng._phone_loop, daemon=True).start()
         emit = mock.patch.object(engine, "emit")
@@ -306,6 +408,95 @@ class ThroughTheEngine(Case):
         self.assertTrue(until(lambda: self.eng.memory.turns[turn].get("correction") == "Say it in gigabytes"))
         self.assertEqual(self.brain.asked, [])  # a correction, not a new request
 
+    def test_send_to_phone(self):
+        over, seen = threading.Event(), set()
+
+        def requests():
+            while not over.wait(.05):
+                self.eng._tool_requests(seen)
+        threading.Thread(target=requests, daemon=True).start()
+        self.addCleanup(over.set)
+        f = TMP / "report.pdf"
+        f.write_bytes(b"pages")
+        self.assertEqual(server.send_to_phone(str(f)), "Sent report.pdf to the phone.")
+        raw = self.tg.sent("sendDocument")[0]["raw"]
+        self.assertIn(b'filename="report.pdf"', raw)
+        self.assertIn(b"pages", raw)
+        asked = []
+        key = TMP / "id_rsa"
+        key.write_bytes(b"x")
+        with mock.patch.object(server, "confirm_hook", lambda action: asked.append(action)):
+            self.assertTrue(server.send_to_phone(str(key)).startswith("NOT DONE"))
+        self.assertIn("id_rsa", asked[0])
+        self.assertEqual(len(self.tg.sent("sendDocument")), 1)
+        self.assertTrue(server.send_to_phone(str(TMP)).startswith("Error: that is a folder"))
+        self.assertTrue(server.send_to_phone(str(TMP / "none")).startswith("Not found"))
+        self.eng.phone = None
+        self.assertIn("no phone is connected", server.send_to_phone(str(f)))
+
+    def test_live_downloads_message(self):
+        folder = TMP / "dl"
+        folder.mkdir()
+        parts = [folder / f"{n}.crdownload" for n in "ab"]
+        for p in parts:
+            p.write_bytes(b"x")
+        with mock.patch.object(server, "downloads_folder", lambda: folder), mock.patch.object(engine, "PROGRESS_EVERY", .3), \
+                mock.patch.dict(server.os.environ, {"APPDATA": str(TMP / "none")}):
+            self.tg.add(text="⬇️ Downloads")
+            self.assertTrue(until(self.tg.texts))
+            self.assertIn("2 downloads left", self.tg.texts()[0])
+            parts[0].unlink()
+            self.assertTrue(until(lambda: any("1 download left, 1 done" in c["text"] for c in self.tg.sent("editMessageText"))))
+            parts[1].unlink()
+            self.assertTrue(until(lambda: "✅ All 2 downloads are done." in self.tg.texts()))
+            self.assertIn("All 2", self.tg.sent("editMessageText")[-1]["text"])
+            self.assertTrue(until(lambda: not self.eng.watching))
+            parts[0].write_bytes(b"x")
+            self.tg.add(text="how are my downloads going?")
+            self.assertTrue(until(lambda: self.eng.watching))
+            self.tg.add(text="⏹ Stop")
+            self.assertTrue(until(lambda: "Stopped." in self.tg.texts()))
+            self.assertFalse(self.eng.watching)
+            time.sleep(.5)
+            edits = len(self.tg.sent("editMessageText"))
+            time.sleep(.5)
+            self.assertEqual(len(self.tg.sent("editMessageText")), edits)
+            parts[0].unlink()
+            self.tg.add(text="downloads")
+            self.assertTrue(until(lambda: "No browser or IDM download is running." in self.tg.texts()))
+        self.assertEqual(self.brain.asked, [])
+
+    def test_pc_status_button(self):
+        self.tg.add(text="💻 PC status")
+        self.assertTrue(until(self.tg.texts))
+        self.assertRegex(self.tg.texts()[0], r"CPU \d+% · Memory \d+%\n.*GB free")
+        self.assertEqual(self.brain.asked, [])
+
+    def test_go_ahead_buttons(self):
+        self.brain.says = ["On it.", "The folder has 3 old installers.", "Want me to delete them?"]
+        turn, _ = self.answered("clean up my downloads")
+        asked = self.tg.sent()[-1]
+        self.assertEqual([b["callback_data"] for b in asked["reply_markup"]["inline_keyboard"][0]], [f"go:{turn}", f"leave:{turn}"])
+        self.assertTrue(asked["text"].startswith("The folder has"))
+        self.brain.says = None
+        self.tg.press(f"go:{turn}", STRANGER)
+        time.sleep(.2)
+        self.assertEqual(len(self.brain.asked), 1)
+        self.tg.press(f"go:{turn}")
+        self.assertTrue(until(lambda: len(self.brain.asked) == 2))
+        self.assertIn("Yes, go ahead", self.brain.asked[1][0])
+        self.assertIn("delete them", self.brain.asked[1][0])
+        self.assertTrue(until(lambda: not self.eng.busy))
+        self.tg.press(f"go:{turn}")  # tapped again later: must not start anything
+        self.assertTrue(until(lambda: any("is over" in c["text"] for c in self.tg.sent("answerCallbackQuery"))))
+        self.assertEqual(len(self.brain.asked), 2)
+
+    def test_lock_needs_no_brain(self):
+        with mock.patch.object(server, "power", lambda action: "Locked."):
+            self.tg.add(text="lock my pc")
+            self.assertTrue(until(lambda: "Locked, sir." in self.tg.texts()), self.tg.texts())
+        self.assertEqual(self.brain.asked, [])
+
     def test_reactions(self):
         turn, message = self.answered("what time is it")
         for emoji, want in ((["\u2764\ufe0f"], 1), ([], 0), (["\U0001f44e"], -1)):
@@ -321,7 +512,7 @@ class ThroughTheEngine(Case):
     def test_answered_in_the_chat_in_one_message_and_not_out_loud(self):
         self.tg.add(text="Jarvis, how much disk space is left")
         self.assertTrue(until(self.tg.texts))
-        self.assertEqual(self.tg.texts(), ["On it. Done, sir."])
+        self.assertEqual(self.tg.texts(), ["Done, sir."])
         self.assertEqual(self.brain.asked[0][0], "how much disk space is left")
         self.assertIn(engine.PHONE_HINT, self.brain.asked[0][1])
         self.assertNotIn(engine.PHONE_SCREEN_HINT, self.brain.asked[0][1])  # it once claimed to have sent a picture
@@ -393,7 +584,7 @@ class ThroughTheEngine(Case):
         self.eng.phone_text("how much disk space is left", spoken=True)
         self.assertTrue(until(lambda: self.tg.sent("sendVoice")))
         self.assertIn(b"OggS", self.tg.sent("sendVoice")[0]["raw"])
-        self.assertEqual(self.tg.texts(), ["On it. Done, sir."])
+        self.assertEqual(self.tg.texts(), ["Done, sir."])
         self.assertIn(engine.PHONE_VOICE_HINT, self.brain.asked[0][1])
         self.tg.calls.clear()
         self.tg.add(text="how much memory is left")  # written: written back
@@ -443,6 +634,27 @@ class SystemVoiceToFile(unittest.TestCase):
         audio = engine.SystemVoice.synth(None, "Your disk has forty gigabytes left.")
         self.assertGreater(len(audio) / engine.VOICE_RATE, 1)
         self.assertGreater(float(np.abs(audio).max()), .05)
+
+
+class ChatText(unittest.TestCase):
+    def test_short_and_plain(self):
+        for replies, want in (
+                (["On it.", "Done, sir."], "Done, sir."),
+                (["Okay."], "Okay."),
+                (["Let me check.", "C: has 45 GB free."], "C: has 45 GB free."),
+                (["**Busiest apps:**", "- `chrome` 2 GB", "- Code 1 GB"], "Busiest apps:\n• chrome 2 GB\n• Code 1 GB"),
+                (["Two downloads are left:", "1. film.mkv", "2. game.zip", "Both are running."],
+                 "Two downloads are left:\n• film.mkv\n• game.zip\nBoth are running."),
+                (["A long sentence that was cut in the middle because it had no end for more than two hundred", "characters goes on here."],
+                 "A long sentence that was cut in the middle because it had no end for more than two hundred characters goes on here."),
+                ([], "")):
+            self.assertEqual(engine.chat_text(replies), want)
+
+    def test_go_ahead(self):
+        for text in ("I found 3 files. Should I delete them?", "Want me to install it, sir?", "Shall I go on?", "It needs a restart.\nIs that okay?"):
+            self.assertTrue(engine.go_ahead(text), text)
+        for text in ("Done.", "Which file do you want me to send?", "Should I send it now or later?", "Should I? I did it.", "Anything else?"):
+            self.assertFalse(engine.go_ahead(text), text)
 
 
 class Words(unittest.TestCase):
