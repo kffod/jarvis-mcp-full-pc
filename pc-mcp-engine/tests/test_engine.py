@@ -1,11 +1,14 @@
 """Unit tests for the engine's pure logic: local-only network checks, the wake word, voice commands, echo removal,
 system voices and brain helpers. Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v"""
 import json
+import os
 import sys
+import tempfile
 import time
 import types
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from support import engine, server
@@ -426,7 +429,7 @@ class Address(unittest.TestCase):
 class NeuralVoiceFallback(unittest.TestCase):
     def setUp(self):
         for p in (mock.patch.dict(engine.CFG, {"tts_engine": "xtts", "tts_device": "cpu"}),
-                  mock.patch.object(engine.glob, "glob", return_value=["xtts/"]),  # model downloaded
+                  mock.patch.object(engine, "xtts_folder", lambda: "x/"),  # model downloaded
                   mock.patch.object(engine, "SystemVoice", return_value="system"),
                   mock.patch.object(engine, "XttsVoice", return_value="neural")):
             p.start()
@@ -647,6 +650,78 @@ class EveryBrainCanDoEverything(unittest.TestCase):
         self.assertEqual(len(bodies), 3)
         self.assertNotIn("screenshot", self.names(bodies[2]["tools"]))
         self.assertIn("désolé", " ".join(turn.replies))  # the server names no encoding
+
+
+class VoiceDownload(unittest.TestCase):
+    def run_it(self, info, fail=False):
+        folder, seen = Path(tempfile.mkdtemp()) / "models--x", []
+
+        def download(repo):
+            (folder / "blobs").mkdir(parents=True)
+            (folder / "snapshots" / "1").mkdir(parents=True)
+            for size in (400, 1000, 1500):  # more than expected: a part left over from an earlier try
+                (folder / "blobs" / "a.incomplete").write_bytes(b"x" * size)
+                time.sleep(0.1)
+            if fail:
+                raise OSError("no network")
+        hub = types.SimpleNamespace(HfApi=lambda: types.SimpleNamespace(model_info=info), snapshot_download=download)
+        with mock.patch.dict(sys.modules, huggingface_hub=hub), mock.patch.object(engine, "XTTS_GLOB", str(folder / "snapshots" / "*") + os.sep), \
+                mock.patch.object(engine, "emit", lambda kind, **what: seen.append(what["pct"])):
+            try:
+                engine.download_voice(0.01)
+            finally:
+                count = len(seen)
+                time.sleep(0.05)
+                self.assertEqual(len(seen), count)  # nothing comes after the end
+        return seen
+
+    def test_a_half_finished_voice_is_downloaded_again(self):
+        folder = Path(tempfile.mkdtemp()) / "snapshots" / "1"
+        folder.mkdir(parents=True)
+        cfg = {"tts_engine": "xtts", "local_enabled": False}
+        fetched, whisper = [], types.SimpleNamespace(download_model=lambda name: None)
+        with mock.patch.object(engine, "XTTS_GLOB", str(folder.parent / "*") + os.sep), mock.patch.dict(engine.CFG, cfg), \
+                mock.patch.object(engine, "xtts_loads", lambda: True), mock.patch.object(engine, "emit"), \
+                mock.patch.object(engine, "download_voice", lambda: fetched.append(1)), mock.patch.dict(sys.modules, {"faster_whisper.utils": whisper}):
+            for name in ("config.json", "vocab.json", "speakers_xtts.pth"):
+                (folder / name).write_text("x")
+            self.assertEqual(engine.xtts_folder(), "")
+            self.assertIsInstance(engine.make_voice(None), engine.SystemVoice)
+            engine.prepare()
+            self.assertEqual(fetched, [1])
+            (folder / "model.pth").write_text("x")
+            self.assertEqual(engine.xtts_folder(), str(folder) + os.sep)
+            engine.prepare()
+            self.assertEqual(fetched, [1])  # all here: not again
+
+    def test_finished_files_kept_elsewhere_count_once(self):
+        root = Path(tempfile.mkdtemp())
+        blobs, shared = root / "model" / "blobs", root / "shared"
+        blobs.mkdir(parents=True), shared.mkdir()
+        (blobs / "b.incomplete").write_bytes(b"x" * 30)
+        (shared / "a").write_bytes(b"x" * 100)
+        try:
+            for link in ("a", "again"):
+                (blobs / link).symlink_to(shared / "a")
+        except OSError:
+            self.skipTest("no links without extra rights on this Windows")
+        self.assertEqual(engine.arrived(root / "model"), 130)
+
+    def test_the_bar_follows_what_has_arrived(self):
+        seen = self.run_it(lambda *a, **k: types.SimpleNamespace(siblings=[types.SimpleNamespace(size=900), types.SimpleNamespace(size=100), types.SimpleNamespace(size=None)]))
+        self.assertIn(40, seen)
+        self.assertEqual((seen, seen[-1]), (sorted(seen), 99))  # 100 only when it is ready
+
+    def test_the_bar_never_goes_back(self):
+        sizes = iter([400, 0, 600, 0])
+        with mock.patch.object(engine, "arrived", lambda folder: next(sizes, 700)):
+            seen = self.run_it(lambda *a, **k: types.SimpleNamespace(siblings=[types.SimpleNamespace(size=1000)]))
+        self.assertEqual(seen[:5], [40, 40, 60, 60, 70])
+
+    def test_an_unknown_size_or_a_failed_download(self):
+        self.assertEqual(self.run_it(mock.Mock(side_effect=OSError("offline"))), [])
+        with self.assertRaisesRegex(OSError, "no network"):
+            self.run_it(lambda *a, **k: types.SimpleNamespace(siblings=[types.SimpleNamespace(size=1000)]), fail=True)
 
 
 if __name__ == "__main__":

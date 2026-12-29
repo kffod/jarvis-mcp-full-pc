@@ -19,6 +19,7 @@ Events  {"type": ...}: status{state,text} ready{brain,available} brain{brain,ava
                        progress{step,text,pct} done{ok,error}
 Commands {"cmd": ...}: text{text} interrupt hotkey brain{value} mute{value} confirm{id,value}
                        feedback{id,rating,correction} learning delete_lesson{id} add_lesson{text} export quit"""
+import contextlib
 import os
 import sys
 
@@ -181,6 +182,14 @@ def screen_note(brain: str) -> str:
 
 
 XTTS_GLOB = os.path.expanduser("~/.cache/huggingface/hub/models--tts-hub--XTTS-v2/snapshots/*/")
+
+
+def xtts_folder() -> str:
+    """Where the neural voice is, "" if it isn't all here: the folder is made first, its files come one by one."""
+    needed = ("model.pth", "config.json", "vocab.json", "speakers_xtts.pth")
+    return next((d for d in glob.glob(XTTS_GLOB) if all(os.path.isfile(d + f) for f in needed)), "")
+
+
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 0 off Windows
 
 
@@ -466,7 +475,7 @@ def detect() -> dict:
         "gpus": gpus, "torch": torch_plan(gpus), "ram_gb": _ram_gb(), "cpu_cores": os.cpu_count(),
         "mics": _mics(), "ffmpeg": bool(shutil.which("ffmpeg")),
         "whisper_cached": sorted(p.name.rsplit("-", 1)[-1] for p in hub.glob("models--Systran--faster-whisper-*")),
-        "xtts_cached": bool(glob.glob(XTTS_GLOB)),
+        "xtts_cached": bool(xtts_folder()),
         "xtts_voices": ["Damien Black", "Viktor Menelaos", "Torcull Diarmuid", "Royston Min", "Craig Gutsy",
                         "Andrew Chipper", "Claribel Dervla", "Ana Florence", "Sofia Hellen", "Gracie Wise"],
         "system_voices": _system_voices(),
@@ -612,6 +621,7 @@ if sys.platform == "win32":
     import winsound
 
 sys.path.insert(0, str(HERE))
+import link  # the user's other computers
 import phone  # the Telegram bot
 import server  # tools, mic, Whisper loader (with the CUDA DLL fix), status file
 
@@ -768,6 +778,34 @@ def _minutes(n: str, unit: str) -> float:
     return n * (60 if unit.lower().startswith("h") else 1)
 
 
+# The user's other computers. A code without a word in front needs its hyphens: "play that game" has the same shape
+LINK_NEW = re.compile(_ASK + r"(?:(?:link|connect|pair)\W+(?:(?:to|with|up|another|an?|my|the|other|new|second|this)\W+)*(?:pc|computer|laptop|desktop|machine|mac)s?|"
+                      r"(?:show|give|make|get|create)\W+(?:me\W+)?(?:(?:a|the|new)\W+)*(?:link|pairing|pc)\W+code)(?:\W+please)?\W*$", re.I)
+LINK_JOIN = re.compile(rf"^\W*(?:(?:(?:link|connect|pair|join|code|with|to|the|is|using|use)\W+)+{link.CODE.pattern}|(?=\w+-\w+-){link.CODE.pattern})\W*$", re.I)
+LINK_LIST = re.compile(_ASK + r"(?:(?:which|what|show|list)\W+)(?:me\W+)?(?:(?:my|the|all|other)\W+)*(?:linked\W+)?(?:pcs|computers)(?:\W+(?:are|is|linked|connected|online|there))*\W*$", re.I)
+LINK_END = re.compile(_ASK + r"(?:unlink|disconnect from|forget)\W+(.{2,45}?)\W*$", re.I)
+
+
+def link_command(text: str, names: list):
+    """(tool, arguments) for linking computers and for "ask <its name> ...": no brain needed, so it works with every model."""
+    if LINK_NEW.match(text):
+        return "link_new", {}
+    if m := LINK_JOIN.match(text):
+        return "link_join", {"code": "-".join(g for g in m.groups() if g).upper()}
+    if LINK_LIST.match(text):
+        return "other_pc", {"action": "list"}
+    if not names:
+        return None
+    known = rf"((?:(?:the|my)\W+)?(?:{'|'.join(re.escape(n) for n in sorted(names, key=len, reverse=True))}|other\W+(?:pc|computer|one)))"
+    if m := re.match(_ASK + rf"(?:(?:ask|tell)\W+{known}\W+(?:to\W+)?|on\W+{known}\s*[,:]\s*)(.{{2,}})$", text, re.I | re.S):
+        return "other_pc", {"action": "ask", "pc": m[1] or m[2], "text": m[3]}
+    if (m := LINK_END.match(text)) and re.fullmatch(known, m[1], re.I):
+        return "link_end", {"pc": m[1]}
+    if m := re.match(_ASK + rf"(?:call|rename|name)\W+{known}\W+(?:(?:to|as)\W+)?[\"“']?(\w[\w '-]{{1,39}}?)[\"”']?\W*$", text, re.I):
+        return "link_name", {"pc": m[1], "name": m[2]}
+    return None
+
+
 def pc_command(text: str):
     """(tool, arguments) for lock, stay awake, "remind me to ... in 10 minutes" and "tell me when my downloads finish / Chrome closes / drive C has less than 20 GB", else None: no brain needed, so the smallest
     local model can't get them wrong."""
@@ -814,7 +852,7 @@ REMEMBER = re.compile(r"^\W*(?:please\s+)?remember(?:\s+that)?\s+(.{4,})", re.I)
 REFUSAL = re.compile(r"\b(i can'?t|i cannot|i'?m (?:not able|unable)|i am (?:not able|unable)|i don'?t have (?:access|the ability)|"
                      r"couldn'?t (?:find|do|open|get))\b", re.I)
 TOOL_FAIL = re.compile(r"^(Error|NOT DONE|Not confirmed|Unknown tool|Not found|Failed|Timed out)", re.I)
-PRIVATE_TOOLS = ("mail", "agenda", "daily_summary")  # other people's words: not into the log or the training data
+PRIVATE_TOOLS = ("mail", "agenda", "daily_summary", "other_pc")  # other people's words: not into the log or the training data
 SPOKEN_STYLE = ("Everything you write is spoken aloud by a text-to-speech voice, so answer in one to three short sentences "
                 "of plain spoken English: no markdown, no lists, no code, no URLs. Write numbers the way they are said.")
 
@@ -868,7 +906,7 @@ def prompts(system: str = sys.platform) -> tuple:
         "power to keep the PC awake or lock it, send_to_phone to send a file to their phone, make_pdf for every PDF or printable document (write complete, well organised content; never make one with a script), and show_panel to put live graphs, busy apps or running AI agents on screen when the user "
         "asks to see them, one call per panel (change_panel moves, resizes or switches one, only when the user asks). make_office makes Word, Excel and PowerPoint files; read_file also reads "
         "PDFs and Office files (with find for a question about a long one); look_at looks at a picture file. weather, agenda (their calendar), mail and daily_summary tell them about their day; routine saves "
-        "their own commands and requests to do at a set time. If a request is unclear, ask one short question. "
+        "their own commands and requests to do at a set time; other_pc uses their other linked computers. If a request is unclear, ask one short question. "
         f"{TOOLS_CHECK}Follow any notes the user taught you earlier.")
     local = (
         f"You are {NAME}, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
@@ -902,6 +940,8 @@ PHONE_HINT = ("The user sent this from their phone and may not be at the compute
               "greeting, no filler, no repeating the question, and nothing about how you did it. If you need their go-ahead, end with one yes-or-no "
               "question; they get Yes and No buttons (but don't ask before deleting, closing or overwriting: the tool asks).  To send them a file use send_to_phone, and say it was sent only if the tool says so. If they want "
               "to see the screen, tell them to write 'send a screenshot'.")
+LINK_HINT = ("This request comes from the user's other computer, {}, where they are now, not at this one: do it on this computer and put the answer in the "
+             "reply, short and plain. Don't use other_pc.")
 PHONE_SCREEN_HINT = "Except now: a screenshot of the PC is sent to them right after your reply, so don't say you can't send one."
 PHONE_VOICE_HINT = "Your reply is also sent to them as a voice message: write one to three short sentences to say, no list, and never say you can't send one."
 PROGRESS_EVERY, PROGRESS_HOURS = 20, 12  # seconds between updates of the live downloads message; when it gives up
@@ -1376,7 +1416,8 @@ class Turn:
         self.replies, self.tools, self.t0 = [], [], time.time()
         self.attempts = []  # (brain, reply, tools) of brains that failed before the one that answered
         self.phone = getattr(engine, "from_phone", False)  # sent from the phone: answered there, not out loud
-        self.aloud = self.phone and (engine.phone_spoke or bool(WANTS_VOICE.search(phone.words(prompt))))  # also as a voice message
+        self.far = getattr(engine, "far", None) if self.phone else None  # sent from another linked computer
+        self.aloud = self.phone and not self.far and (engine.phone_spoke or bool(WANTS_VOICE.search(phone.words(prompt))))  # also as a voice message
         self.gen = getattr(engine, "turn", 0)  # the engine's turn counter moves on when this request is interrupted
         self.screen = ""  # what's on screen, for the brain answering now; never logged
         self.mood = None  # how the user sounded (stays in the log); the brains get only STYLE_HINTS[mood]
@@ -1720,7 +1761,7 @@ class XttsVoice(_Voice):
         server.find_cuda_libs()
         from TTS.tts.configs.xtts_config import XttsConfig
         from TTS.tts.models.xtts import Xtts
-        d = glob.glob(XTTS_GLOB)[0]
+        d = xtts_folder()
         cfg = XttsConfig()
         cfg.load_json(d + "config.json")
         self.model = Xtts.init_from_config(cfg)
@@ -1894,7 +1935,7 @@ def xtts_loads() -> bool:
 
 
 def make_voice(on_play) -> _Voice:
-    if not (CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB) and xtts_loads()):
+    if not (CFG["tts_engine"] == "xtts" and xtts_folder() and xtts_loads()):
         return SystemVoice(on_play)
     try:
         return XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
@@ -2056,6 +2097,7 @@ TOOL_WORDS = {n: re.compile(rf"\b(?:{words})", re.I) for names, words in (
     ("weather", r"weather|rain|temperature|forecast|umbrella|hot\b|cold\b"),
     ("agenda", r"calendar|agenda|meetings?|appointments?|events?|(?:on|for|my|happening) (?:today|tomorrow|this week)|am i (?:free|busy)"),
     ("mail", r"e-?mails?|mails?\b|inbox|gmail|unread|reply to"),
+    ("other_pc", r"other (?:pc|computer|laptop|machine)|linked|my (?:laptop|desktop|mac|pc)\b"),
     ("daily_summary", r"summary|briefing|my day"),
     ("routine", r"routine|\w+ mode|when(?:ever)? i say|every (?:day|morning|evening|night|week|\w+day)|daily|weekdays"),
     ("make_pdf", r"pdf|reports?\b|document|resume|cv\b|letter|invoice|certificate|brochure|print"),
@@ -2432,6 +2474,34 @@ def fallback_order(default: str, backups) -> list:
     return [default] + [b for i, b in enumerate(backups or []) if b in known and b != default and b not in backups[:i]]
 
 
+class Far:
+    """Another linked computer whose request is being done: what the engine uses of the phone, for it."""
+
+    def __init__(self, engine, asked, home: bool):
+        self.engine, self.asked, self.home, self.name, self.said = engine, asked, home, asked.partner.name, False
+
+    def send(self, text: str, *_):
+        self.said = True
+        self.asked.reply(text=text)
+
+    tell = send
+
+    def ask(self, question: str, qid: str, every: bool = False) -> bool:
+        threading.Thread(target=lambda: self.engine.answer_confirm(self.asked.ask(question, PHONE_CONFIRM_SECONDS), qid), daemon=True).start()
+        return True
+
+    def close(self, *_):
+        pass
+
+    def photo(self, picture: bytes, *_) -> bool:
+        self.said = True
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / f"Screen of {re.sub(r'[^-_A-Za-z0-9 ]', '', self.engine.links.name) or 'PC'}.jpg"
+            file.write_bytes(picture)
+            self.asked.send_file(file)
+        return not self.asked.stopped
+
+
 class Engine:
     def __init__(self):
         self.brains = {"claude": ClaudeBrain(), "local": LocalBrain(), "api": ApiBrain()}
@@ -2454,7 +2524,9 @@ class Engine:
         self.yes_to_all = set()  # (request, kind of step) the user said "yes to all" to
         self.phone = None  # the Telegram bot, when a key is set
         self.phone_queue = collections.deque()  # requests from the phone, done one after the other
-        self.from_phone = False  # the latest request came from the phone
+        self.from_phone = False  # the latest request came from the phone, or from another computer:
+        self.far = None  # ... then this Far
+        self.links, self.link_lock = None, threading.Lock()
         self.progress = 0  # counts the live downloads messages: a newer one, or "stop", ends the one before
         self.watching = False  # one is being updated
         self.phone_spoke = False  # ... as a voice note
@@ -2521,6 +2593,7 @@ class Engine:
             threading.Thread(target=self._watch, daemon=True).start()
             self.ready.set()
             self._start_phone()
+            self._start_links()
             self.speaker.say(with_address(GREETING))
             self.go_idle()
             self._hear_loop()
@@ -2685,6 +2758,159 @@ class Engine:
             tmp.write_text(said, encoding="utf-8")
             os.replace(tmp, ask.with_suffix(".done"))
 
+    # -- the user's other computers --
+    @property
+    def chat(self):
+        """Where the latest request that was not made at this computer came from."""
+        return self.far or self.phone
+
+    def _start_links(self):
+        try:
+            self.links = link.Links(DATA_DIR, self.link_serve, self.announce_link, allowed=on_own_network)
+            server.link_hook = self.other_pc
+        except Exception:  # a network that forbids it must not keep Full PC MCP from starting
+            log.exception("link: not started")
+
+    def announce_link(self, text: str):
+        emit("note", text=text)
+
+    def link_new(self) -> str:
+        code = self.links.show_code()
+        emit("note", text=f"Link code: {code}")
+        return (f"The code is {code}. Type" if self.from_phone else "The code is on the screen. Type") + (
+            f" it to {NAME} on the other computer in the next {link.CODE_MINUTES} minutes. Both must be on the same network; if one asks about its firewall, choose Allow."
+            + (" If macOS asks about devices on your local network, choose Allow too." if server.IS_MAC else ""))
+
+    def link_join(self, code: str) -> str:
+        self.status("thinking", "Looking for the other computer...")
+        name = self.links.join(code)
+        return f"Linked with {name}. Try: ask {name} how much disk space is left. To give it another name, say: call {name} laptop."
+
+    def link_end(self, pc: str) -> str:
+        pid = self.links.which(pc)
+        name = self.links.partners[pid]["name"]
+        if not self.confirm(f"unlink {name}, so the two computers can't use each other any more"):
+            return server._declined(f"unlinking {name}")
+        self.links.forget(pid)
+        return f"{name} is no longer linked."
+
+    def link_name(self, pc: str, name: str) -> str:
+        return f"Okay, I'll call it {self.links.rename(self.links.which(pc), name)}."
+
+    def other_pc(self, action: str, pc: str, text: str, path: str) -> str:
+        """The other_pc tool, in every brain."""
+        gen, action = self.turn, action.strip().lower()
+        stopped = lambda: gen != self.turn
+        into = server.downloads_folder() / "From other PCs"
+        if self.busy and self.current and self.current.far:
+            return "Error: this request came from another computer already; do it on this one."
+        try:
+            if action == "list":
+                return "\n".join(self._partner_line(i, p["name"]) for i, p in list(self.links.partners.items())) or "Error: " + self._no_partner()
+            if action not in ("ask", "get", "send"):
+                return "Error: action must be list, ask, get or send."
+            if action == "ask" and not text.strip():
+                return "Error: say what it should do (text)."
+            other, file = self.links.find(pc), Path(os.path.expandvars(path.strip().strip('"'))).expanduser()
+            question = lambda q: self.confirm(f"{re.sub(r'^Should I |[?]$', '', q)} (on {other.name})")
+            home = {"home": bool(CFG["local_only"])}
+            if action == "send":
+                file = file.resolve()
+                if not file.is_file():
+                    return f"Not found: {file}"
+                if server.private_file(file) and not self.confirm(f"send {file.name}, which may hold passwords or keys, to {other.name}"):
+                    return server._declined(f"sending {file.name}")
+                token = uuid.uuid4().hex
+                self.links.offers[token] = file
+                try:
+                    texts, _ = link.receive(link.Call(other, op="take", token=token, **home), into, phone.save_file, 1200, stopped)
+                finally:
+                    del self.links.offers[token]
+                return f"Sent {file.name} to {other.name}: {' '.join(texts)}"
+            if action == "get":
+                if not path.strip():
+                    return "Error: say which file (path)."
+                texts, got = link.receive(link.Call(other, op="get", path=path, **home), into, phone.save_file, 200, stopped, question)
+                return f"Saved here: {got}" if got else "Error: nothing came."
+            texts, got = link.receive(link.Call(other, op="ask", text=text[:20000], **home), into, phone.save_file, 900, stopped, question)
+            if got:
+                if self.from_phone and self.phone:
+                    self.phone.photo(got.read_bytes(), "")
+                else:
+                    server.open_item(str(got))
+                texts.append(f"(Its screen is shown to the user; saved here: {got})")
+            return "\n".join(texts) or f"Done on {other.name}."
+        except link.LinkError as e:
+            return f"Error: {e}."
+        except OSError as e:
+            return f"Error: {e.strerror or type(e).__name__}."
+
+    def _partner_line(self, pid: str, name: str) -> str:
+        if not (p := self.links.online.get(pid)):
+            return f"{name}: not reachable now (off, asleep or on another network)."
+        try:
+            texts, _ = link.receive(link.Call(p, op="status", home=bool(CFG["local_only"])), Path(), phone.save_file, 10)
+            return f"{name}: connected. {' '.join(' '.join(texts).split())}"
+        except link.LinkError as e:
+            return f"{name}: connected, but {e}."
+
+    @staticmethod
+    def _no_partner() -> str:
+        return "no other computer is linked yet. The user can say 'link another PC' on one and type the code it shows on the other."
+
+    def link_serve(self, asked):
+        """What another linked computer wants from this one."""
+        m, op, name = asked.message, asked.message.get("op"), asked.partner.name
+        if CFG["local_only"] and not m.get("home") and op in ("get", "ask", "status"):  # its brain may be in the cloud
+            raise link.LinkError(f"{self.links.name} is set to Local only and this computer is not, so nothing leaves it")
+        if op == "status":
+            asked.reply(text=server.pc_status())
+        elif op == "fetch":
+            if not (file := self.links.offers.get(m.get("token"))):
+                raise link.LinkError("that file is no longer offered")
+            asked.send_file(file)
+        elif op == "take":
+            _, got = link.receive(link.Call(asked.partner, op="fetch", token=m.get("token")), server.downloads_folder() / "From other PCs", phone.save_file,
+                                  stopped=lambda: asked.stopped)
+            if not got:
+                raise link.LinkError("nothing arrived")
+            emit("note", text=f"{name} sent {got.name}. It is in Downloads, From other PCs.")
+            asked.reply(text=f"it is there as {got}")
+        elif op == "get":
+            file = Path(os.path.expandvars(str(m.get("path", "")).strip().strip('"'))).expanduser()
+            if not file.is_absolute() or not file.is_file():
+                raise link.LinkError(f"there is no file {file} there" if file.is_absolute() else "the full path is needed; ask that computer to find the file first")
+            file = file.resolve()
+            if server.private_file(file) and not asked.ask(f"Should I send {file.name}, which may hold passwords or keys, to {name}?", PHONE_CONFIRM_SECONDS):
+                raise link.LinkError("NOT DONE, the user did not say yes")
+            asked.send_file(file)
+            emit("note", text=f"{name} took a copy of {file}.")
+        elif op == "ask":
+            self._link_ask(asked, str(m.get("text", "")).strip(), bool(m.get("home")))
+        else:
+            raise link.LinkError("it does not know how to do that. Update Full PC MCP there")
+
+    def _link_ask(self, asked, text: str, home: bool):
+        with self.link_lock:
+            end = time.monotonic() + 120
+            while not self.ready.is_set() or self.busy or self.pending or self.phone_queue:
+                time.sleep(0.2)
+                if asked.stopped:
+                    return
+                if time.monotonic() > end:
+                    raise link.LinkError(f"{self.links.name} is busy with something else")
+            far = Far(self, asked, home)
+            emit("note", text=f"From {asked.partner.name}: {text}")
+            if SCREEN.match(text):
+                return self._phone_screen(chat=far)
+            asked.on_stop = lambda: self.interrupt(from_phone=True) if self.far is far and self.busy else None
+            self.run(text, from_phone=True, far=far)
+            worker = self.worker
+            while worker and worker.is_alive():
+                worker.join(0.5)
+            if not far.said and not asked.stopped:
+                raise link.LinkError("it was stopped there")
+
     # -- the phone --
     def _start_phone(self):
         file = DATA_DIR / "phone.json"
@@ -2776,14 +3002,18 @@ class Engine:
         emit("learning", **self.memory.summary())
         return True
 
-    def _phone_screen(self, turn: str = ""):
+    def _phone_screen(self, turn: str = "", chat=None):
+        chat = chat or self.phone
         try:
-            picture = server.screenshot(1.0).data
+            shot = server.screenshot(1.0)
+            if server.IS_MAC and isinstance(shot, str):  # says which permission is missing
+                return chat.send(shot.removeprefix("Error: "))
+            picture = shot.data
         except Exception:
             log.exception("phone: screenshot failed")
-            return self.phone.send("I couldn't take a picture of the screen. The PC may be locked.")
-        if not self.phone.photo(picture, turn):
-            self.phone.send("The screenshot didn't get through. The PC's internet may be busy; ask me again in a moment.")
+            return chat.send("I couldn't take a picture of the screen. The PC may be locked.")
+        if not chat.photo(picture, turn):
+            chat.send("The screenshot didn't get through. The PC's internet may be busy; ask me again in a moment.")
 
     def _phone_voice(self, sentences: list, turn: str):
         """The reply as a voice message, in the voice the PC speaks with. The text has already been sent."""
@@ -2818,9 +3048,9 @@ class Engine:
                     self.phone.send("Something went wrong with that.")
 
     def speak(self, text: str):
-        """Answer where the request came from: out loud, or on the phone."""
+        """Answer where the request came from: out loud, on the phone or at the other computer."""
         if self.from_phone:
-            self.phone.send(text)
+            self.chat.send(text)
         else:
             self.speaker.say(text)
 
@@ -2829,9 +3059,10 @@ class Engine:
         emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
         if turn.phone:
             text = chat_text(turn.replies) or ("Okay, I left it." if rec["brain"] == "direct" else "No answer came back.")
-            self.phone.send(text, turn.id, bool(go_ahead(text)))
+            chat = turn.far or self.phone
+            chat.send(text, turn.id, bool(go_ahead(text)))
             if WANTS_SCREEN.search(phone.words(turn.prompt)):
-                self._phone_screen(turn.id)
+                self._phone_screen(turn.id, chat)
             if turn.aloud and turn.replies:
                 self._phone_voice(turn.replies, turn.id)
 
@@ -2852,7 +3083,7 @@ class Engine:
         or typed yes / no) is the answer. Silence, an unclear answer or an interrupt counts as no.
         A request from the phone is asked there, with buttons; the room's microphone can't say yes to it."""
         with self.confirm_lock:
-            gen, on_phone, message = self.turn, self.from_phone, None
+            gen, on_phone, message, chat = self.turn, self.from_phone, None, self.chat
             kind = server.batch_kind(action)
             this = (self.current and self.current.id, gen, kind)  # only this request: the next one asks again
             if kind and this in self.yes_to_all:
@@ -2863,8 +3094,8 @@ class Engine:
             emit("confirm", id=q["id"], action=action, all=bool(kind))
             try:
                 if on_phone:
-                    self.status("thinking", "Waiting for a yes or no on your phone")
-                    if message := self.phone.ask(f"Should I {action}?", q["id"], bool(kind)):  # not sent: no
+                    self.status("thinking", f"Waiting for a yes or no on {'your phone' if chat is self.phone else 'the other PC'}")
+                    if message := chat.ask(f"Should I {action}?", q["id"], bool(kind)):  # not sent: no
                         q["event"].wait(PHONE_CONFIRM_SECONDS)
                 else:
                     if self.speaker:
@@ -2880,7 +3111,7 @@ class Engine:
                 self.yes_to_all = {t for t in self.yes_to_all if t[:2] == this[:2]} | {this}
             emit("confirm_end", id=q["id"], value=ok)
             if message:
-                self.phone.close(message, f"Should I {action}?\n\n" + (
+                chat.close(message, f"Should I {action}?\n\n" + (
                     ("Yes to all, doing it." if q["answer"] == "all" else "Yes, doing it.") if ok else "No, I left it." if q["answer"] is False or gen != self.turn else "No answer, so I left it."))
             if gen == self.turn:
                 if self.speaker and not on_phone:
@@ -3022,7 +3253,7 @@ class Engine:
         return True
 
     # -- doing --
-    def run(self, text: str, audio: np.ndarray | None = None, from_phone: bool = False):
+    def run(self, text: str, audio: np.ndarray | None = None, from_phone: bool = False, far=None):
         """A request, typed, spoken (audio: the utterance, to read how the user sounds) or sent from the phone."""
         if not self.ready.is_set():
             self.status("loading", "Still starting up, one moment...")
@@ -3034,7 +3265,7 @@ class Engine:
                 return
         if self.busy:
             self.interrupt(from_phone)
-        self.from_phone = from_phone
+        self.from_phone, self.far = from_phone, far
         self.awake_until = 0
         if self.correction_for:  # answer to "What should I have done?"
             tid, self.correction_for = self.correction_for, None
@@ -3063,7 +3294,8 @@ class Engine:
         if r := server.spoken_routine(text):
             text = server.routine_request(r)
         leave = self.leave_command(text)
-        if direct := leave or self.label_command(text):
+        links = self.links and not far and link_command(text, [p["name"] for p in self.links.partners.values()])
+        if direct := leave or links or self.label_command(text):
             turn = Turn(self, text)
             self.last_turn_id, self.current = turn.id, turn
             emit("transcript", id=turn.id, text=text)
@@ -3125,7 +3357,9 @@ class Engine:
         """Run one tool the user named exactly. On its own thread: the tool may ask for a yes or no."""
         turn.tool(name, args)
         try:
-            result = getattr(server, name)(**args)
+            result = getattr(self if name.startswith("link_") else server, name)(**args)
+        except link.LinkError as e:
+            result = f"Error: {e}."
         except Exception as e:
             log.exception("%s failed", name)
             result = f"Error: {e}"
@@ -3138,6 +3372,9 @@ class Engine:
         elif TOOL_FAIL.match(result):
             why = re.sub(r"^(?:Error|Not found|Not confirmed): ", "", result.split("\n")[0])
             turn.say(why[:1].upper() + why[1:], last=True)
+        elif name == "other_pc" or name.startswith("link_"):
+            for line in re.sub(r"; saved here: .*(?=\)$)", "", result).splitlines():
+                turn.say(line)
         elif name in ("daily_summary", "weather", "agenda", "mail"):
             result = re.sub(r"^\d+  ", "- ", result.replace(f" {server._agenda.NOTE}", "").removeprefix("Calendar\n"), flags=re.M)
             for line in [result] if turn.phone else result.splitlines():  # out loud: a sentence at a time, without the little pictures
@@ -3178,7 +3415,11 @@ class Engine:
         lessons = self.memory.lessons_for(turn.prompt)
         if turn.mood in STYLE_HINTS:
             lessons = [*lessons, STYLE_HINTS[turn.mood]]
-        if turn.phone:
+        if turn.far:
+            lessons = [*lessons, LINK_HINT.format(turn.far.name)]
+        elif (links := getattr(self, "links", None)) and links.partners:
+            lessons = [*lessons, f"The user's other computers, for other_pc: {', '.join(p['name'] for p in links.partners.values())}."]
+        if turn.phone and not turn.far:
             lessons = [*lessons, PHONE_HINT, *([PHONE_SCREEN_HINT] if WANTS_SCREEN.search(phone.words(turn.prompt)) else []),
                        *([PHONE_VOICE_HINT] if turn.aloud else [])]
             if sent := [str(p) for at, p in reversed(self.phone.recent) if time.time() - at < 900]:
@@ -3189,8 +3430,8 @@ class Engine:
         for i, name in enumerate(order):
             if gen != self.turn:
                 break
-            if not brain_allowed(name):
-                continue  # local only: never asked, not even as a fallback
+            if not brain_allowed(name) or (turn.far and turn.far.home and not stays_home(name)):
+                continue  # local only, here or on the computer that asks: never asked, not even as a fallback
             if i and not self.brains[name].available():
                 continue  # not set up: try the next one
             if prev:  # the previous brain failed: keep its attempt as a "rejected" example, then try this one
@@ -3212,9 +3453,11 @@ class Engine:
         if gen != self.turn:
             turn.record(used, "interrupted")
             return
-        if not ok:
+        if not ok and turn.far and not turn.far.home:
+            turn.say(f"No model on {turn.far.engine.links.name} could answer this. Simple commands and files still work; for the rest, set up a model in its Settings.", last=True)
+        elif not ok:
             turn.say("Local only is on, and no local model or server on your network is ready. Check Settings."
-                     if prev is None and CFG["local_only"] else "Sorry, I couldn't get an answer.", last=True)
+                     if prev is None and (CFG["local_only"] or turn.far and turn.far.home) else "Sorry, I couldn't get an answer.", last=True)
         self.finish(turn, turn.record(used, "ok" if ok and not turn.attempts else "fallback" if ok else "failed"))
         self.speaker.wait_idle()
         if gen == self.turn:
@@ -3222,7 +3465,7 @@ class Engine:
 
     def interrupt(self, from_phone: bool = False):
         if self.from_phone and not from_phone:
-            self.phone.tell("Stopped at the PC.")
+            self.chat.tell("Stopped at the PC.")
         self.from_phone = from_phone
         self.turn += 1
         self.answer_confirm(False)  # a tool waiting for a yes or no gets a no
@@ -3311,6 +3554,44 @@ def read_commands(engine: Engine):
 
 # ---------------- install helpers ----------------
 
+def arrived(folder: Path) -> int:
+    """Bytes of a Hugging Face download so far, unfinished files too. Newer versions of its library move a finished file
+    elsewhere and leave a link, so links are followed and each real file counts once."""
+    found = {}
+    for f in folder.rglob("*"):
+        with contextlib.suppress(OSError):  # renamed or removed meanwhile
+            if f.is_file():
+                s = f.stat()
+                found[s.st_dev, s.st_ino] = s.st_size
+    return sum(found.values())
+
+
+def download_voice(every: float = 1.0):
+    """The neural voice, with how much of it is here: one big file, and the library tells only which files are complete."""
+    from huggingface_hub import HfApi, snapshot_download
+    repo, folder, done = "tts-hub/XTTS-v2", Path(XTTS_GLOB).parent.parent, threading.Event()
+    try:
+        size = sum(f.size or 0 for f in HfApi().model_info(repo, files_metadata=True, timeout=15).siblings)
+    except Exception as e:  # the bar is a nicety: the download itself says what is wrong
+        log.info("size of the neural voice unknown: %s", type(e).__name__)
+        size = 0
+
+    def watch():
+        here = 0
+        while not done.wait(every):
+            here = max(here, min(arrived(folder), size))  # a file being moved is missing for a moment: never back
+            emit("progress", step="tts", text=f"Neural voice (XTTS-v2): {here / 1e9:.1f} of {size / 1e9:.1f} GB", pct=min(99, 100 * here // size))
+    watcher = threading.Thread(target=watch, daemon=True)
+    if size:
+        watcher.start()
+    try:
+        snapshot_download(repo)
+    finally:
+        done.set()
+        if size:
+            watcher.join()  # nothing may come after "Voice ready"
+
+
 def prepare():
     """Download whatever the saved config needs, reporting progress for the installer screen."""
     try:
@@ -3318,10 +3599,9 @@ def prepare():
         from faster_whisper.utils import download_model
         download_model(CFG["stt_model"])
         emit("progress", step="stt", text="Speech recognition ready", pct=100)
-        if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB) and xtts_loads():
+        if CFG["tts_engine"] == "xtts" and not xtts_folder() and xtts_loads():
             emit("progress", step="tts", text="Neural voice (XTTS-v2, about 1.8 GB)...", pct=None)
-            from huggingface_hub import snapshot_download
-            snapshot_download("tts-hub/XTTS-v2")
+            download_voice()
         emit("progress", step="tts", text="Voice ready", pct=100)
         if not CFG["local_enabled"]:
             emit("progress", step="local", text="Local model turned off", pct=100)
@@ -3356,7 +3636,7 @@ def selftest(quick=False):
     if not quick:
         print("ears: Whisper + wake word on a synthetic command", file=sys.stderr)
         server._get_whisper()
-    if not quick and CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB):
+    if not quick and CFG["tts_engine"] == "xtts" and xtts_folder():
         sp = XttsVoice(lambda t: None, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
         wav = sp.synth("Jarvis, what is my battery level?")
         audio16 = np.interp(np.arange(0, len(wav), 24000 / SR), np.arange(len(wav)), wav).astype(np.float32)

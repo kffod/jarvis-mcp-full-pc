@@ -3,8 +3,10 @@ a model only writes the words. Everything from the text is escaped, and the page
 import base64
 import html
 import re
+import sys
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 COLORS = {"blue": "#1f4e79", "green": "#2a6041", "red": "#8f2d2d", "purple": "#54407a", "orange": "#9a4d12", "teal": "#17605f",
           "gray": "#3f4750", "grey": "#3f4750", "black": "#16191d", "pink": "#96345f", "brown": "#6b4a32"}
@@ -80,7 +82,10 @@ def _inline(text: str) -> str:
 
 def _image(caption: str, path: str) -> str:
     """A picture from this computer, held in the page itself; its caption if it can't be read."""
-    f = Path(path.strip().strip('<>"').removeprefix("file:///")).expanduser()
+    path = path.strip().strip('<>"')
+    if sys.platform == "darwin" and path.startswith("file://"):
+        path = unquote(path.removeprefix("file://"))  # the third slash is the start of the path
+    f = Path(path.removeprefix("file:///")).expanduser()
     try:
         if f.suffix.lower() in IMAGES and f.stat().st_size <= MAX_IMAGE:
             data = base64.b64encode(f.read_bytes()).decode()

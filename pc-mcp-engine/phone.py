@@ -76,8 +76,9 @@ def words(prompt: str) -> str:
     return prompt.partition(FILE_NOTE)[0]
 
 
-def save_file(folder: Path, name: str, data: bytes) -> Path:
-    """Save a file under a safe version of its name, never over another one. It is only saved, never opened."""
+def save_file(folder: Path, name: str, data) -> Path:
+    """Save a file (its bytes, or the path of a temporary file to move) under a safe version of its name, never over another one.
+    It is only saved, never opened."""
     name = re.split(r"[\\/]", name)[-1]
     name = "".join(c for c in name if c.isprintable() and c not in '<>:"|?*').strip(". ") or "file"  # also drops hidden direction marks
     stem, ext = os.path.splitext(name)
@@ -89,7 +90,10 @@ def save_file(folder: Path, name: str, data: bytes) -> Path:
         path = folder / f"{stem}{f' ({n})' if n > 1 else ''}{ext}"
         try:
             with open(path, "xb") as f:
-                f.write(data)
+                if isinstance(data, bytes):
+                    f.write(data)
+            if not isinstance(data, bytes):
+                os.replace(data, path)
             break
         except FileExistsError:
             continue

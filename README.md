@@ -86,6 +86,7 @@ The installers are not signed yet, so your system warns you the first time.
   - **Accessibility**: for the mouse, keyboard and window tools. Turn on **Jarvis** in the list.
   - **Screen & System Audio Recording**: for screenshots.
   - **Camera**: for the `camera` tool, the first time Full PC MCP looks.
+  - **Local Network**: to link this Mac with your other computers.
 
   After an update, macOS may ask again.
 - **Linux**: the `.deb` also installs PortAudio (`libportaudio2`), which the microphone needs. With the AppImage, install it yourself (`sudo apt install libportaudio2`) or let the setup wizard do it. On a **Wayland** desktop (the default on Ubuntu), the mouse, keyboard and window tools only reach X11 / Xwayland apps, not native Wayland windows. For full control, log in with an X11 session ("Ubuntu on Xorg") if your system still offers one. Screenshots (through the desktop's screenshot permission) and the clipboard (with `wl-clipboard` or `xclip`) work on Wayland too.
@@ -230,6 +231,26 @@ Rate an answer with the 👍 / 👎 under it (an emoji reaction counts too, if T
 
 The computer must be on, awake and online with Full PC MCP running; a message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes, files and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
 
+### Your computers together
+
+Full PC MCP on two or more computers (Windows, Linux, macOS, in any mix) can use each other's files, programs, screen and models. Both must be on the same network.
+
+1. On one, say or type **"link another PC"** (also in the tray menu). It shows a code like `KWGQ-2Q5K-5KQC`, good for 10 minutes and one use.
+2. On the other, type **`link KWGQ-2Q5K-5KQC`**. They find each other and stay linked, also after a restart or a new address.
+
+For example, with a Windows desktop called Office and a MacBook:
+
+| You say on the MacBook | What happens |
+|---|---|
+| "Ask Office how much disk space is left" | Office looks it up and the answer comes back |
+| "On Office, make a PDF of my notes from Monday" | Office does it with its own files, model and graphics card |
+| "Ask Office to send a screenshot" | Its screen opens on the MacBook |
+| "Get D:\Work\plan.docx from Office", "send this file to Office" | The file lands in **Downloads > From other PCs** |
+| "Ask Office to delete the old backups" | Office's question, "Should I delete ...?", is asked on the MacBook |
+| "Which PCs are linked?", "call Office desktop", "unlink Office" | List, rename, end it |
+
+If the firewall of one asks about Python or Full PC MCP, choose **Allow** (private networks); one of the two is enough. A Mac also needs **System Settings > Privacy & Security > Local Network** turned on for Jarvis. Guest and company networks often keep computers apart; then they can't find each other. What a linked computer can do is what you can do on it, so link only your own. Its owner sees every request in its window. A computer set to **Local only** answers only computers that are Local only too, and never uses a cloud model for them.
+
 ### Calendar and email
 
 Optional, under **Settings > Voice & phone**. Both are stored encrypted, like the other keys.
@@ -318,6 +339,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `mail` | New email, search, read, save a draft, send. Reading leaves mail unread | Yes, before sending, every time |
 | `alert` | "Tell me when my downloads finish" (browsers and Internet Download Manager), when a drive has less than X GB free, when a program closes or when a file appears: said out loud, and on your phone if it's connected | |
 | `power` | Keep the computer awake for a time, until the downloads finish or until you say so ("stay awake for 2 hours", "you can sleep now"), or lock it ("lock the PC"). The screen may still turn off. Closing the lid can still make a laptop sleep, and so can running on battery | |
+| `other_pc` | Ask your [other linked computers](#your-computers-together) to do something, list them, get and send files (up to 2 GB) | Yes, for files that look like they hold passwords or keys; what the other one does asks as usual |
 | `send_to_phone` | Send a file, up to 50 MB, to your [connected phone](#from-your-phone) | Yes, for files that look like they hold passwords or keys |
 | `media` | Play / pause, next, previous, stop for whatever is playing; volume: read, set 0-100, up, down, mute | |
 | `web_search` | Search the web: titles, links and snippets (Brave Search; add a free key in setup). The Claude brain uses Claude's own web search instead | |
@@ -349,7 +371,7 @@ A typical loop: use Claude or a big server model day to day, export, fine-tune a
 
 ### Fine-tune the local model
 
-`training/` does that loop on your own GPU (a 4 GB card trains Qwen2.5-0.5B). It needs PyTorch, `transformers` and `peft`:
+`training/` does that loop on your own GPU (a 4 GB card trains Qwen2.5-0.5B) or a Mac's Apple graphics. It needs PyTorch, `transformers` and `peft`:
 
 ```bash
 python training/make_data.py            # generated tasks for Windows, macOS and Linux + your exported conversations

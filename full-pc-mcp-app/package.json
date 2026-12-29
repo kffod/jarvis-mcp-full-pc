@@ -53,6 +53,7 @@
       { "from": "../pc-mcp-engine/pdf.py", "to": "engine/pdf.py" },
       { "from": "../pc-mcp-engine/office.py", "to": "engine/office.py" },
       { "from": "../pc-mcp-engine/agenda.py", "to": "engine/agenda.py" },
+      { "from": "../pc-mcp-engine/link.py", "to": "engine/link.py" },
       { "from": "../pc-mcp-engine/pypdf-7.4.2-py3-none-any.whl", "to": "engine/pypdf-7.4.2-py3-none-any.whl" },
       { "from": "../pc-mcp-engine/requirements.txt", "to": "engine/requirements.txt" },
       { "from": "../python-dist/${os}-${arch}", "to": "python" }
@@ -91,6 +92,7 @@
         "NSCameraUsageDescription": "Jarvis looks through the camera when you ask it to.",
         "NSAppleEventsUsageDescription": "Jarvis controls other apps when you ask it to.",
         "NSScreenCaptureUsageDescription": "Jarvis takes screenshots when you ask it to look at the screen.",
+        "NSLocalNetworkUsageDescription": "Jarvis finds and connects to your other computers on your own network when you link them.",
         "NSDesktopFolderUsageDescription": "Jarvis reads and writes files on your Desktop when you ask it to.",
         "NSDocumentsFolderUsageDescription": "Jarvis reads and writes files in Documents when you ask it to.",
         "NSDownloadsFolderUsageDescription": "Jarvis reads and writes files in Downloads when you ask it to."

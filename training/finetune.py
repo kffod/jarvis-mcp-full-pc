@@ -6,7 +6,7 @@
     python training/finetune.py ollama [--gguf FILE]      # merge, then `ollama create jarvis-local`
 
 Needs torch (CUDA build for a GPU), transformers and peft. A 4 GB GPU trains the 0.5B model in 16 bits; larger models
-need 4-bit loading (bitsandbytes), which this script doesn't do.
+need 4-bit loading (bitsandbytes), which this script doesn't do. On a Mac it uses the Apple graphics (macOS 14+).
 """
 import argparse
 import json
@@ -23,6 +23,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 HERE = Path(__file__).resolve().parent
 BASE = "Qwen/Qwen2.5-0.5B-Instruct"
+GPU = "mps" if torch.backends.mps.is_available() else "cuda"
 
 
 def load(path: Path) -> list:
@@ -53,7 +54,7 @@ def encode(tok, row: dict, max_len: int):
 def number_format(a):
     """bf16 where the GPU has it. A T4 (Colab, Kaggle) only imitates it, several times slower, and torch doesn't say so."""
     return {"bf16": torch.bfloat16, "fp16": torch.float16}.get(a.dtype) or \
-        (torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16)
+        (torch.bfloat16 if GPU == "mps" or torch.cuda.get_device_capability()[0] >= 8 else torch.float16)
 
 
 def save(a, model, tok, state: dict):
@@ -71,6 +72,16 @@ def save(a, model, tok, state: dict):
     print(f"saved {out}", flush=True)
 
 
+def loss_of(model, ids: list, labels: list):
+    """The model's own loss. On a Mac the scores are made only for the few tokens it needs: all of them take 5 GB more."""
+    x = torch.tensor([ids], device=GPU)
+    if GPU != "mps":
+        return model(input_ids=x, labels=torch.tensor([labels], device=GPU)).loss
+    at = torch.tensor([i for i in range(len(labels) - 1) if labels[i + 1] != -100], device=GPU)
+    scores = model(input_ids=x, logits_to_keep=at).logits[0].float()
+    return torch.nn.functional.cross_entropy(scores, torch.tensor(labels, device=GPU)[at + 1])
+
+
 def train(a):
     from peft import LoraConfig, PeftModel, get_peft_model
     tok = AutoTokenizer.from_pretrained(a.base)
@@ -78,7 +89,7 @@ def train(a):
     data = [e for r in rows if (e := encode(tok, r, a.max_len))]
     print(f"{len(data)} of {len(rows)} examples fit in {a.max_len} tokens")
     # use_kernels=False: with the `kernels` package installed, train() would fetch GPU kernels from the Hub
-    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).cuda()
+    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).to(GPU)
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
     saved = None
@@ -98,7 +109,7 @@ def train(a):
     steps = math.ceil(len(data) * a.epochs / a.accum)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / 10) * max(0.0, 1 - s / steps))
     dtype = number_format(a)
-    scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16)  # fp16 loses small gradients without it
+    scaler = torch.amp.GradScaler(GPU, enabled=dtype == torch.float16)  # fp16 loses small gradients without it
     print(f"training in {dtype}")
     plan = {"steps": steps, "examples": len(data), "accum": a.accum}  # the same, or the examples done don't match
     if saved:
@@ -110,20 +121,22 @@ def train(a):
             scaler.load_state_dict(saved["scaler"])
         print(f"going on after step {saved['step']}/{steps}")
     model.train()
-    step, t0, run = 0, time.time(), []
+    step, t0, run, peak = 0, time.time(), [], 0
     for epoch in range(a.epochs):
         random.Random(epoch).shuffle(data)
         for i, (ids, labels) in enumerate(data):
             if saved and step < saved["step"]:  # done before the interruption
                 step += (i + 1) % a.accum == 0 or i + 1 == len(data)
                 continue
-            x = torch.tensor([ids], device="cuda")
-            with torch.autocast("cuda", dtype=dtype):
-                loss = model(input_ids=x, labels=torch.tensor([labels], device="cuda")).loss / a.accum
+            with torch.autocast(GPU, dtype=dtype):
+                loss = loss_of(model, ids, labels) / a.accum
             if not math.isfinite(loss.item()):
                 raise SystemExit(f"the loss is {loss.item()} after step {step}: go on from the last checkpoint with --dtype bf16")
             scaler.scale(loss).backward()
             run.append(loss.item() * a.accum)
+            if GPU == "mps":
+                peak = max(peak, torch.mps.driver_allocated_memory())  # Metal keeps no maximum itself
+                torch.mps.empty_cache()  # examples differ in length, and it keeps a buffer for every size
             if (i + 1) % a.accum == 0 or i + 1 == len(data):
                 scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0)
@@ -134,7 +147,7 @@ def train(a):
                 step += 1
                 if step % 10 == 0 or step == steps:
                     print(f"epoch {epoch + 1} step {step}/{steps} loss {sum(run) / len(run):.3f} "
-                          f"({time.time() - t0:.0f}s, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB GPU)", flush=True)
+                          f"({time.time() - t0:.0f}s, {(peak if GPU == 'mps' else torch.cuda.max_memory_allocated()) / 2**30:.1f} GB GPU)", flush=True)
                     run = []
                     save(a, model, tok, {"step": step, "plan": plan, "opt": opt.state_dict(), "sched": sched.state_dict(),
                                           "scaler": scaler.state_dict()})
@@ -174,17 +187,22 @@ def score(expect: dict, name, args) -> tuple:
 
 
 def evaluate(a):
+    if GPU == "mps" and a.adapter and not a.adapter.exists():  # else the base model's score is shown as the adapter's
+        raise SystemExit(f"there is no adapter at {a.adapter}")
     tok = AutoTokenizer.from_pretrained(a.base)
-    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).cuda()
+    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).to(GPU)
     if a.adapter and Path(a.adapter).exists():
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, a.adapter)
     model.eval()
-    rows = [r for r in load(a.data / "eval.jsonl") if r.get("expect")][: a.n]
+    rows = [r for r in load(a.data / "eval.jsonl") if r.get("expect")]
+    if GPU == "mps":
+        rows.sort(key=lambda r: r["os"] != "darwin")  # with a small --n: a Mac's own requests, not only Windows ones
+    rows = rows[: a.n]
     totals, by_kind, misses = [0, 0, 0], {}, []
     for r in rows:
         prompt = tok.apply_chat_template(r["messages"][:2], tools=r["tools"], tokenize=False, add_generation_prompt=True)
-        x = tok(prompt, return_tensors="pt").to("cuda")
+        x = tok(prompt, return_tensors="pt").to(GPU)
         with torch.no_grad():
             out = model.generate(**x, max_new_tokens=160, do_sample=False, pad_token_id=tok.eos_token_id)
         text = tok.decode(out[0][x["input_ids"].shape[1]:], skip_special_tokens=False)

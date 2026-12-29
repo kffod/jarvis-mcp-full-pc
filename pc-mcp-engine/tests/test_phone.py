@@ -273,7 +273,13 @@ class QuickButtons(Case):
         self.assertTrue(until(self.keyboards))
         self.assertTrue(self.keyboards()[0]["reply_markup"]["is_persistent"])
         self.assertTrue(until(lambda: p.buttons == phone.BUTTONS_VERSION))
-        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["buttons"], phone.BUTTONS_VERSION)
+
+        def saved():
+            try:
+                return json.loads(self.file.read_text(encoding="utf-8")).get("buttons") == phone.BUTTONS_VERSION
+            except OSError:  # Windows: it is being replaced right now
+                return False
+        self.assertTrue(until(saved))
         again = phone.Phone(KEY, self.file, None, None, None, None)
         self.assertEqual(again.buttons, phone.BUTTONS_VERSION)
         self.tg.add(text="/help")
