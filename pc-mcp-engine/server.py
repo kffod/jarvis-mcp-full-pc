@@ -115,7 +115,7 @@ _NO = {"no", "nope", "don't", "dont", "stop", "cancel", "not", "nahi", "mat"}
 # shortcut: keyword match only, a disguised destructive command slips through; upgrade to an allowlist if that matters
 # (?<![-\w]) / (?![-\w]): whole command words only, so parameters like -Format or cmdlets like Format-Table don't match.
 # One pattern per OS: PowerShell / cmd words on Windows (unchanged from 1.0), shell commands on macOS / Linux.
-_RISKY_WIN = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|format-volume|clear-disk|initialize-disk|"
+_RISKY_WIN = re.compile(r"(?<![-\w])(remove-item|rm|rmdir|del|erase|rd|format|format-volume|clear-disk|clear-recyclebin|initialize-disk|"
                     r"remove-partition|stop-process|kill|taskkill|shutdown|restart-computer|stop-computer|uninstall|"
                     r"uninstall-\w+|remove-appxpackage|clear-content|set-itemproperty|new-itemproperty|"
                     r"remove-itemproperty|reg\s+(?:add|delete|import)|diskpart)(?![-\w])", re.I)
@@ -586,6 +586,8 @@ def _open_unix(target: str) -> str:
 def open_item(target: str) -> str:
     if not IS_WIN:
         return _open_unix(target)
+    if re.match(r"~(?:[\\/]|$)", target.strip()):  # Windows doesn't know ~ as the home folder: "~/Downloads" was an error
+        target = str(Path(os.path.expanduser(target.strip())))
     import win32gui
     title = win32gui.GetWindowText
     before, was = set(_windows()), win32gui.GetForegroundWindow()
@@ -2391,6 +2393,9 @@ def ask_user(question: str, listen_seconds: int = 8) -> str:
     return f"User said: {answer}" if answer else "No answer heard (silence or mic problem). Ask again or continue in text."
 
 
+MAC_DATA = "/System/Volumes/Data"
+
+
 @tool
 def system_info() -> str:
     """CPU, memory, disk and battery status."""
@@ -2402,8 +2407,10 @@ def system_info() -> str:
         if d.fstype == "squashfs" or d.mountpoint.startswith(("/System/Volumes/", "/snap/")):
             continue  # Linux snap images and macOS's system sub-volumes: dozens of lines, none of them user space
         try:
-            u = psutil.disk_usage(d.mountpoint)
-            lines.append(f"Disk {d.mountpoint} {u.used // 2**30}/{u.total // 2**30} GB ({u.percent}%)")
+            # on a Mac "/" is only the sealed system: the user's files are on the Data volume, in the same space
+            u = psutil.disk_usage(MAC_DATA if IS_MAC and d.mountpoint == "/" and os.path.isdir(MAC_DATA) else d.mountpoint)
+            free = f", {u.free // 2**30} GB free" if IS_MAC else ""  # not total - used: the other volumes take some too
+            lines.append(f"Disk {d.mountpoint} {u.used // 2**30}/{u.total // 2**30} GB ({u.percent}%){free}")
         except OSError:
             pass
     if (b := psutil.sensors_battery()):
