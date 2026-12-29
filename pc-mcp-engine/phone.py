@@ -22,9 +22,12 @@ FRESH_SECONDS = 120  # Telegram keeps messages for a day: "shut down" sent while
 MAX_VOICE_SECONDS = 300
 MAX_TEXT = 4096  # Telegram's limit for one message
 SR = 16000
+KEPT = 200  # how many answers can still be rated by reacting to them
+GOOD = set("👍❤🔥👏🎉💯🏆😍🥰🤩👌🙏⚡😎🤝🫡")
+BAD = set("👎💩🤮😡🤬😢😭💔🖕🤨😐🥴🥱")
 HELP = ("Write or send a voice note with what you want done on your PC, for example \"is my download finished?\".\n\n"
         "\"Send a screenshot\" shows you the screen. A voice note is answered with one; or ask for a voice message. "
-        "\"Stop\" stops what I'm doing. Before anything risky I ask you with Yes / No buttons.")
+        "\"Stop\" stops what I'm doing. 👍 or 👎 an answer to teach me. Before anything risky I ask you with Yes / No buttons.")
 
 log = logging.getLogger("jarvis")
 logging.getLogger("urllib3").setLevel(logging.WARNING)  # its debug lines have the address, and the address has the key
@@ -62,12 +65,14 @@ def encode_voice(audio: np.ndarray, rate: int) -> bytes:
 
 
 class Phone(threading.Thread):
-    """on_text(text, spoken): a request, written or from a voice note. on_answer(yes, question id) -> False if that question is over. note(text): shown in the app."""
+    """on_feedback(turn, rating or correction) -> False if that turn is unknown.
+    on_text(text, spoken): a request, written or from a voice note. on_answer(yes, question id) -> False if that question is over. note(text): shown in the app."""
 
-    def __init__(self, key: str, file, on_text, on_answer, transcribe, note):
+    def __init__(self, key: str, file, on_text, on_answer, transcribe, note, on_feedback=None):
         super().__init__(daemon=True)
         self.key, self.file = re.sub(r"[\s\u200b]", "", key), file  # copied out of a message or mail it can hold a space
         self.on_text, self.on_answer, self.transcribe, self.note = on_text, on_answer, transcribe, note
+        self.on_feedback, self.saving = on_feedback, threading.Lock()
         self.bot = self.key.partition(":")[0]  # the bot's public number
         try:
             saved = json.loads(file.read_text(encoding="utf-8"))
@@ -76,13 +81,23 @@ class Phone(threading.Thread):
         if saved.get("bot") != self.bot:  # another bot: pair again
             saved = {}
         self.owner, self.offset = saved.get("owner"), saved.get("offset", 0)
+        self.answers = saved.get("answers", {})  # message -> the turn it answers, for reactions
+        self.asked = saved.get("asked", {})  # "What should I have done?" message -> the turn it is about
         self.code = f"{secrets.randbelow(10 ** 8):08d}"
         self.now = time.time()  # Telegram's clock, so a wrong PC clock doesn't make every message look old
 
     def _save(self):
         tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"bot": self.bot, "owner": self.owner, "offset": self.offset}), encoding="utf-8")
-        os.replace(tmp, self.file)
+        with self.saving:  # answers are remembered from other threads
+            tmp.write_text(json.dumps({"bot": self.bot, "owner": self.owner, "offset": self.offset,
+                                       "answers": self.answers, "asked": self.asked}), encoding="utf-8")
+            os.replace(tmp, self.file)
+
+    def _remember(self, sent, turn: str, where: str = "answers"):
+        if sent and turn:
+            kept = {**getattr(self, where), str(sent["message_id"]): turn}
+            setattr(self, where, dict(list(kept.items())[-KEPT:]))
+            self._save()
 
     # -- Telegram --
     def _call(self, method: str, files=None, http_timeout: float = 10, **fields):
@@ -125,9 +140,14 @@ class Phone(threading.Thread):
             log.warning("phone: %s failed: %s", method, e)
             return None
 
-    def send(self, text: str):
+    def send(self, text: str, turn: str = ""):
+        """turn: the text answers this request, so it can be rated with the buttons under it or a reaction."""
         for i in range(0, len(text), MAX_TEXT):
-            self._send("sendMessage", text=text[i:i + MAX_TEXT])
+            rate = {}
+            if turn and i + MAX_TEXT >= len(text):
+                rate["reply_markup"] = {"inline_keyboard": [[{"text": "👍", "callback_data": f"up:{turn}"},
+                                                            {"text": "👎", "callback_data": f"down:{turn}"}]]}
+            self._remember(self._send("sendMessage", text=text[i:i + MAX_TEXT], **rate), turn)
 
     def tell(self, text: str):
         """send, without holding up the caller."""
@@ -147,11 +167,25 @@ class Phone(threading.Thread):
         """Replace a question by its outcome; its buttons go."""
         self._send("editMessageText", message_id=message, text=text[:MAX_TEXT])
 
-    def photo(self, jpeg: bytes) -> bool:
-        return bool(self._send("sendPhoto", files={"photo": ("screen.jpg", jpeg, "image/jpeg")}, http_timeout=20))
+    def photo(self, jpeg: bytes, turn: str = "") -> bool:
+        sent = self._send("sendPhoto", files={"photo": ("screen.jpg", jpeg, "image/jpeg")}, http_timeout=20)
+        self._remember(sent, turn)
+        return bool(sent)
 
-    def voice(self, audio: np.ndarray, rate: int) -> bool:
-        return bool(self._send("sendVoice", files={"voice": ("reply.ogg", encode_voice(audio, rate), "audio/ogg")}, http_timeout=20))
+    def voice(self, audio: np.ndarray, rate: int, turn: str = "") -> bool:
+        sent = self._send("sendVoice", files={"voice": ("reply.ogg", encode_voice(audio, rate), "audio/ogg")}, http_timeout=20)
+        self._remember(sent, turn)
+        return bool(sent)
+
+    def rate(self, turn: str, rating: int) -> bool:
+        """The owner liked (1), disliked (-1) or took back (0) an answer."""
+        if not self.on_feedback or not self.on_feedback(turn, rating=rating):
+            return False
+        log.info("phone: rated %+d", rating)
+        if rating < 0 and turn not in self.asked.values():
+            self._remember(self._send("sendMessage", text="Sorry about that. What should I have done? Reply to this message and I'll remember it.",
+                                      reply_markup={"force_reply": True, "input_field_placeholder": "What I should have done"}), turn, "asked")
+        return True
 
     # -- messages in --
     def run(self):
@@ -161,7 +195,7 @@ class Phone(threading.Thread):
         while True:
             try:
                 updates = self._call("getUpdates", http_timeout=65, offset=self.offset, timeout=50,
-                                     allowed_updates=["message", "callback_query"])
+                                     allowed_updates=["message", "callback_query", "message_reaction"])
                 wait = 5
             except PhoneError as e:
                 if e.code in (401, 404):
@@ -180,6 +214,13 @@ class Phone(threading.Thread):
                     log.exception("phone: a message failed")
 
     def handle(self, update: dict):
+        if reaction := update.get("message_reaction"):
+            if self.owner and (reaction.get("user") or {}).get("id") == self.owner:
+                emoji = {str(r.get("emoji", "")).rstrip("\ufe0f") for r in reaction.get("new_reaction", [])}
+                turn = self.answers.get(str(reaction["message_id"]))
+                if turn and (emoji & BAD or emoji & GOOD or not emoji):  # another emoji says nothing clear
+                    self.rate(turn, -1 if emoji & BAD else 1 if emoji else 0)
+            return
         pressed = update.get("callback_query")
         message = (pressed or update).get("message") or {}
         if (message.get("chat") or {}).get("type") != "private":
@@ -191,8 +232,11 @@ class Phone(threading.Thread):
             return
         if pressed:
             value, _, qid = pressed.get("data", "").partition(":")
-            open_ = self.on_answer(value == "yes", qid)
-            self._call("answerCallbackQuery", callback_query_id=pressed["id"], text="" if open_ else "That question is over.")
+            if value in ("up", "down"):
+                said = "Saved. I'll learn from it." if self.rate(qid, 1 if value == "up" else -1) else "I don't have that answer any more."
+            else:
+                said = "" if self.on_answer(value == "yes", qid) else "That question is over."
+            self._call("answerCallbackQuery", callback_query_id=pressed["id"], text=said)
             return
         if self.now - message["date"] > FRESH_SECONDS:
             return self.send("I couldn't be reached when you sent this, so I left it: "
@@ -206,7 +250,11 @@ class Phone(threading.Thread):
             text = message.get("text", "").strip()
             if not text:
                 self.send("I can read text and voice notes only.")
-        if text in ("/start", "/help"):
+        about = self.asked.get(str((message.get("reply_to_message") or {}).get("message_id")))
+        if about and text:
+            known = self.on_feedback(about, correction=text)
+            self.send("Thanks, I'll remember that." if known else "I don't have that answer any more.")
+        elif text in ("/start", "/help"):
             self.send(HELP)
         elif text:
             self.on_text(text, bool(voice))

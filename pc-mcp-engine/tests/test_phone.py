@@ -33,6 +33,11 @@ class FakeTelegram(ThreadingHTTPServer):
         self.updates.append({"update_id": len(self.updates) + 1, "callback_query": {
             "id": "1", "from": {"id": sender}, "data": data, "message": {"chat": {"id": sender, "type": "private"}}}})
 
+    def react(self, message, *emoji, sender=OWNER):
+        self.updates.append({"update_id": len(self.updates) + 1, "message_reaction": {
+            "chat": {"id": sender, "type": "private"}, "user": {"id": sender}, "message_id": message,
+            "new_reaction": [{"type": "emoji", "emoji": e} for e in emoji]}})
+
     def sent(self, method="sendMessage"):
         return [c for m, c in list(self.calls) if m == method]
 
@@ -260,7 +265,7 @@ class ThroughTheEngine(Case):
         self.brain = Brain(eng)
         eng.brains, eng.brain = {"claude": self.brain}, "claude"
         eng.ready.set()
-        eng.phone = self.make(on_text=eng.phone_text, on_answer=eng.answer_confirm)
+        eng.phone = self.make(on_text=eng.phone_text, on_answer=eng.answer_confirm, on_feedback=eng.phone_feedback)
         eng.phone.start()
         threading.Thread(target=eng._phone_loop, daemon=True).start()
         emit = mock.patch.object(engine, "emit")
@@ -270,6 +275,48 @@ class ThroughTheEngine(Case):
     def question(self):
         self.assertTrue(until(lambda: any("reply_markup" in c for c in self.tg.sent())))
         return next(c for c in self.tg.sent() if "reply_markup" in c)["reply_markup"]["inline_keyboard"][0]
+
+    def answered(self, text):
+        """Send a request; (its turn's id, the answer's message number)."""
+        self.tg.calls.clear()
+        self.tg.add(text=text)
+        self.assertTrue(until(lambda: self.eng.phone.answers and not self.eng.busy and self.tg.texts()))
+        message, turn = list(self.eng.phone.answers.items())[-1]
+        return turn, int(message)
+
+    def rating(self, turn):
+        return self.eng.memory.turns[turn].get("rating")
+
+    def test_thumbs_and_corrections_reach_the_training_data(self):
+        turn, _ = self.answered("how much disk space is left")
+        self.tg.press(self.question()[0]["callback_data"])
+        self.assertTrue(until(lambda: self.rating(turn) == 1))
+        self.eng.memory.export()
+        rows = [json.loads(l) for l in (engine.DATA_DIR / "training" / "sft.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(any(r["verified"] and r["messages"][1]["content"] == "how much disk space is left" for r in rows))
+        self.tg.press(f"down:{turn}", STRANGER)
+        self.tg.press("down:unknown-turn")
+        self.assertTrue(until(lambda: any("any more" in c["text"] for c in self.tg.sent("answerCallbackQuery"))))
+        self.assertEqual(self.rating(turn), 1)
+        self.tg.press(f"down:{turn}")
+        self.assertTrue(until(lambda: self.eng.phone.asked))
+        self.assertEqual(self.rating(turn), -1)
+        self.brain.asked.clear()
+        self.tg.add(text="Say it in gigabytes", reply_to_message={"message_id": int(next(iter(self.eng.phone.asked)))})
+        self.assertTrue(until(lambda: self.eng.memory.turns[turn].get("correction") == "Say it in gigabytes"))
+        self.assertEqual(self.brain.asked, [])  # a correction, not a new request
+
+    def test_reactions(self):
+        turn, message = self.answered("what time is it")
+        for emoji, want in ((["\u2764\ufe0f"], 1), ([], 0), (["\U0001f44e"], -1)):
+            self.tg.react(message, *emoji)
+            self.assertTrue(until(lambda: self.rating(turn) == want), emoji)
+        self.tg.react(message, "\U0001f44d", sender=STRANGER)
+        self.tg.react(message, "\U0001f914")  # a thinking face says nothing clear
+        time.sleep(.3)
+        self.assertEqual(self.rating(turn), -1)
+        again = phone.Phone(KEY, self.file, None, None, None, None)  # still known after a restart
+        self.assertEqual(again.answers[str(message)], turn)
 
     def test_answered_in_the_chat_in_one_message_and_not_out_loud(self):
         self.tg.add(text="Jarvis, how much disk space is left")

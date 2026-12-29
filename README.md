@@ -222,6 +222,8 @@ Text your PC or send it voice notes from anywhere, through your own Telegram bot
 
 It answers in the chat, not out loud. "Send me a screenshot" (or "SS", or "open Notepad and send a screenshot") sends a picture of the screen. A voice note is answered with a voice message as well as text; for a written request, ask for "a voice message". "Stop" stops what it's doing, and risky actions ask with **Yes** / **No** buttons (two minutes without an answer means no). Several requests are done one after the other. Reminders arrive there too.
 
+Rate an answer with the 👍 / 👎 under it (an emoji reaction counts too, if Telegram passes it on to the bot). That counts like the thumbs in the app: good answers are marked as verified in the exported training data, bad ones are left out, and after a 👎 your reply to "What should I have done?" becomes a lesson.
+
 The computer must be on, awake and online with Full PC MCP running; a message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
 
 ## Brains

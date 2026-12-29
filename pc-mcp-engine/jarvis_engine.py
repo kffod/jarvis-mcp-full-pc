@@ -2352,7 +2352,7 @@ class Engine:
         elif not CFG["local_only"]:  # Telegram is on the internet
             self.phone = phone.Phone(TELEGRAM_KEY, file, self.phone_text, self.answer_confirm,
                                      lambda audio: transcribe(audio, f"{NAME}, screenshot"),
-                                     lambda text: emit("note", text=text))
+                                     lambda text: emit("note", text=text), self.phone_feedback)
             self.phone.start()
             threading.Thread(target=self._phone_loop, daemon=True).start()
 
@@ -2377,16 +2377,26 @@ class Engine:
             self.phone.working()
             self.phone_queue.append((text, spoken))
 
-    def _phone_screen(self):
+    def phone_feedback(self, tid: str, rating=None, correction=None) -> bool:
+        """👍 / 👎 or a correction from the phone: the same as the thumbs in the app, so it reaches the training export."""
+        if tid not in self.memory.turns:
+            return False
+        self.memory.feedback(tid, rating=rating, correction=correction)
+        if rating is not None:
+            emit("feedback_saved", id=tid, rating=rating)
+        emit("learning", **self.memory.summary())
+        return True
+
+    def _phone_screen(self, turn: str = ""):
         try:
             picture = server.screenshot(1.0).data
         except Exception:
             log.exception("phone: screenshot failed")
             return self.phone.send("I couldn't take a picture of the screen. The PC may be locked.")
-        if not self.phone.photo(picture):
+        if not self.phone.photo(picture, turn):
             self.phone.send("The screenshot didn't get through. The PC's internet may be busy; ask me again in a moment.")
 
-    def _phone_voice(self, sentences: list):
+    def _phone_voice(self, sentences: list, turn: str):
         """The reply as a voice message, in the voice the PC speaks with. The text has already been sent."""
         parts, size = [], 0
         try:
@@ -2397,7 +2407,7 @@ class Engine:
                     break
                 if re.search(r"\w", s):
                     parts += [self.speaker.synth(s), np.zeros(VOICE_RATE // 5, np.float32)]
-            sent = bool(parts) and self.phone.voice(np.concatenate(parts), VOICE_RATE)
+            sent = bool(parts) and self.phone.voice(np.concatenate(parts), VOICE_RATE, turn)
         except Exception:
             log.exception("phone: voice message failed")
             sent = False
@@ -2429,11 +2439,11 @@ class Engine:
         """The end of a reply that wasn't interrupted. The phone gets it as one message."""
         emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
         if turn.phone:
-            self.phone.send(" ".join(turn.replies) or ("Okay, I left it." if rec["brain"] == "direct" else "No answer came back."))
+            self.phone.send(" ".join(turn.replies) or ("Okay, I left it." if rec["brain"] == "direct" else "No answer came back."), turn.id)
             if WANTS_SCREEN.search(turn.prompt):
-                self._phone_screen()
+                self._phone_screen(turn.id)
             if turn.aloud and turn.replies:
-                self._phone_voice(turn.replies)
+                self._phone_voice(turn.replies, turn.id)
 
     def _answer_file(self, ask: Path):
         try:
