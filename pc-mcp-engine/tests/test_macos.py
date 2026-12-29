@@ -78,6 +78,16 @@ class Mac(unittest.TestCase):
         for path in (str(f), f.as_uri()):
             self.assertIn(base64.b64encode(b"png").decode(), pdf._image("x", path), path)
 
+    def test_disk_space_counts_the_users_files(self):
+        parts = [types.SimpleNamespace(mountpoint="/", fstype="apfs")]
+        sizes = {"/": (460, 12, 254, 4.6), server.MAC_DATA: (460, 172, 254, 40.4)}
+
+        def usage(path):
+            total, used, free, percent = sizes[path]
+            return types.SimpleNamespace(total=total << 30, used=used << 30, free=free << 30, percent=percent)
+        with mock.patch.object(server.psutil, "disk_partitions", lambda: parts), mock.patch.object(server.psutil, "disk_usage", usage):
+            self.assertIn("Disk / 172/460 GB (40.4%), 254 GB free", server.system_info())
+
 
 if __name__ == "__main__":
     unittest.main()

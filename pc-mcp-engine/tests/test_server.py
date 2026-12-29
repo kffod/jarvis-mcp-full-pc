@@ -3,6 +3,7 @@ Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v""
 import json
 import types
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -224,12 +225,30 @@ class YesNo(unittest.TestCase):
 class RiskyWindows(unittest.TestCase):
     def test_destructive_commands(self):
         for cmd in ("Remove-Item C:\\temp -Recurse", "del x.txt", "Stop-Process -Id 4", "shutdown /s",
-                    "reg delete HKCU\\Software\\X", "Uninstall-Package foo", "taskkill /im chrome.exe"):
+                    "reg delete HKCU\\Software\\X", "Uninstall-Package foo", "taskkill /im chrome.exe",
+                    "Clear-RecycleBin -Force", "clear-recyclebin -DriveLetter C"):
             self.assertTrue(server._RISKY_WIN.search(cmd), cmd)
 
     def test_safe_commands(self):
         for cmd in ("Get-ChildItem", "Get-Process | Format-Table", "Get-Date -Format yyyy", "dir", "echo hello"):
             self.assertFalse(server._RISKY_WIN.search(cmd), cmd)
+
+
+class OpenItemWindows(unittest.TestCase):
+    def test_the_home_folder_and_nothing_else_is_spelled_out(self):
+        opened, gui = [], mock.Mock()
+        gui.GetWindowText.return_value = "Home"
+        with mock.patch.object(server, "IS_WIN", True), mock.patch.dict(sys.modules, win32gui=gui), \
+                mock.patch.object(server, "_windows", lambda: []), mock.patch.object(server, "_wait_for", lambda seen, seconds: False), \
+                mock.patch.object(server.os, "startfile", opened.append, create=True):
+            for target in ("~/Downloads", "~\\Downloads", "~", "notepad", "https://example.com/~ann", "C:/a~1.txt", "~backup"):
+                server.open_item(target)
+        home = Path.home()
+        self.assertEqual(Path(opened[0]), home / "Downloads")
+        if os.name == "nt":  # elsewhere a backslash is part of a name
+            self.assertEqual(Path(opened[1]), home / "Downloads")
+        self.assertEqual(Path(opened[2]), home)
+        self.assertEqual(opened[3:], ["notepad", "https://example.com/~ann", "C:/a~1.txt", "~backup"])
 
 
 class RiskyUnix(unittest.TestCase):

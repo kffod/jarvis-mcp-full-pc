@@ -8,13 +8,18 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.
 - Fine-tuning on a Mac's graphics (`training/finetune.py`).
 - Setup shows how much of the neural voice has been downloaded.
+- Better training data for the local model: about 1,400 different requests instead of 104 per system, worded the way speech is heard, with the tools and the prompt Jarvis really gives the model, results that vary and sometimes fail, follow-up requests, volume, timers, clipboard and shortcuts. `finetune.py eval` checks the whole answer and can score a model in Ollama (`--ollama`).
+- `training/make_data.py --real-os` takes conversations from another computer, leaves out requests that only make sense with what was said before, and keeps some of yours apart as a test.
 
 ### Fixed
 - A neural voice whose download was interrupted is completed the next time setup runs, instead of being taken as ready.
+- Windows: "open my Downloads folder" works when a model gives the folder as `~/Downloads`.
+- Windows: the `Clear-RecycleBin` command asks for a yes first, like the other delete commands.
 - macOS: "open Chrome" or "open Word" finds the app without its full name.
 - macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
 - macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.
 - macOS: pictures given as `file:///` addresses show up in PDFs, and a finished PDF is no longer reported as failed when Chrome is just closing.
+- macOS: "how much disk space is left?" counts your files and says what is really free, not only what the system itself takes.
 - macOS: `training/make_data.py` finds your own conversations, and `finetune.py` needs about 3 GB instead of 17 and shows its highest memory use.
 
 ## [1.8.0] - 2026-12-29

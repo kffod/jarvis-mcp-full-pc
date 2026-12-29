@@ -378,6 +378,7 @@ python training/make_data.py            # generated tasks for Windows, macOS and
 python training/finetune.py eval        # how often the base model picks the right tool and arguments
 python training/finetune.py train       # LoRA -> training/out/adapter
 python training/finetune.py eval --adapter training/out/adapter
+python training/finetune.py eval --ollama qwen2.5:3b     # the same requests to the model you use now
 python training/finetune.py ollama      # merge and `ollama create jarvis-local`; then set the local model to jarvis-local
 ```
 
@@ -385,7 +386,7 @@ No GPU, or want a bigger model? Open `training/colab.ipynb` in [Google Colab](ht
 
 If your Ollama can't import the merged model directly ("unsupported architecture"), convert it to GGUF with llama.cpp's `convert_hf_to_gguf.py` (it needs `pip install gguf sentencepiece`) and run `finetune.py ollama --gguf <file>`; the command prints the exact steps.
 
-The generated tasks cover apps, files, windows, keys and many shell commands (commands before clicking), in every reply style, including saying no without retrying. Your conversations are read from a copy of the Full PC MCP data folder; any about logins, passwords or codes, or that name people or employers found in email addresses and Teams window titles, are left out, so the model can't learn to repeat them (other names can remain: look through `training/data` before you share a model). So are requests that need tools a small local model doesn't get, such as clicking on a screenshot. `training/data` and `training/out` stay out of git.
+The generated tasks (`training/tasks.py`) cover apps, files, windows, sound, timers, the clipboard, keys and shell commands, worded the way speech is heard, with the prompt and the tools Full PC MCP really gives the model for each. Results vary and sometimes fail, so the model learns to read them and to say when something didn't work; unclear requests are answered with a question. Your conversations are read from a copy of the Full PC MCP data folder; any about logins, passwords or codes, or that name people or employers found in email addresses and Teams window titles, are left out, so the model can't learn to repeat them (other names can remain: look through `training/data` before you share a model). So are requests that need tools a small local model doesn't get, such as clicking on a screenshot. Requests that only make sense with what was said before ("yes, do that") are left out as well. Conversations from another computer: `make_data.py --real-data <its data folder> --real-os win32`. Some of yours stay out of the training and become a test, `eval_yours.jsonl`. `training/data` and `training/out` stay out of git.
 
 ## Use it as an MCP server only
 
