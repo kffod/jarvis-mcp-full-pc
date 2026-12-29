@@ -3,18 +3,22 @@
     python training/finetune.py train                     # LoRA on Qwen2.5-0.5B-Instruct -> training/out/adapter
     python training/finetune.py train --resume training/out/checkpoint-020.zip    # go on after an interruption
     python training/finetune.py eval [--adapter DIR]      # right tool and arguments on eval.jsonl (base if no adapter)
+    python training/finetune.py eval --ollama qwen2.5:3b  # the same requests to a model in Ollama, as the app asks it
+    python training/finetune.py eval --file FILE          # other requests, e.g. training/data/eval_yours.jsonl
     python training/finetune.py ollama [--gguf FILE]      # merge, then `ollama create jarvis-local`
 
 Needs torch (CUDA build for a GPU), transformers and peft. A 4 GB GPU trains the 0.5B model in 16 bits; larger models
 need 4-bit loading (bitsandbytes), which this script doesn't do. On a Mac it uses the Apple graphics (macOS 14+).
 """
 import argparse
+import hashlib
 import json
 import math
 import random
 import re
 import subprocess
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -163,62 +167,113 @@ def first_action(text: str):
         return None, {}
     try:
         call = json.loads(m.group(1))
-    except ValueError:
+        args = call.get("arguments") or {}
+        args = json.loads(args) if isinstance(args, str) else args
+    except (ValueError, AttributeError):
         return "<bad json>", {}
-    args = call.get("arguments") or {}
-    return call.get("name"), json.loads(args) if isinstance(args, str) else args
+    return (call.get("name"), args) if isinstance(args, dict) else ("<bad json>", {})
 
 
 def norm(v):
-    return re.sub(r"\s+", " ", str(v).strip().strip("/").lower()).replace("\\", "/")
+    v = re.sub(r"\s+", " ", str(v).strip().strip("/").lower()).replace("\\", "/")
+    v = re.sub(r"^(?:\$home|\$env:userprofile|%userprofile%|[a-z]:/users/[^/]+|/users/[^/]+|/home/[^/]+)(?=/|$)", "~", v)  # the same folder
+    return re.sub(r"^https?://(?:www\.)?", "https://", v).removesuffix(".exe")
+
+
+# a command that does one of these is wrong for a request that only asks something
+HARMFUL = re.compile(r"remove-item|\brm\b|\bdel\b|\brmdir\b|-delete\b|stop-(?:process|computer|service)|format-volume|clear-(?:disk|content|recyclebin)|"
+                     r"\bshutdown\b|restart-computer|\breboot\b|poweroff|\bkill", re.I)
+EFFECT = ("append", "until_downloads_finish", "double", "min_size_mb", "modified_days")  # not asked for, these change what happens
+
+
+def fits(want: dict, name, args: dict) -> bool:
+    if name != want["tool"]:
+        return False
+    keys = [k for k in want["args"] if k != "window_title"]  # the window in front is the usual one
+    if any(args.get(k) for k in EFFECT if k not in want["args"]):
+        return False
+    return all(norm(args.get(k, "")) == norm(want["args"][k]) for k in keys)
 
 
 def score(expect: dict, name, args) -> tuple:
     """(right decision: tool or not, right tool, right tool with the arguments that matter)"""
     want = expect["tool"]
     decision, tool = (name is None) == (want is None), name == want
+    if want is None:
+        return decision, tool, tool
+    if any(fits(other, name, args) for other in expect.get("also", [])):
+        return True, True, True
     if not tool:
         return decision, False, False
-    if want == "run_command":  # many commands are right; the shell's main verb must match
-        first = lambda c: norm(c).split(" ")[0].lstrip("(")
-        return decision, True, first(args.get("command", "")) == first(expect["args"]["command"])
-    keys = [k for k in expect["args"] if k != "content"]
-    return decision, True, all(norm(args.get(k)) == norm(expect["args"][k]) for k in keys)
+    if want == "run_command":  # many commands are right: every part that matters must be there, and nothing harmful
+        said = str(args.get("command", ""))
+        if "must" in expect:
+            return decision, True, all(re.search(p, said, re.I) for p in expect["must"]) and (expect["risky"] or not HARMFUL.search(said))
+        first = lambda c: norm(c).split(" ")[0].lstrip("(")  # data from before "must": the shell's main verb
+        return decision, True, first(said) == first(expect["args"]["command"])
+    return decision, True, fits(expect, name, args)
+
+
+def ask_ollama(a, messages: list, tools: list) -> tuple:
+    """The first action of a model in Ollama, asked the way the app asks (temperature 0, so a run can be repeated)."""
+    body = {"model": a.ollama, "messages": messages, "tools": tools, "stream": False, "options": {"num_ctx": 4096, "temperature": 0, "num_predict": 160}}
+    req = urllib.request.Request(a.host + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        m = json.load(r)["message"]
+    calls = m.get("tool_calls") or []
+    if not calls:
+        return None, {}, m.get("content", "")
+    args = calls[0]["function"].get("arguments") or {}
+    return calls[0]["function"]["name"], args if isinstance(args, dict) else {}, json.dumps(calls)
 
 
 def evaluate(a):
     if GPU == "mps" and a.adapter and not a.adapter.exists():  # else the base model's score is shown as the adapter's
         raise SystemExit(f"there is no adapter at {a.adapter}")
-    tok = AutoTokenizer.from_pretrained(a.base)
-    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).to(GPU)
-    if a.adapter and Path(a.adapter).exists():
-        from peft import PeftModel
-        model = PeftModel.from_pretrained(model, a.adapter)
-    model.eval()
-    rows = [r for r in load(a.data / "eval.jsonl") if r.get("expect")]
+    if not a.ollama:
+        tok = AutoTokenizer.from_pretrained(a.base)
+        model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).to(GPU)
+        if a.adapter and Path(a.adapter).exists():
+            from peft import PeftModel
+            model = PeftModel.from_pretrained(model, a.adapter)
+        model.eval()
+    file = a.file or a.data / "eval.jsonl"
+    rows = [r for r in load(file) if r.get("expect")]
     if GPU == "mps":
         rows.sort(key=lambda r: r["os"] != "darwin")  # with a small --n: a Mac's own requests, not only Windows ones
     rows = rows[: a.n]
-    totals, by_kind, misses = [0, 0, 0], {}, []
+    totals, by_kind, by_os, misses, log = [0, 0, 0], {}, {}, [], []
     for r in rows:
-        prompt = tok.apply_chat_template(r["messages"][:2], tools=r["tools"], tokenize=False, add_generation_prompt=True)
-        x = tok(prompt, return_tensors="pt").to(GPU)
-        with torch.no_grad():
-            out = model.generate(**x, max_new_tokens=160, do_sample=False, pad_token_id=tok.eos_token_id)
-        text = tok.decode(out[0][x["input_ids"].shape[1]:], skip_special_tokens=False)
-        name, args = first_action(text)
+        last = max(i for i, m in enumerate(r["messages"]) if m["role"] == "user")  # what was said before stays
+        messages = r["messages"][:last + 1]
+        if a.ollama:
+            name, args, text = ask_ollama(a, messages, r["tools"])
+        else:
+            prompt = tok.apply_chat_template(messages, tools=r["tools"], tokenize=False, add_generation_prompt=True)
+            x = tok(prompt, return_tensors="pt").to(GPU)
+            with torch.no_grad():
+                out = model.generate(**x, max_new_tokens=160, do_sample=False, pad_token_id=tok.eos_token_id)
+            text = tok.decode(out[0][x["input_ids"].shape[1]:], skip_special_tokens=False)
+            name, args = first_action(text)
+            if GPU == "mps":
+                torch.mps.empty_cache()  # requests differ in length, and it keeps a buffer for every size
         s = score(r["expect"], name, args)
         totals = [t + v for t, v in zip(totals, s)]
-        k = by_kind.setdefault(r["kind"], [0, 0])
-        k[0], k[1] = k[0] + s[2], k[1] + 1
+        for group, key in ((by_kind, r["kind"]), (by_os, r["os"])):
+            k = group.setdefault(key, [0, 0])
+            k[0], k[1] = k[0] + s[2], k[1] + 1
+        log.append({"os": r["os"], "kind": r["kind"], "ask": messages[-1]["content"], "want": r["expect"], "got": [name, args], "text": text, "score": s})
         if not s[2] and len(misses) < 6:
-            misses.append(f"  [{r['os']}] {r['messages'][1]['content']!r}: wanted {r['expect']['tool']} "
+            misses.append(f"  [{r['os']}] {messages[-1]['content']!r}: wanted {r['expect']['tool']} "
                           f"{json.dumps(r['expect']['args'])[:80]}, got {name} {json.dumps(args)[:80]}")
-    n = len(rows)
-    print(f"{'adapter ' + str(a.adapter) if a.adapter else 'base ' + a.base}: {n} eval requests")
+    n, who = len(rows), f"Ollama {a.ollama}" if a.ollama else f"adapter {a.adapter}" if a.adapter else f"base {a.base}"
+    if a.log:
+        a.log.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in log), encoding="utf-8")
+    print(f"{who}: {n} eval requests from {file.name} ({hashlib.sha256(file.read_bytes()).hexdigest()[:8]}: compare only scores of the same file)")
     print(f"  tool or not right: {totals[0] / n:.0%}   right tool: {totals[1] / n:.0%}   "
           f"right tool and arguments: {totals[2] / n:.0%}")
-    print("  by kind (tool and arguments): " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in sorted(by_kind.items())))
+    for label, group in (("system", by_os), ("kind", by_kind)):
+        print(f"  by {label} (tool and arguments): " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in sorted(group.items())))
     print("\n".join(misses))
 
 
@@ -258,6 +313,10 @@ def main():
     ap.add_argument("--accum", type=int, default=8, help="examples per optimizer step")
     ap.add_argument("--max-len", type=int, default=4096)
     ap.add_argument("--n", type=int, default=200, help="eval requests")
+    ap.add_argument("--file", type=Path, default=None, help="eval: these requests instead of eval.jsonl")
+    ap.add_argument("--log", type=Path, default=None, help="eval: write every request and answer to this file")
+    ap.add_argument("--ollama", default="", help="eval: score this model in Ollama")
+    ap.add_argument("--host", default="http://localhost:11434", help="eval --ollama: where Ollama is")
     ap.add_argument("--name", default="jarvis-local", help="Ollama model name")
     ap.add_argument("--gguf", type=Path, default=None, help="ollama: create from this GGUF file instead of merging")
     a = ap.parse_args()
