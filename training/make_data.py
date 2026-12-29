@@ -60,13 +60,15 @@ tool_table.seen = {}
 @contextlib.contextmanager
 def on(osn: str):
     """Inside: the engine picks tools the way it does on that system."""
-    saved = j._TOOLS
+    saved, words, keys = j._TOOLS, j.TOOL_WORDS["shortcut"], j.KEYS_FIRST
     table = tool_table(osn)
-    j._TOOLS = table
+    j._TOOLS, j.TOOL_WORDS["shortcut"] = table, j.shortcut_words(osn)
+    j.KEYS_FIRST = osn != "linux"
     try:
         yield
     finally:
-        j._TOOLS = saved
+        j._TOOLS, j.TOOL_WORDS["shortcut"] = saved, words
+        j.KEYS_FIRST = keys
 
 
 def system_prompt(osn: str, when: float, lessons=(), note: str = "") -> str:

@@ -17,6 +17,8 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ### Fixed
 - A neural voice whose download was interrupted is completed the next time setup runs, instead of being taken as ready.
 - Windows: "open my Downloads folder" works when a model gives the folder as `~/Downloads`.
+- Windows and macOS: "press enter" works with a small local model, which was given the click tools instead of the one for keys.
+- Keys written out in words, such as `ctrl+s` or `^alt+r`, are refused instead of being typed over your text.
 - Windows: the `Clear-RecycleBin` command asks for a yes first, like the other delete commands.
 - macOS: requests without a window name ("copy this", "close this window") go to the window you are in, not to another one.
 - macOS: maximize fills the screen instead of going full screen, restore brings back the old size, and window actions say when they did not work.

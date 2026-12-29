@@ -540,6 +540,16 @@ class EveryBrainCanDoEverything(unittest.TestCase):
     """The features work with local models too: small contexts get the tools a request asks for, models with eyes get pictures."""
     names = staticmethod(lambda specs: {t["function"]["name"] for t in specs})
 
+    def test_a_small_model_can_press_a_key(self):
+        with mock.patch.object(engine, "KEYS_FIRST", True):
+            for text in ("Press enter", "hit the escape key", "Press the down arrow three times"):
+                names = [t["function"]["name"] for t in engine.tools_for(text, 4096)]
+                self.assertIn("press_keys", names, text)
+                self.assertEqual(len(names), len(set(names)))
+        for text in ("Press the Save button", "press the enter button", "click 7", "keep my place", "press on"):
+            self.assertIsNone(engine.NAMES_A_KEY.search(text), text)
+        self.assertEqual(engine.KEYS_FIRST, sys.platform in ("win32", "darwin"))
+
     def test_a_small_context_gets_the_tool_asked_for(self):
         room = len(json.dumps(engine.tool_specs(engine.CORE_TOOLS)))
         for text, tool in (("tell me when chrome closes", "alert"), ("send the report to my phone", "send_to_phone"),

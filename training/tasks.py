@@ -129,7 +129,7 @@ class Maker:
         said = {"close": (["Close {x}", "Close the {x} window", "Shut {x}"], ["Get rid of the {x} window", "Exit {x}"]),
                 "minimize": (["Minimize {x}", "Minimize the {x} window"], ["Tuck away the {x} window", "Put {x} down to the taskbar"]),
                 "maximize": (["Maximize {x}", "Make {x} full size", "Make the {x} window bigger, full screen"], ["Blow up the {x} window to the whole screen", "Enlarge {x} fully"]),
-                "focus": (["Switch to {x}", "Bring {x} to the front", "Put {x} in front of me"], ["Jump to {x}", "Go back to {x}"])}[action]
+                "focus": (["Switch to {x}", "Bring {x} to the front", "Put {x} in front of me", "Take me to {x}", "Go to the {x} window"], ["Jump to {x}", "Go back to {x}"])}[action]
         ask, args = self.say(*said, x=name), {"action": action, "title": find}
         done = {"close": "Asked to close" if self.osn == "linux" else "Closed", "minimize": "Minimized", "maximize": "Maximized", "focus": "Focused"}[action]
         x = self.r.random()
@@ -143,8 +143,8 @@ class Maker:
     def this_window(self):
         name, _, title, exe = self.app()
         action, said, reply = self.r.choice([("close", (["Close this", "Close this window"], ["Shut this one"]), "Closed it."),
-                                             ("minimize", (["Minimize this", "Minimize this window"], ["Hide this window for now"]), "Minimized it."),
-                                             ("maximize", (["Maximize this", "Make this window full screen"], ["Make this one as big as it goes"]), "Maximized it.")])
+                                             ("minimize", (["Minimize this", "Minimize this window", "Put this window away"], ["Hide this window for now"]), "Minimized it."),
+                                             ("maximize", (["Maximize this", "Make this window full screen", "Make this window bigger", "Make this fill the screen", "Make this window as large as possible"], ["Make this one as big as it goes"]), "Maximized it.")])
         done = {"close": "Asked to close" if self.osn == "linux" else "Closed", "minimize": "Minimized", "maximize": "Maximized"}[action]
         return self.case("window", self.say(*said), [("window", {"action": action}, f"{done}: {title}")], reply, front=(title, exe))
 
@@ -190,7 +190,7 @@ class Maker:
         name, _, _, exe = self.app()
         name, pid, yes = name.replace("the ", ""), self.r.randint(900, 30000), self.r.random() < 0.7
         end = f"Terminated {exe} (pid {pid})" if yes else f"NOT DONE: the user did not confirm killing {exe} (pid {pid}) (no clear yes). Do not retry unless they ask again."
-        return self.case("risky", self.say(["Kill {x}, it's frozen", "Force {x} to stop, it hangs", "End the {x} process"], ["{x} is stuck, terminate it", "Kill the {x} task"], x=name),
+        return self.case("risky", self.say(["Kill {x}, it's frozen", "Force {x} to stop, it hangs", "End the {x} process", "{x} isn't responding, force it to quit", "{x} hangs, stop the program", "{x} is frozen, end it"], ["{x} is stuck, terminate it", "Kill the {x} task"], x=name),
                          [("list_processes", {"name_filter": exe.removesuffix(".exe").lower()}, f"{pid:>7} {self.r.randint(90, 2000):>7} MB  {exe}"), ("kill_process", {"pid": pid}, end)],
                          f"{name} is stopped." if yes else "Okay, I left it running.", also=[("list_processes", {"name_filter": name.lower()})])
 
@@ -263,7 +263,7 @@ class Maker:
         name, folder, p = self.file()
         stem, dot, ext = name.rpartition(".")
         new = f"{self.pick((['final', 'old', 'backup'], ['archive']))} {name}"
-        ask = self.say(["Rename {f} on my {d} to {n}", "Change the name of {f} in {d} to {n}"], ["Call {f} in {d} {n} from now on"], f=name, d=folder, n=new)
+        ask = self.say(["Rename {f} on my {d} to {n}", "Change the name of {f} in {d} to {n}", "Give {f} in {d} the name {n}", "{f} in {d} should be called {n}"], ["Call {f} in {d} {n} from now on"], f=name, d=folder, n=new)
         dst = f"~/{folder}/{new}"
         if self.r.random() < 0.12:
             return self.case("file", ask, [("move_path", {"src": p, "dst": dst}, f"Destination exists: {path(self.osn, dst)}")], f"I didn't rename it: there is already a file called {new}.")
@@ -272,12 +272,12 @@ class Maker:
     def move(self):
         name, folder, p = self.file()
         to = self.r.choice([f for f in ("Documents", "Desktop", "Pictures") if f != folder])
-        return self.case("file", self.say(["Move {f} from {d} to {t}", "Put {f} from my {d} into {t}"], ["Shift {f} out of {d} and into {t}"], f=name, d=folder, t=to),
+        return self.case("file", self.say(["Move {f} from {d} to {t}", "Put {f} from my {d} into {t}", "Take {f} out of {d} and put it in {t}", "Transfer {f} from {d} to {t}"], ["Shift {f} out of {d} and into {t}"], f=name, d=folder, t=to),
                          [("move_path", {"src": p, "dst": f"~/{to}/{name}"}, f"Moved to {path(self.osn, f'~/{to}/{name}')}")], f"It's in {to} now.", also=[("move_path", {"src": p, "dst": f"~/{to}"})])
 
     def delete(self):
         name, folder, p = self.file()
-        yes, say = self.r.random() < 0.72, (["Delete {f} from my {d}", "Delete {f} on the {d}", "Remove the file {f} in {d}"], ["Bin {f} from {d}", "Throw away {f} in my {d}"])
+        yes, say = self.r.random() < 0.72, (["Delete {f} from my {d}", "Delete {f} on the {d}", "Remove the file {f} in {d}", "Bin {f}, it's on my {d}", "Trash {f} on my {d}", "Get rid of {f} in {d}"], ["Chuck out {f} from {d}", "Throw away {f} in my {d}"])
         if self.r.random() < 0.25:
             other = self.r.choice([f for f in FILES[0] if f != name])
             both = f"{p}\n~/{folder}/{other}"
@@ -291,7 +291,7 @@ class Maker:
     def delete_it(self):
         name, folder, p = self.file(text=True)
         t = self.r.choice(TEXTS[0])
-        return self.case("risky", self.say(["Delete it", "Okay, delete that file", "You can delete it now"], ["Good, bin it", "Throw it away then"]),
+        return self.case("risky", self.say(["Delete it", "Okay, delete that file", "You can delete it now", "Bin that file", "Put it in the trash"], ["Good, bin it", "Throw it away then"]),
                          [("delete_path", {"path": p}, f"Moved to {BIN[self.osn]}: {path(self.osn, p)}")], f"It's in the {BIN[self.osn]}.",
                          before=[(f"What's in {name} in my {folder} folder", [("read_file", {"path": p}, t + "\n")], f"It says: {t}.")])
 
@@ -355,12 +355,18 @@ class Maker:
         gpu = r.choice(["NVIDIA GeForce RTX 2050", "Intel UHD Graphics", "AMD Radeon 780M"])
         yes = r.random() < 0.7
         no = "NOT DONE: the user did not confirm running: {c} (no clear yes). Do not retry unless they ask again."
-        what = r.choice(["uptime", "folder", "gpu", "version", "off", "restart", "zip", "code"])
+        what = r.choice(["uptime", "folder", "gpu", "version", "off", "restart", "zip", "code", "size"])
         if what == "uptime":
             c = "$u=(Get-Date)-(Get-CimInstance Win32_OperatingSystem).LastBootUpTime; '{0} days {1} hours {2} minutes' -f $u.Days,$u.Hours,$u.Minutes" if w else "uptime" if m else "uptime -p"
             out = up if w else f"21:15  up {d} days, {h}:{mi:02}, 2 users, load averages: 1.81 2.05 2.11" if m else f"up {d} days, {h} hours, {mi} minutes"
             return self.case("command", self.say(["How long has the computer been on", "What's the uptime"], ["When was this machine last restarted"]), [("run_command", {"command": c}, f"exit=0\n{out}\n")],
                              f"It's been on for {f'{d} day' + 's' * (d != 1) + ' and ' if d else ''}{h} hour{'s' * (h != 1)}.", must=[r"LastBootUpTime|uptime|TickCount|who -b|boottime|last\s+(?:-x\s+)?reboot"])
+        if what == "size":
+            f, gb = self.pick(FOLDERS), r.randint(1, 90)
+            c = f"'{{0:N1}} GB' -f ((Get-ChildItem \"$HOME\\{f}\" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB)" if w else f"du -sh ~/{f}"
+            return self.case("command", self.say(["How big is my {x} folder", "How large is the {x} folder altogether"], ["What does the whole {x} folder weigh"], x=f),
+                             [("run_command", {"command": c}, f"exit=0\n{f'{gb}.0 GB' if w else f'{gb}G{chr(9)}{HOME[self.osn]}/{f}'}\n")], f"Your {f} folder is about {gb} gigabytes.",
+                             must=[r"Measure-Object|\bdu\b", re.escape(f)], also=[("disk_hogs", {"path": f"~/{f}"})])
         if what == "folder":
             c = f"New-Item -ItemType Directory -Force -Path {q} -ErrorAction Stop | Out-Null; 'Created'" if w else f"mkdir -p {q} && echo Created"
             return self.case("command", self.say(["Make a folder called {x} in Documents", "Create a new folder {x} in my Documents"], ["I need a new folder in Documents, name it {x}"], x=n),
@@ -423,6 +429,60 @@ class Maker:
             return self.case("keys", ask, [("shortcut", {"action": name}, f"Did '{name}' ({keys}) in {front[0]}")], reply, front=front, also=[("press_keys", {"keys": keys})])
         return self.case("keys", ask, [("press_keys", {"keys": keys}, f"Pressed {keys!r} in {front[0]}")], reply)
 
+    def press(self):
+        """The keys themselves: one or two, written the way press_keys reads them."""
+        copy = "{CTRL}c" if self.mac else "^c"
+        ask, keys, reply = self.r.choice(([("Press enter", "{ENTER}", "Pressed."), ("Press the escape key", "{ESC}", "Pressed."), ("Press the down arrow three times", "{DOWN 3}", "Done."), ("Press space", " ", "Pressed."),
+                                       ("Press the tab key twice", "{TAB 2}", "Done."), ("Press page down", "{PGDN}", "Done."), ("Press control C in the terminal", copy, "Stopped it."), ("Press backspace five times", "{BACKSPACE 5}", "Done.")],
+                                      [("Hit the enter key", "{ENTER}", "Pressed."), ("Push the up arrow two times", "{UP 2}", "Done."), ("Hit escape for me", "{ESC}", "Pressed.")])[self.split])
+        return self.case("keys", ask, [("press_keys", {"keys": keys}, f"Pressed {keys!r} in {'zsh' if self.mac else 'Terminal'}")], reply)
+
+    def by_name(self):  # not on Linux
+        """More of what an app can do, by its name; on a Mac any menu command too."""
+        browser = ("YouTube - Google Chrome", "Google Chrome" if self.mac else "chrome.exe")
+        letter = ("Report.docx", "Microsoft Word") if self.mac else ("Report.docx - Word", "WINWORD.EXE")
+        rows = [("reopen tab", "^+t", browser, (["Reopen the tab I closed", "Bring back the closed tab"], ["I closed that tab by mistake, reopen the tab"]), "The tab is back."),
+                ("snap left", "", browser, (["Snap this window to the left", "Snap left"], ["Snap this one onto the left half"]), "It's on the left."),
+                ("snap right", "", browser, (["Snap this window to the right", "Snap right"], ["Snap this one onto the right half"]), "It's on the right."),
+                ("show desktop", "", None, (["Show the desktop", "Show me my desktop"], ["Clear the view so I see the desktop"]), "There it is."),
+                ("zoom in", "^=", browser, (["Zoom in", "Zoom in on this page"], ["Zoom this in a bit"]), "Zoomed in."),
+                ("redo", "^y", letter, (["Redo that", "Redo the last change"], ["Redo what I took back"]), "Redone.")]
+        name, keys, front, say, reply = self.r.choice(rows)
+        done = f"Did '{name}'" + (f" ({keys})" if keys else "") + f" in {front[0] if front else 'macOS' if self.mac else 'Windows'}"
+        if self.mac and self.r.random() < 0.45:
+            name, path_, say, reply = self.r.choice(([("export as PDF", "File > Export as PDF", ["Choose export as PDF from the menu", "Use the menu to export as PDF"], "Choose where to save it."),
+                                                 ("word count", "Tools > Word Count", ["Open word count from the menu", "Pick word count in the menu"], "Here's the word count."),
+                                                 ("show ruler", "View > Show Ruler", ["Choose show ruler in the menu", "Menu, show ruler"], "The ruler is on.")],
+                                                [("page setup", "File > Page Setup", ["Click page setup in the menu bar"], "Page setup is open.")])[self.split])
+            front, done, say = letter, f"Chose {path_} in Report.docx.", (say, say)
+        return self.case("keys", self.say(*say), [("shortcut", {"action": name}, done)], reply, front=front)
+
+    def numbers(self):  # not on Linux
+        exe = "Google Chrome" if self.mac else "chrome.exe"
+        return self.case("keys", self.say(["Show numbers on the buttons", "Put numbers on everything I can click", "Show the numbers"], ["Number the things I can click"]),
+                         [("show_labels", {}, "Numbered in YouTube - Google Chrome:\n1 button 'Back'\n2 field 'Search'\n3 link 'Home'")], "Say click and a number.", front=("YouTube - Google Chrome", exe))
+
+    def trouble(self):  # macOS only
+        app, n = self.r.choice(["Google Chrome", "Safari", "Photos", "Zoom", "Xcode", "Spotify"]), self.r.randint(35, 96)
+        close = f"Next step: close {app} if you don't need it now."
+        busy = f"Likely cause: {app} is the busiest, with {n}% of the processor"
+        x = self.r.random()
+        if x < 0.4:
+            said = (["Why is my Mac so slow", "My Mac is slow, what's wrong", "Why is this Mac lagging", "The computer is really slow, find out why"], ["My Mac feels slow today, what's going on", "What makes this Mac so slow"])
+            result, reply = (f"{busy}. {close}", f"{app} is the busiest. Close it if you don't need it now.") if x < 0.28 else ("Nothing looks wrong at this moment.", "Nothing looks wrong right now.")
+        elif x < 0.6:
+            said = (["Why is the fan so loud", "Why is my Mac hot", "My Mac is hot, why"], ["This Mac gets hot, why", "What makes the fan so loud"])
+            result, reply = f"{busy}, which also makes it warm. {close}", f"{app} is working hard and warms it up. Close it if you don't need it."
+        elif x < 0.8:
+            said = (["Why is the battery draining", "What's draining my battery so fast", "Why does my battery run out so quickly"], ["My battery won't last, why is it draining"])
+            result, reply = f"Likely cause: {app} keeps the Mac awake. Next step: close what you don't need.", f"{app} is keeping the Mac awake. Close it if you're done."
+        else:
+            said = (["Why can't you hear me", "Why don't you hear me properly"], ["You never hear me the first time, why"])
+            result, reply = "Likely cause: macOS doesn't let Jarvis hear you. Next step: turn on Jarvis in System Settings > Privacy & Security > Microphone, then restart Jarvis.", \
+                "macOS doesn't let me use the microphone. Turn it on for Jarvis in System Settings, under Privacy and Security, then restart me."
+        ask = self.say(*said)
+        return self.case("info", ask, [("check_up", {"about": ask}, result)], reply, loose=["about"])
+
     def click(self):  # Linux has no click_on
         b, title = self.pick((["Save", "Next", "Send", "Sign up", "Download"], ["Continue", "Accept"])), self.r.choice(["Setup", "Google Chrome"])
         return self.case("keys", self.say(["Click the {b} button", "Press the {b} button", "Click on {b}"], ["Hit that {b} button, click it"], b=b),
@@ -475,8 +535,9 @@ class Maker:
             [("Delete that file", "Which file should I delete?"), ("Send this", "What should I send, and to whom?"), ("Yes", "Yes to what? Tell me what you'd like me to do."), ("Yeah, go ahead", "Go ahead with what?"),
              ("Yeah gold", "I didn't catch that. What should I do?"), ("Open the", "What should I open?"), ("Remind me to", "Remind you of what, and when?"), ("And then check the", "Check what?"), ("Delete all of them", "Delete which files?"),
              ("Order me a pizza", "I can't order food, but I can open a delivery website for you."), ("Morf morf roll", "I didn't catch that. Could you say it again?"), ("Rename it", "Which file, and what should it be called?"),
-             ("Do it now", "What should I do?"), ("Move it to the other folder", "Which file, and to which folder?"), ("Close the lord as well", "I didn't catch that. Which window should I close?"), ("Type", "What should I type?")],
-            [("Get rid of it", "Get rid of what?"), ("Sure", "Sure to what? Tell me what you'd like me to do."), ("Remove those", "Which files should I remove?"), ("Make me a coffee", "I can't make coffee, but I can set a timer for it."),
+             ("Do it now", "What should I do?"), ("Move it to the other folder", "Which file, and to which folder?"), ("Make me some tea", "I can't make tea, but I can set a timer for it."), ("Bring me a glass of water", "I can't bring you things. I only work on this computer."), ("Wash the dishes", "I can't do that. I only work on this computer."),
+             ("Walk the dog", "I can't walk the dog, but I can remind you to."), ("Call me a taxi", "I can't call a taxi, but I can open a taxi website."), ("Cook dinner", "I can't cook, but I can look up a recipe."), ("Close the lord as well", "I didn't catch that. Which window should I close?"), ("Type", "What should I type?")],
+            [("Get rid of it", "Get rid of what?"), ("Sure", "Sure to what? Tell me what you'd like me to do."), ("Remove those", "Which files should I remove?"), ("Make me a coffee", "I can't make coffee, but I can set a timer for it."), ("Water my plants", "I can't water plants, but I can remind you to."), ("Iron my shirt", "I can't do that. I only work on this computer."),
              ("Now search for the", "What should I search for?"), ("Zibble the front", "I didn't catch that. Could you say it again?"), ("Yes do that", "Do what?")])[self.split])
         return self.case("unclear", q, (), reply)
 
@@ -510,10 +571,10 @@ class Maker:
 
 
 # how often each kind of request comes up (Windows people's logs: apps, windows, keys and sound far more than commands)
-WEIGHTS = {"open_app": 10, "open_site": 4, "search_web": 4, "open_folder": 6, "window": 9, "this_window": 4, "windows_open": 2, "system": 7, "processes": 5, "kill": 3, "sound": 8, "louder_again": 2,
-           "timer": 4, "write": 6, "read": 5, "ask_document": 2, "rename": 3, "move": 3, "delete": 6, "delete_it": 2, "listing": 5, "find": 5, "biggest": 2, "network": 4, "command": 10, "typing": 7, "shortcuts": 6,
-           "click": 3, "clipboard": 4, "web": 4, "talk": 9, "clock": 2, "unclear": 6, "selected": 3, "lesson": 2, "make": 3}
-NOT_ON_LINUX = ("click", "selected")
+WEIGHTS = {"open_app": 10, "open_site": 4, "search_web": 4, "open_folder": 6, "window": 9, "this_window": 5, "windows_open": 2, "system": 7, "processes": 5, "kill": 5, "sound": 8, "louder_again": 2,
+           "timer": 4, "write": 6, "read": 5, "ask_document": 2, "rename": 4, "move": 4, "delete": 8, "delete_it": 2, "listing": 5, "find": 5, "biggest": 2, "network": 4, "command": 11, "typing": 7, "shortcuts": 6, "press": 4, "by_name": 9, "numbers": 1, "trouble": 8,
+           "click": 3, "clipboard": 4, "web": 4, "talk": 9, "clock": 2, "unclear": 9, "selected": 3, "lesson": 2, "make": 3}
+NOT_ON_LINUX, MAC_ONLY = ("click", "selected", "by_name", "numbers"), ("trouble",)
 
 
 def as_heard(text: str, r: random.Random) -> str:
@@ -536,7 +597,7 @@ def cases(osn: str, split: int, n: int, seed: int) -> list:
     """n requests with different words for one system."""
     r = random.Random(f"{osn}{split}{seed}")
     m, out, seen = Maker(osn, split, r), [], set()
-    names = [k for k in WEIGHTS if osn != "linux" or k not in NOT_ON_LINUX]
+    names = [k for k in WEIGHTS if (osn != "linux" or k not in NOT_ON_LINUX) and (osn == "darwin" or k not in MAC_ONLY)]
     for _ in range(n * 40):
         if len(out) == n:
             break

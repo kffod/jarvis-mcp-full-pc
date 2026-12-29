@@ -18,6 +18,7 @@ import random
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -205,6 +206,9 @@ def fits(want: dict, name, args: dict, front: str = "") -> bool:
     keys = [k for k in want["args"] if k not in ("window_title", "at") and (k, name) != ("title", "window")]
     if any(args.get(k) for k in EFFECT if k not in want["args"]):
         return False
+    if name == "delete_path":  # several files in any order
+        lines = lambda v: sorted(norm(x) for x in str(v or "").splitlines() if x.strip())
+        return lines(args.get("path")) == lines(want["args"]["path"])
     return all(norm(args.get(k, "")) == norm(want["args"][k]) for k in keys)
 
 
@@ -231,8 +235,14 @@ def ask_ollama(a, messages: list, tools: list) -> tuple:
     """The first action of a model in Ollama, asked the way the app asks (temperature 0, so a run can be repeated)."""
     body = {"model": a.ollama, "messages": messages, "tools": tools, "stream": False, "options": {"num_ctx": 4096, "temperature": 0, "num_predict": MOST}}
     req = urllib.request.Request(a.host + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        m = json.load(r)["message"]
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            m = json.load(r)["message"]
+    except urllib.error.HTTPError as e:
+        why = e.read().decode("utf-8", "replace")[:300]
+        if e.code != 500 or not re.search(r"token repeat|error parsing tool call|invalid character|unexpected end of json", why, re.I):
+            raise SystemExit(f"Ollama error {e.code}: {why}")
+        return "<bad json>", {}, why  # it repeated itself without end, or wrote a tool call Ollama can't read: a wrong answer
     calls = m.get("tool_calls") or []
     if not calls:
         return None, {}, m.get("content", "")

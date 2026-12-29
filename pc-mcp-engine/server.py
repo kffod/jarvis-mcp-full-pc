@@ -1711,6 +1711,9 @@ def screen_context() -> str:
     return "\n".join(lines)
 
 
+# "ctrl+s", "^alt+r", "^enter": how a person writes keys, not press_keys
+_SPELLED = re.compile(r"(?<![\w{])(?:ctrl|control|alt|option|shift|cmd|command|win|windows)\s*\+|"
+                      r"[\^%+](?:ctrl|control|alt|option|shift|cmd|command|win|enter|return|tab|esc|escape|space|delete|backspace)\b", re.I)
 _KEYS_LIST = "{ENTER} {TAB} {ESC} {BACKSPACE} {DEL} {UP} {DOWN} {LEFT} {RIGHT} {HOME} {END} {PGUP} {PGDN}"
 
 
@@ -1735,6 +1738,9 @@ _KEYS_LIST = "{ENTER} {TAB} {ESC} {BACKSPACE} {DEL} {UP} {DOWN} {LEFT} {RIGHT} {
           "page, '^+t' reopen a closed tab." + ("\nThis is a Wayland session: only X11 (Xwayland) apps receive keys."
                                                 if WAYLAND else "")))
 def press_keys(keys: str, window_title: str = "") -> str:
+    if wrong := _SPELLED.search(keys):  # pressed as it stands, "^alt+r" is select all and then typing over it
+        return (f"Error: nothing pressed, '{wrong.group(0)}' is not how keys are written. Before the key: ^ {'Command' if IS_MAC else 'Ctrl'}, "
+                f"% {'Option' if IS_MAC else 'Alt'}, + Shift; named keys in braces, e.g. '^c', '%{{TAB}}', '{{ENTER}}'. For text use type_text.")
     if not IS_WIN:
         return _press_keys_unix(keys, window_title)
     h, name = _target(window_title)
