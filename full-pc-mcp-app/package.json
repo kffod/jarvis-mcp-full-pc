@@ -49,6 +49,7 @@
     "extraResources": [
       { "from": "../pc-mcp-engine/server.py", "to": "engine/server.py" },
       { "from": "../pc-mcp-engine/jarvis_engine.py", "to": "engine/jarvis_engine.py" },
+      { "from": "../pc-mcp-engine/phone.py", "to": "engine/phone.py" },
       { "from": "../pc-mcp-engine/requirements.txt", "to": "engine/requirements.txt" },
       { "from": "../python-dist/${os}-${arch}", "to": "python" }
     ],

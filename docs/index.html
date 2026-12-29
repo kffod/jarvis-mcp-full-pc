@@ -188,7 +188,7 @@ footer a{color:var(--soft)}
     <h2>Download</h2>
     <p class="lead">Python comes inside the installer, and the setup wizard downloads the rest. The app installs as <b>Jarvis</b>, its default name and wake word.</p>
     <div class="plats" id="plats"></div>
-    <p class="note"><b>Not tested on Mac or Linux yet.</b> Full PC MCP is developed and tested by hand on Windows. The macOS and Linux versions pass automated checks on GitHub's machines, but nobody has used them on a real Mac or Linux PC yet. Expect rough edges, and please <a href="https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose">report what you find</a>.</p>
+    <p class="note"><b>Not tested on Mac or Linux yet, and Mac is on hold:</b> new versions are for Windows and Linux. Full PC MCP is developed and tested by hand on Windows. The Linux version passes automated checks on GitHub's machines, but nobody has used them on a real Mac or Linux PC yet. Expect rough edges, and please <a href="https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose">report what you find</a>.</p>
     <div class="two" style="margin-top:34px">
       <div>
         <h3>Or install with one command: macOS and Linux</h3>
@@ -263,15 +263,15 @@ footer a{color:var(--soft)}
   ];
   const plats = [
     ["Windows 10 or 11", "Tested", "", "main", ["Full-PC-MCP-Setup-<version>.exe", "64-bit"]],
-    ["Mac with Apple Silicon", "Not tested yet", "untested", "ghost", ["Full-PC-MCP-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
+    ["Mac with Apple Silicon", "On hold", "untested", "ghost", ["1.5.0 is the last version for now", "M1 or newer, macOS 14 or later"], "tag/v1.5.0"],
     ["Linux x64 and arm64", "Not tested yet", "untested", "ghost", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
   ];
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   document.getElementById("says").innerHTML = says.map(([a, b]) => `<div class="say"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
   document.getElementById("features-grid").innerHTML = features.map(([a, b]) => `<div class="feat"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
-  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, btn, items]) =>
+  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, btn, items, rel]) =>
     `<div class="plat"><span class="tag ${cls}">${esc(t)}</span><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
-    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
+    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/${rel || "latest"}">${rel ? "Get the last Mac version" : "Get it from the latest release"}</a></div>`).join("");
   // Respect reduced motion: show the still poster instead of the moving orb.
   const orbVideo = document.getElementById("orb-video");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { orbVideo.removeAttribute("autoplay"); orbVideo.pause(); }

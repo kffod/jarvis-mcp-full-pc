@@ -2,6 +2,15 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- **From your phone**: text Jarvis or send it voice notes from anywhere, through your own Telegram bot (Settings > Voice & phone). It answers in the chat, sends screenshots and voice messages, and asks before risky actions with Yes / No buttons. Only the account that sent the pairing code is obeyed, and the bot's key is stored encrypted like the other keys. Off while Local only is on.
+- **Fine-tuning that survives a disconnect**: `training/finetune.py` saves a copy every few steps and continues from one (`--resume`), and `training/make_kaggle.py` builds a notebook for Kaggle's free graphics cards.
+
+### Changed
+- **Mac is on hold**: new versions are built for Windows and Linux only. 1.5.0 stays the last Mac version for now, and the one-command install gives a Mac that one.
+
 ## [1.5.0] - 2026-12-29
 
 Jarvis sees what's on screen, clicks by name, shows live graphs, checks its own work, and holds a more natural conversation.

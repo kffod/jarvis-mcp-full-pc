@@ -30,13 +30,13 @@ Get the installer for your computer from the **[latest release](https://github.c
 | Computer | File | Tested by hand |
 |---|---|---|
 | Windows 10 or 11, 64-bit | `Full-PC-MCP-Setup-<version>.exe` | ✅ Yes |
-| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Full-PC-MCP-<version>-mac-arm64.dmg` | ⚠️ Not yet |
+| Mac with Apple Silicon (M1 or newer), macOS 14 or later | On hold: [1.5.0](https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.5.0) is the last version for now | ⚠️ Not yet |
 | Linux x64: Ubuntu, Debian and others with apt | `full-pc-mcp_<version>_amd64.deb` | ⚠️ Not yet |
 | Linux x64: any distribution | `Full-PC-MCP-<version>-linux-x86_64.AppImage` | ⚠️ Not yet |
 | Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `full-pc-mcp_<version>_arm64.deb` | ⚠️ Not yet |
 | Linux arm64: any distribution | `Full-PC-MCP-<version>-linux-arm64.AppImage` | ⚠️ Not yet |
 
-> **⚠️ Note: not tested on Mac or Linux yet.** Full PC MCP is developed and tested by hand on Windows. The macOS and Linux versions are built and checked automatically (the self-test and an install from each installer run on GitHub's Mac and Linux machines), and the Linux engine was tried under WSL on Windows, but nobody has used them on a real Mac or Linux PC yet. Expect rough edges there, and please [report what you find](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose).
+> **⚠️ Note: not tested on Mac or Linux yet, and Mac is on hold.** Work goes into Windows and Linux for now; new versions have no Mac installer. Full PC MCP is developed and tested by hand on Windows. The Linux version is built and checked automatically (the self-test and an install from each installer run on GitHub's Linux machines), and the Linux engine was tried under WSL on Windows, but nobody has used them on a real Mac or Linux PC yet. Expect rough edges there, and please [report what you find](https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose).
 
 Intel Macs are not supported: PyTorch, which the speech and voice models need, no longer makes builds for them.
 Each release also has `SHA256SUMS.txt` to check your download.
@@ -161,7 +161,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 |---|---|---|
 | <img src="docs/screenshots/setup-welcome.png" width="260" alt="Setup step 1: detected hardware"> | <img src="docs/screenshots/setup-performance.png" width="260" alt="Setup step 2: presets, graphics card and estimated video memory use"> | <img src="docs/screenshots/setup-brain.png" width="260" alt="Setup step 3: local model and LM Studio as backups, each with a passed Test, and the optional web search key"> |
 
-| 4. Voice & mic | 5. Install |
+| 4. Voice & phone | 5. Install |
 |---|---|
 | <img src="docs/screenshots/setup-voice.png" width="260" alt="Setup step 4: microphone, voice, follow-up time"> | <img src="docs/screenshots/setup-install.png" width="260" alt="Setup step 5: model downloads, shortcut, start at login"> |
 
@@ -174,7 +174,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 | 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Claude Desktop, Ollama, and anything missing on this system |
 | 2. Performance | Preset, which GPU, and under Advanced: speech model and device, voice engine and device, local model, context, GPU layers, keep-alive |
 | 3. Brain | **Local only** switch. Default brain, and which others are **backups**; only brains in use show their settings. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models, or pick a server found running on this computer) and key. **Test** checks the address, the model and tool support |
-| 4. Voice & mic | Microphone, voice, what Full PC MCP calls you ("sir" by default, so replies end like "Done, sir."; leave it blank for nothing), how long it keeps listening after a reply |
+| 4. Voice & phone | Microphone, voice, what Full PC MCP calls you ("sir" by default, so replies end like "Done, sir."; leave it blank for nothing), how long it keeps listening after a reply. Optional: the key of your Telegram bot, to use it [from your phone](#from-your-phone) |
 | 5. Install | **Download and set up** everything above, with progress. Add pc-control to Claude Desktop / Claude Code. Desktop shortcut, start at login |
 
 **Open Full PC MCP later:** from the Start menu, Applications or your app menu, or the desktop shortcut. Closing the window keeps it running in the tray / menu bar (click the icon to bring it back); **Quit Jarvis** in its menu exits it.
@@ -211,6 +211,18 @@ npm start
 | "Should I close Edge?" (Full PC MCP asks) | Say yes or no, type it, or click **Yes** / **No** in the app. Silence means no |
 | Type in the window | Same as speaking |
 | Tray / menu bar icon | Switch brain, mute the mic, open settings, restart, quit |
+
+### From your phone
+
+Text your PC or send it voice notes from anywhere, through your own Telegram bot:
+
+1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot` and follow it. It gives you a key.
+2. Put the key in **Settings > Voice & phone** and finish setup. Never share it: whoever has it controls the bot.
+3. Full PC MCP shows an 8-digit code in its window. Send it to your bot. From then on it obeys only your Telegram account.
+
+It answers in the chat, not out loud. "Send me a screenshot" (or "SS", or "open Notepad and send a screenshot") sends a picture of the screen. A voice note is answered with a voice message as well as text; for a written request, ask for "a voice message". "Stop" stops what it's doing, and risky actions ask with **Yes** / **No** buttons (two minutes without an answer means no). Several requests are done one after the other. Reminders arrive there too.
+
+The computer must be on, awake and online with Full PC MCP running; a message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
 
 ## Brains
 
@@ -426,7 +438,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 
 Full PC MCP gives an AI control of your computer. Treat it like giving someone your keyboard.
 
-- Destructive actions need a "yes" (spoken, typed or clicked). The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Full PC MCP at content you don't trust (web pages, emails) and then ask it to act on that content.
+- Destructive actions need a "yes" (spoken, typed or clicked, or tapped on your phone). The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Full PC MCP at content you don't trust (web pages, emails) and then ask it to act on that content.
 - Conversation logs and the lessons file stay on your computer. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Full PC MCP asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, turn on **Local only** (see [Brains](#brains)): Full PC MCP then never sends a request to Claude or an internet API.
 - The installers are not code-signed yet. Download them only from this repository's releases, and check them against `SHA256SUMS.txt`.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).

@@ -15,10 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15, ubuntu-latest]  # macos-15 like the installers: macos-latest got no runner (Dec 2026)
+        os: [windows-latest, ubuntu-latest]  # macOS is on hold: to resume, add macos-15 (macos-latest got no runner, Dec 2026)
         python: ['3.10', '3.12']
         exclude:  # the installers bundle 3.12; 3.10 is the oldest supported for source installs on Windows
-          - { os: macos-15, python: '3.10' }
           - { os: ubuntu-latest, python: '3.10' }
     defaults:
       run:
@@ -38,7 +37,7 @@ jobs:
           python -m pip install "mcp>=2.3,<3" psutil pillow numpy soundfile requests $extra
 
       - name: Compile
-        run: python -m py_compile pc-mcp-engine/server.py pc-mcp-engine/jarvis_engine.py
+        run: python -m py_compile pc-mcp-engine/server.py pc-mcp-engine/jarvis_engine.py pc-mcp-engine/phone.py
 
       - name: Self-test (quick)
         run: python pc-mcp-engine/jarvis_engine.py --selftest --quick --data "$RUNNER_TEMP/jarvis"

@@ -11,6 +11,7 @@
 set -euo pipefail
 
 REPO=kffod/jarvis-mcp-full-pc
+MAC_TAG=v1.5.0  # Mac builds are on hold: later releases have no .dmg
 TMP=""
 MOUNT=""
 
@@ -196,6 +197,10 @@ main() {
 
   TMP=$(mktemp -d)
   trap cleanup EXIT
+  if [ -z "$TAG" ] && [ "$(uname -s)" = Darwin ]; then
+    TAG=$MAC_TAG
+    echo "Mac builds are on hold, so this installs the last one ($MAC_TAG)."
+  fi
   if [ -z "$TAG" ]; then TAG=$(latest_tag); fi
   case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
   VER=${TAG#v}
