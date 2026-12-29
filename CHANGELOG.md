@@ -2,6 +2,18 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.6.0] - 2026-12-29
+
+Use Jarvis from your phone, by text or voice.
+
+### Added
+- **From your phone**: text Jarvis or send it voice notes from anywhere, through your own Telegram bot (Settings > Voice & phone). It answers in the chat, sends screenshots and voice messages, and asks before risky actions with Yes / No buttons. Only the account that sent the pairing code is obeyed, and the bot's key is stored encrypted like the other keys. Off while Local only is on.
+- **Teach it from your phone**: 👍 / 👎 under an answer (or an emoji reaction, if Telegram passes it on to the bot) counts as feedback for the training data; after a 👎 your reply becomes a lesson.
+- **Fine-tuning that survives a disconnect**: `training/finetune.py` saves a copy every few steps and continues from one (`--resume`), and `training/make_kaggle.py` builds a notebook for Kaggle's free graphics cards.
+
+### Changed
+- **Mac is on hold**: new versions are built for Windows and Linux only. 1.5.0 stays the last Mac version for now, and the one-command install gives a Mac that one.
+
 ## [1.5.0] - 2026-12-29
 
 Jarvis sees what's on screen, clicks by name, shows live graphs, checks its own work, and holds a more natural conversation.
@@ -186,6 +198,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.6.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.6.0
 [1.5.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.5.0
 [1.4.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.3.0

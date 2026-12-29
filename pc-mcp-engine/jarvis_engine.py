@@ -89,6 +89,7 @@ os.environ["PC_WHISPER_MODEL"] = CFG["stt_model"]
 os.environ["PC_WHISPER_DEVICE"] = CFG["stt_device"]
 if CFG["claude_auth"] != "api_key":
     os.environ.pop("ANTHROPIC_API_KEY", None)  # a stray key would silently switch the CLI to API billing
+TELEGRAM_KEY = os.environ.pop("JARVIS_TELEGRAM_KEY", "")  # taken out, so no command or program started from here gets it
 
 # ---------------- hardware report: runs on a bare Python, before any package is installed ----------------
 # (the packaged app ships Python without packages; the setup wizard needs this report to choose what to install)
@@ -610,6 +611,7 @@ if sys.platform == "win32":
     import winsound
 
 sys.path.insert(0, str(HERE))
+import phone  # the Telegram bot
 import server  # tools, mic, Whisper loader (with the CUDA DLL fix), status file
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", force=True)
@@ -641,6 +643,12 @@ STOP = re.compile(r"\b(stop|cancel|quiet|shut up|enough|never ?mind)\b", re.I)
 CORRECTION = re.compile(r"^\W*(?:no|wait|actually|hold on|not that|i meant)\b", re.I)
 LISTENING_WORDS = set("okay ok yeah yes yep yup hm hmm hmmm mm mmm mhm uh um huh right sure cool nice great good wow oh ah ha haha "
                       "alright thanks thank you got it i see".split())  # "I'm following", not "stop talking"
+STOP_ONLY = re.compile(r"^\W*(?:stop|cancel|never ?mind|enough|quiet|shut up)(?:\W+(?:it|that|this|everything|now|please))*\W*$", re.I)
+SCREEN = re.compile(r"^\W*(?:(?:please|can|could|you|now)\W+)*(?:(?:show|send|share|take|give|get)\W+(?:me\W+)?)?"
+                    r"(?:(?:a|an|the|my|pc|computer|current|full|whole)\W+)*(?:screen ?shots?|ss|screen)"
+                    r"(?:\W+(?:of|my|the|pc|computer|current|active|this|full|whole|screen|window|desktop|now|please|to|me|here|on|phone))*\W*$", re.I)
+WANTS_SCREEN = re.compile(r"\b(?:screen ?shots?|ss|(?:picture|photo|image|pic) of (?:my|the) (?:screen|pc|desktop))\b", re.I)  # ... after doing the rest
+WANTS_VOICE = re.compile(r"\b(?:(?:voice|audio) (?:message|msg|note|reply|answer)s?|(?:by|in|with) voice)\b", re.I)
 LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (?:longer|for (?:a|one) minute|a bit longer)|"
                            r"keep listening|give me (?:a minute|more time)|hold on)(?:\W+please)?\W*$", re.I)
 LABELS_SHOW = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:show|display|put)\W+(?:me\W+)?(?:the\W+|up\W+)*(?:numbers|labels)"
@@ -798,6 +806,14 @@ LOCAL_TOOLS = {t.name: t for t in asyncio.run(server.mcp.list_tools())
 server.REMINDER_DIR, server.ENGINE_FIRES = DATA_DIR / "reminders", True  # Full PC MCP says them (_watch), in every brain
 CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
 CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
+PHONE_CONFIRM_SECONDS = 120  # the same on the phone; server._ask_engine must wait longer than this
+PHONE_SECONDS = 300  # on the phone, how long the next message still counts as the answer to "What should I have done?"
+PHONE_HINT = ("The user sent this from their phone and may not be at the computer: put what they want to know in the reply, "
+              "not only on the screen. Never say a picture or file was sent: you can't send any. If they want "
+              "to see the screen, tell them to write 'send a screenshot'.")
+PHONE_SCREEN_HINT = "Except now: a screenshot of the PC is sent to them right after your reply, so don't say you can't send one."
+PHONE_VOICE_HINT = "Your reply is also sent to them as a voice message: write just the words to say, and never say you can't send one."
+PHONE_VOICE_CHARS = 1200  # about a minute and a half; the text has the rest
 
 _emit_lock = threading.Lock()
 
@@ -1241,6 +1257,8 @@ class Turn:
         self.id = uuid.uuid4().hex[:12]
         self.replies, self.tools, self.t0 = [], [], time.time()
         self.attempts = []  # (brain, reply, tools) of brains that failed before the one that answered
+        self.phone = getattr(engine, "from_phone", False)  # sent from the phone: answered there, not out loud
+        self.aloud = self.phone and (engine.phone_spoke or bool(WANTS_VOICE.search(prompt)))  # also as a voice message
         self.gen = getattr(engine, "turn", 0)  # the engine's turn counter moves on when this request is interrupted
         self.screen = ""  # what's on screen, for the brain answering now; never logged
         self.mood = None  # how the user sounded (stays in the log); the brains get only STYLE_HINTS[mood]
@@ -1290,8 +1308,8 @@ class Turn:
 
 # ---------------- ears ----------------
 
-def transcribe(audio: np.ndarray) -> str:
-    segments, _ = server._get_whisper().transcribe(audio, language="en", beam_size=1, hotwords=NAME,
+def transcribe(audio: np.ndarray, expect: str = NAME) -> str:
+    segments, _ = server._get_whisper().transcribe(audio, language="en", beam_size=1, hotwords=expect,
                                                    condition_on_previous_text=False)
     # drop Whisper's noise hallucinations ("Thank you.", "Bye.") by their confidence
     return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
@@ -1527,6 +1545,9 @@ def beep():
         play_audio(beep_wave(), 24000)
 
 
+VOICE_RATE = 24000  # what synth returns
+
+
 class _Voice:
     """Sentence queue with interrupt: a generation counter drops everything queued before the interrupt."""
 
@@ -1585,6 +1606,7 @@ class XttsVoice(_Voice):
         speakers = self.model.speaker_manager.speakers
         self.latents, self.embedding = speakers.get(CFG["voice"], speakers["Damien Black"]).values()
         self.play_q = queue.Queue()
+        self.model_lock = threading.Lock()  # a voice message for the phone while it speaks here
         threading.Thread(target=self._synth_loop, daemon=True).start()
         threading.Thread(target=self._play_loop, daemon=True).start()
 
@@ -1593,7 +1615,8 @@ class XttsVoice(_Voice):
         stop_audio()
 
     def synth(self, text: str) -> np.ndarray:
-        return np.asarray(self.model.inference(text, "en", self.latents, self.embedding)["wav"])
+        with self.model_lock:
+            return np.asarray(self.model.inference(text, "en", self.latents, self.embedding)["wav"])
 
     def _synth_loop(self):
         while True:
@@ -1646,6 +1669,15 @@ def tts_command(text: str, voice: str, system: str = sys.platform, which=shutil.
     return None
 
 
+def tts_file_command(voice: str, wav: str, system: str = sys.platform, which=shutil.which):
+    """The command that reads text on stdin into a WAV file with the macOS / Linux system voice; None if none can."""
+    if system == "darwin":
+        return ["say", *(["-v", voice] if voice else []), "-o", wav, "--file-format=WAVE", f"--data-format=LEI16@{VOICE_RATE}", "-f", "-"]
+    if which("espeak-ng"):  # spd-say can't write a file
+        return ["espeak-ng", "--stdin", *(["-v", voice] if voice else []), "-w", wav]
+    return None
+
+
 class SystemVoice(_Voice):
     """The OS's own voice: no GPU, starts instantly, sounds robotic. Windows SAPI, macOS say, Linux spd-say
     (speech-dispatcher, on every Ubuntu desktop) or espeak-ng."""
@@ -1653,6 +1685,29 @@ class SystemVoice(_Voice):
     def __init__(self, on_play):
         super().__init__(on_play)
         threading.Thread(target=self._loop if sys.platform == "win32" else self._cmd_loop, daemon=True).start()
+
+    def synth(self, text: str) -> np.ndarray:
+        """The spoken text as sound instead of out loud."""
+        with tempfile.TemporaryDirectory() as folder:
+            wav = os.path.join(folder, "voice.wav")
+            if sys.platform == "win32":
+                import pythoncom
+                import win32com.client
+                pythoncom.CoInitialize()  # its own voice object: SAPI objects stay in their thread
+                voice, out = win32com.client.Dispatch("SAPI.SpVoice"), win32com.client.Dispatch("SAPI.SpFileStream")
+                tokens = dict(_sapi_voices())
+                if name := pick_voice(CFG["voice"], list(tokens)):
+                    voice.Voice = tokens[name]
+                out.Open(wav, 3)  # 3: create for writing
+                voice.AudioOutputStream = out
+                voice.Speak(text)
+                out.Close()
+            elif cmd := tts_file_command(pick_voice(CFG["voice"], _system_voices()), wav):
+                subprocess.run(cmd, input=text.encode("utf-8"), check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                raise OSError("no system voice that can write a file (install espeak-ng)")
+            audio, rate = soundfile.read(wav, dtype="float32")
+        return np.interp(np.arange(0, len(audio), rate / VOICE_RATE), np.arange(len(audio)), audio).astype(np.float32)
 
     def _cmd_loop(self):
         voice = pick_voice(CFG["voice"], _system_voices())
@@ -2113,6 +2168,10 @@ class Engine:
         self.available = {}
         self.pending = None  # the yes/no question a risky tool is waiting on: {id, asked_at, answer, event}
         self.confirm_lock = threading.Lock()  # one question at a time
+        self.phone = None  # the Telegram bot, when a key is set
+        self.phone_queue = collections.deque()  # requests from the phone, done one after the other
+        self.from_phone = False  # the latest request came from the phone
+        self.phone_spoke = False  # ... as a voice note
         self.echoes = False  # the mic hears the speakers: then only "stop" or the name interrupts, never a misheard echo
 
     # -- state --
@@ -2138,8 +2197,12 @@ class Engine:
 
     def wake(self, hint="Listening..."):
         seconds = LONG_LISTEN_SECONDS if self.listen_long else FOLLOW_UP_SECONDS
-        self.awake_until = time.time() + seconds
-        self.status("awake", hint)
+        if self.from_phone:  # nobody spoke to the mic: it keeps waiting for the name
+            seconds, self.from_phone = PHONE_SECONDS, False
+            self.status("idle", f'Say "{NAME}"')
+        else:
+            self.awake_until = time.time() + seconds
+            self.status("awake", hint)
         turn = self.turn
         timer = threading.Timer(seconds + 0.2, lambda: (turn == self.turn and not self.busy
                                                         and time.time() >= self.awake_until and self.go_idle()))
@@ -2171,6 +2234,7 @@ class Engine:
                 threading.Thread(target=self.brains[self.brain].warm, daemon=True).start()
             threading.Thread(target=self._watch, daemon=True).start()
             self.ready.set()
+            self._start_phone()
             self.speaker.say(with_address(GREETING))
             self.go_idle()
             self._hear_loop()
@@ -2277,6 +2341,109 @@ class Engine:
             emit("note", text=text)
             if self.speaker:
                 self.speaker.say(with_address(text))
+            if self.phone:
+                self.phone.tell(text)
+
+    # -- the phone --
+    def _start_phone(self):
+        file = DATA_DIR / "phone.json"
+        if not TELEGRAM_KEY:
+            file.unlink(missing_ok=True)  # the key was removed: forget the phone too
+        elif not CFG["local_only"]:  # Telegram is on the internet
+            self.phone = phone.Phone(TELEGRAM_KEY, file, self.phone_text, self.answer_confirm,
+                                     lambda audio: transcribe(audio, f"{NAME}, screenshot"),
+                                     lambda text: emit("note", text=text), self.phone_feedback)
+            self.phone.start()
+            threading.Thread(target=self._phone_loop, daemon=True).start()
+
+    def phone_text(self, text: str, spoken: bool = False):
+        """A message from the phone. Stop, a yes or no and a screenshot are for now; requests wait for their turn."""
+        if m := WAKE.match(text):
+            text = text[m.end():].strip()
+        if not text:
+            return self.phone.send("Yes?")
+        if self.pending and len(text.split()) <= 3 and (answer := server.parse_yes_no(text)) is not None:
+            self.answer_confirm(answer)
+        elif STOP_ONLY.match(text):
+            waiting = len(self.phone_queue)
+            self.phone_queue.clear()
+            working = self.busy
+            if working:
+                self.interrupt(from_phone=True)
+            self.phone.send("Stopped." if working or waiting else "I wasn't doing anything.")
+        elif SCREEN.match(text):
+            threading.Thread(target=self._phone_screen, daemon=True).start()  # a slow upload must not hold up "stop"
+        else:
+            self.phone.working()
+            self.phone_queue.append((text, spoken))
+
+    def phone_feedback(self, tid: str, rating=None, correction=None) -> bool:
+        """👍 / 👎 or a correction from the phone: the same as the thumbs in the app, so it reaches the training export."""
+        if tid not in self.memory.turns:
+            return False
+        self.memory.feedback(tid, rating=rating, correction=correction)
+        if rating is not None:
+            emit("feedback_saved", id=tid, rating=rating)
+        emit("learning", **self.memory.summary())
+        return True
+
+    def _phone_screen(self, turn: str = ""):
+        try:
+            picture = server.screenshot(1.0).data
+        except Exception:
+            log.exception("phone: screenshot failed")
+            return self.phone.send("I couldn't take a picture of the screen. The PC may be locked.")
+        if not self.phone.photo(picture, turn):
+            self.phone.send("The screenshot didn't get through. The PC's internet may be busy; ask me again in a moment.")
+
+    def _phone_voice(self, sentences: list, turn: str):
+        """The reply as a voice message, in the voice the PC speaks with. The text has already been sent."""
+        parts, size = [], 0
+        try:
+            for s in sentences:
+                s = re.sub(r"[*_`#>|\[\]]", "", s).strip()
+                size += len(s)
+                if size > PHONE_VOICE_CHARS and parts:
+                    break
+                if re.search(r"\w", s):
+                    parts += [self.speaker.synth(s), np.zeros(VOICE_RATE // 5, np.float32)]
+            sent = bool(parts) and self.phone.voice(np.concatenate(parts), VOICE_RATE, turn)
+        except Exception:
+            log.exception("phone: voice message failed")
+            sent = False
+        if not sent:
+            self.phone.send("I couldn't send that as a voice message, so the text is all there is.")
+
+    def _phone_loop(self):
+        while True:
+            time.sleep(0.1)
+            if self.phone_queue and not self.busy and not self.pending:
+                try:
+                    text, self.phone_spoke = self.phone_queue.popleft()
+                except IndexError:  # "stop" emptied it
+                    continue
+                try:
+                    self.run(text, from_phone=True)
+                except Exception:
+                    log.exception("phone: request failed")
+                    self.phone.send("Something went wrong with that.")
+
+    def speak(self, text: str):
+        """Answer where the request came from: out loud, or on the phone."""
+        if self.from_phone:
+            self.phone.send(text)
+        else:
+            self.speaker.say(text)
+
+    def finish(self, turn: Turn, rec: dict):
+        """The end of a reply that wasn't interrupted. The phone gets it as one message."""
+        emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
+        if turn.phone:
+            self.phone.send(" ".join(turn.replies) or ("Okay, I left it." if rec["brain"] == "direct" else "No answer came back."), turn.id)
+            if WANTS_SCREEN.search(turn.prompt):
+                self._phone_screen(turn.id)
+            if turn.aloud and turn.replies:
+                self._phone_voice(turn.replies, turn.id)
 
     def _answer_file(self, ask: Path):
         try:
@@ -2292,25 +2459,34 @@ class Engine:
     # -- yes/no questions from risky tools --
     def confirm(self, action: str) -> bool:
         """Ask "Should I ...?" out loud and in the app; the next thing said after the question (or a click on Yes / No,
-        or typed yes / no) is the answer. Silence, an unclear answer or an interrupt counts as no."""
+        or typed yes / no) is the answer. Silence, an unclear answer or an interrupt counts as no.
+        A request from the phone is asked there, with buttons; the room's microphone can't say yes to it."""
         with self.confirm_lock:
-            gen = self.turn
+            gen, on_phone, message = self.turn, self.from_phone, None
             q = {"id": uuid.uuid4().hex[:8], "asked_at": float("inf"), "answer": None, "event": threading.Event()}
             self.pending = q
             emit("confirm", id=q["id"], action=action)
             try:
-                if self.speaker:
-                    self.speaker.say(with_address(f"Should I {action}?") + " Say yes or no.")
-                    self.speaker.wait_idle()
-                q["asked_at"] = time.time()  # only speech that starts after this counts (not the echo of the question)
-                self.status("awake", "Say yes or no")
-                q["event"].wait(CONFIRM_SECONDS)
+                if on_phone:
+                    self.status("thinking", "Waiting for a yes or no on your phone")
+                    if message := self.phone.ask(f"Should I {action}?", q["id"]):  # not sent: no
+                        q["event"].wait(PHONE_CONFIRM_SECONDS)
+                else:
+                    if self.speaker:
+                        self.speaker.say(with_address(f"Should I {action}?") + " Say yes or no.")
+                        self.speaker.wait_idle()
+                    q["asked_at"] = time.time()  # only speech that starts after this counts (not the echo of the question)
+                    self.status("awake", "Say yes or no")
+                    q["event"].wait(CONFIRM_SECONDS)
             finally:
                 self.pending = None
             ok = q["answer"] is True and gen == self.turn
             emit("confirm_end", id=q["id"], value=ok)
+            if message:
+                self.phone.close(message, f"Should I {action}?\n\n" + (
+                    "Yes, doing it." if ok else "No, I left it." if q["answer"] is False or gen != self.turn else "No answer, so I left it."))
             if gen == self.turn:
-                if self.speaker:
+                if self.speaker and not on_phone:
                     self.speaker.say(with_address("Okay." if ok else "Okay, I won't." if q["answer"] is False
                                                   else "I didn't hear a yes, so I left it."))
                 self.status("thinking", "Working...")
@@ -2364,7 +2540,7 @@ class Engine:
                 continue
             wake = WAKE.match(text)
             if self.busy:
-                if STOP.search(text) or wake:
+                if wake or (STOP.search(text) and not self.from_phone):
                     self.interrupt()
                     continue
                 if not self.cuts_in(text, over):
@@ -2407,7 +2583,10 @@ class Engine:
 
     def cuts_in(self, text: str, over: bool) -> bool:
         """While busy: is this the user taking over, not "okay" or "uh-huh"? over: said while Full PC MCP was talking.
-        While it works in silence only a correction counts, so talk in the room doesn't cancel a running task."""
+        While it works in silence only a correction counts, so talk in the room doesn't cancel a running task.
+        A task from the phone stops only for the name: whoever is in the room may not know about it."""
+        if self.from_phone:
+            return bool(WAKE.match(text))
         if STOP.search(text) or WAKE.match(text):
             return True
         if not CFG["natural_talk"] or self.echoes:
@@ -2431,6 +2610,10 @@ class Engine:
         q = self.pending
         if not q:
             return False
+        if self.from_phone:  # asked on the phone: the room can stop it, by name, but never say yes
+            if WAKE.match(text) and STOP.search(text):
+                self.answer_confirm(False, q["id"])
+            return True
         if started < q["asked_at"] and not STOP.search(text):
             return True  # said while the question was still being asked: the speakers' echo, or talking over it
         m = WAKE.match(text)
@@ -2442,8 +2625,8 @@ class Engine:
         return True
 
     # -- doing --
-    def run(self, text: str, audio: np.ndarray | None = None):
-        """A request, typed or spoken (audio: the utterance, to read how the user sounds)."""
+    def run(self, text: str, audio: np.ndarray | None = None, from_phone: bool = False):
+        """A request, typed, spoken (audio: the utterance, to read how the user sounds) or sent from the phone."""
         if not self.ready.is_set():
             self.status("loading", "Still starting up, one moment...")
             return
@@ -2453,30 +2636,31 @@ class Engine:
                 self.answer_confirm(answer)
                 return
         if self.busy:
-            self.interrupt()
+            self.interrupt(from_phone)
+        self.from_phone = from_phone
         self.awake_until = 0
         if self.correction_for:  # answer to "What should I have done?"
             tid, self.correction_for = self.correction_for, None
             self.memory.feedback(tid, rating=-1, correction=text)
             emit("transcript", id=uuid.uuid4().hex[:12], text=text)
-            self.speaker.say(with_address("Thanks, I'll remember that."))
+            self.speak(with_address("Thanks, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
         if LISTEN_LONGER.match(text):  # Full PC MCP's own command, so it works the same with every brain
             self.listen_long = True
             emit("transcript", id=uuid.uuid4().hex[:12], text=text)
-            self.speaker.say(with_address("Okay, I'm listening. Take your time."))
+            self.speak(with_address("Okay, I'm listening. Take your time."))
             return self.wake("Listening for a minute...")
         if WRONG.match(text) and self.last_turn_id:
             self.memory.feedback(self.last_turn_id, rating=-1)
             emit("feedback_saved", id=self.last_turn_id, rating=-1)
             self.correction_for = self.last_turn_id
-            self.speaker.say(with_address("Sorry about that. What should I have done?"))
+            self.speak(with_address("Sorry about that. What should I have done?"))
             return self.wake("Tell me what I should have done")
         if m := REMEMBER.match(text):
             self.memory.add_lesson(m.group(1).rstrip(". "))
             emit("transcript", id=uuid.uuid4().hex[:12], text=text)
-            self.speaker.say(with_address("Got it, I'll remember that."))
+            self.speak(with_address("Got it, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
         leave = self.leave_command(text)
@@ -2504,13 +2688,17 @@ class Engine:
 
     def _leave(self, turn: Turn, gen: int, again: bool, certain: bool):
         """Close or restart Full PC MCP itself; the app does it."""
-        ok = certain or self.confirm(f"{'restart' if again else 'close'} myself, not the PC")
+        sure = certain and (again or not turn.phone)  # closed from the phone, it can't be opened from there again
+        ok = sure or self.confirm(f"{'restart' if again else 'close'} myself, not the PC")
         if ok and gen == self.turn:
             turn.say("Restarting. Give me a moment." if again else "Goodbye.", last=True)
             self.speaker.wait_idle()
         ok = ok and gen == self.turn  # "stop" while it says so
         rec = turn.record("direct", "ok" if gen == self.turn else "interrupted")
-        emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
+        if gen == self.turn:
+            self.finish(turn, rec)
+        else:
+            emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
         if ok:
             emit("leave", restart=again)
         elif gen == self.turn:
@@ -2554,8 +2742,7 @@ class Engine:
         else:
             turn.say("Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
                      else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Clicked.", last=True)
-        rec = turn.record("direct", "ok")
-        emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
+        self.finish(turn, turn.record("direct", "ok"))
         self.speaker.wait_idle()
         if gen == self.turn:
             self.wake("Anything else?")
@@ -2575,7 +2762,8 @@ class Engine:
 
     def reply(self, sentence: str, tid: str):
         emit("reply", id=tid, text=sentence)
-        self.speaker.say(sentence)
+        if not self.from_phone:  # the phone gets the whole reply at its end (finish)
+            self.speaker.say(sentence)
 
     def on_tool(self, name: str):
         emit("tool", name=name)
@@ -2587,6 +2775,9 @@ class Engine:
         lessons = self.memory.lessons_for(turn.prompt)
         if turn.mood in STYLE_HINTS:
             lessons = [*lessons, STYLE_HINTS[turn.mood]]
+        if turn.phone:
+            lessons = [*lessons, PHONE_HINT, *([PHONE_SCREEN_HINT] if WANTS_SCREEN.search(turn.prompt) else []),
+                       *([PHONE_VOICE_HINT] if turn.aloud else [])]
         order = fallback_order(self.brain, CFG["backups"])
         ok, used, prev = False, None, None
         for i, name in enumerate(order):
@@ -2618,13 +2809,15 @@ class Engine:
         if not ok:
             turn.say("Local only is on, and no local model or server on your network is ready. Check Settings."
                      if prev is None and CFG["local_only"] else "Sorry, I couldn't get an answer.", last=True)
-        rec = turn.record(used, "ok" if ok and not turn.attempts else "fallback" if ok else "failed")
-        emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
+        self.finish(turn, turn.record(used, "ok" if ok and not turn.attempts else "fallback" if ok else "failed"))
         self.speaker.wait_idle()
         if gen == self.turn:
             self.wake("Anything else?")
 
-    def interrupt(self):
+    def interrupt(self, from_phone: bool = False):
+        if self.from_phone and not from_phone:
+            self.phone.tell("Stopped at the PC.")
+        self.from_phone = from_phone
         self.turn += 1
         self.answer_confirm(False)  # a tool waiting for a yes or no gets a no
         if self.speaker:
@@ -3513,7 +3706,7 @@ def selftest(quick=False):
         brains = {"claude": StubBrain(avail[0], ""), "local": StubBrain(avail[1], "local"), "api": StubBrain(avail[2], "api")}
         fake = types.SimpleNamespace(brain="claude", brains=brains, turn=0, active=None, status=lambda *a: None,
                                      memory=types.SimpleNamespace(lessons_for=lambda p: []), reply=lambda *a: None,
-                                     on_tool=lambda n: None, speaker=types.SimpleNamespace(wait_idle=lambda: None),
+                                     on_tool=lambda n: None, finish=lambda *a: None, speaker=types.SimpleNamespace(wait_idle=lambda: None),
                                      wake=lambda *a: None, last_turn_id=None)
         turn = Turn(fake, "hello")
         turn.record = lambda brain, outcome: {"outcome": outcome, "flags": [], "brain": brain}
@@ -3563,7 +3756,7 @@ def selftest(quick=False):
     fake = types.SimpleNamespace(brain="claude", brains=brains, turn=0, active=None, status=lambda *a: None,
                                  memory=types.SimpleNamespace(lessons_for=lambda p: ["I like short answers"]),
                                  reply=lambda *a: None, on_tool=lambda n: None, wake=lambda *a: None, last_turn_id=None,
-                                 speaker=types.SimpleNamespace(wait_idle=lambda: None))
+                                 finish=lambda *a: None, speaker=types.SimpleNamespace(wait_idle=lambda: None))
     turn = Turn(fake, "delete the old logs")
     turn.mood, turn.record = "anxious", lambda brain, outcome: {"outcome": outcome, "flags": [], "brain": brain}
     Engine._ask(fake, turn, 0)
@@ -3735,7 +3928,7 @@ def selftest(quick=False):
                       "api": StubBrain(True, "api")}
             fake = types.SimpleNamespace(brain="claude", brains=brains, turn=0, active=None, status=lambda *a: None,
                                          memory=types.SimpleNamespace(lessons_for=lambda p: []), reply=lambda *a: None,
-                                         on_tool=lambda n: None, speaker=types.SimpleNamespace(wait_idle=lambda: None),
+                                         on_tool=lambda n: None, finish=lambda *a: None, speaker=types.SimpleNamespace(wait_idle=lambda: None),
                                          wake=lambda *a: None, last_turn_id=None)
             turn, logged = Turn(fake, "hello"), []
             turn.record = lambda brain, outcome: logged.append(brain) or {"outcome": outcome, "flags": [], "brain": brain}

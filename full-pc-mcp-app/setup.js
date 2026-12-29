@@ -6,7 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const opt = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
 const PLATFORM = window.jarvis.platform;
 const SYS_VOICE = { win32: 'Windows voice', darwin: 'macOS voice' }[PLATFORM] || 'System voice';
-const STEPS = ['Your computer', 'Performance', 'Brain', 'Voice & mic', 'Install'];
+const STEPS = ['Your computer', 'Performance', 'Brain', 'Voice & phone', 'Install'];
 const PRESET_TEXT = {
   light: `Speech recognition and voice run on the processor. ${SYS_VOICE}, small 1.5B local model. Works on any computer.`,
   balanced: 'Accurate speech recognition and the natural neural voice on the graphics card, 3B local model. Best for 6 to 8 GB cards.',
@@ -304,6 +304,14 @@ function signInCard() {
 }
 
 // ---------- pages ----------
+const keyBox = (name, label, placeholder) => `<label class="field">${label}
+  <span style="display:flex;gap:8px"><input type="password" id="key_${name}" style="flex:1" autocomplete="off"
+    placeholder="${hasKeys[name] && newKeys[name] !== '' ? 'A key is saved. Type to replace it.' : placeholder}">
+  ${hasKeys[name] && newKeys[name] !== '' ? `<button type="button" class="danger" data-forget="${name}">Remove</button>` : ''}</span></label>`;
+function bindKeys(names) {
+  for (const name of names) if ($(`key_${name}`)) $(`key_${name}`).oninput = e => { newKeys[name] = e.target.value.trim() || undefined; };
+  for (const b of document.querySelectorAll('[data-forget]')) b.onclick = () => { newKeys[b.dataset.forget] = ''; render(); };
+}
 const pages = [
   () => {
     const m = hw.python_missing;
@@ -348,10 +356,6 @@ const pages = [
         </div>
       </details>`,
   () => {
-    const keyBox = (name, label, placeholder) => `<label class="field">${label}
-      <span style="display:flex;gap:8px"><input type="password" id="key_${name}" style="flex:1" autocomplete="off"
-        placeholder="${hasKeys[name] && newKeys[name] !== '' ? 'A key is saved. Type to replace it.' : placeholder}">
-      ${hasKeys[name] && newKeys[name] !== '' ? `<button type="button" class="danger" data-forget="${name}">Remove</button>` : ''}</span></label>`;
     const remote = !isLocalHost(cfg.ollama_host);
     const testRow = kind => `<div style="display:flex;gap:10px;align-items:center;margin-top:10px">
       <button type="button" data-test="${kind}">Test</button><span class="small ${tests[kind]?.cls || 'muted'}" id="test_${kind}">${esc(tests[kind]?.text || '')}</span></div>`;
@@ -416,7 +420,7 @@ const pages = [
   },
   () => {
     const voices = cfg.tts_engine === 'xtts' ? hw.xtts_voices : hw.system_voices;
-    return `<h1>Voice and microphone</h1>
+    return `<h1>Voice and phone</h1>
       <p class="lead">Wake word: “<span id="wakeWord">${esc(cfg.name || 'Jarvis')}</span>”. Ctrl+Alt+V also talks or interrupts.</p>
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <label class="field">Assistant's name (say it to wake it)<input id="assistantName" maxlength="30" value="${esc(cfg.name || 'Jarvis')}" placeholder="Jarvis"></label>
@@ -428,7 +432,13 @@ const pages = [
         <p class="small muted" style="margin:-6px 0 0">Say “listen longer” to get a full minute, until it goes quiet again.</p>
         <label class="radio${cfg.read_mood !== false ? ' on' : ''}"><input type="checkbox" id="readMood"${cfg.read_mood !== false ? ' checked' : ''}>
           <span><b>Fit replies to how I sound</b><small>Jarvis learns your normal voice and notices when you sound rushed, tense or worried, then answers to suit. It stays on this computer; brains only get the reply style, never how you sound.</small></span></label>
-      </div>`;
+      </div>
+      <div class="card"><b>Phone (Telegram)</b> <span class="small muted">optional</span>
+        <p class="small muted" style="margin:4px 0 10px">Text or send voice notes to Jarvis from anywhere. In Telegram, message @BotFather, send /newbot, and put the key it gives you here. Jarvis then shows a code; send it to your new bot. Only your account is obeyed. Messages and screenshots pass through Telegram's servers.</p>
+        ${cfg.local_only ? '<p class="small muted" style="margin:0 0 10px">Off while Local only is on: Telegram is on the internet.</p>' : ''}
+        ${keyBox('telegram', 'Bot key from @BotFather', 'Blank: no phone')}
+        <p class="small err" id="phoneKeyMsg" role="status" style="margin:8px 0 0"></p>
+        <p class="small muted" style="margin:8px 0 0">Remove the key to disconnect your phone.</p></div>`;
   },
   () => {
     if (!seq || !seq.started) seq = { tasks: planTasks(), running: false, started: false };
@@ -496,8 +506,7 @@ const binders = [
       render();
     };
     for (const r of document.querySelectorAll('input[name=auth]')) r.onchange = () => { cfg.claude_auth = r.value; render(); };
-    for (const name of ['anthropic', 'api', 'search']) if ($(`key_${name}`)) $(`key_${name}`).oninput = e => { newKeys[name] = e.target.value.trim() || undefined; };
-    for (const b of document.querySelectorAll('[data-forget]')) b.onclick = () => { newKeys[b.dataset.forget] = ''; render(); };
+    bindKeys(['anthropic', 'api', 'search']);
     if ($('claudeModel')) $('claudeModel').onchange = e => { cfg.claude_model = e.target.value; };
     if ($('olWhere')) $('olWhere').onchange = e => { cfg.ollama_host = e.target.value === 'pc' ? 'http://localhost:11434' : ''; delete tests.local; render(); if ($('olHost') && !$('olHost').disabled) $('olHost').focus(); };
     if ($('olHost')) $('olHost').onchange = e => { cfg.ollama_host = e.target.value.trim(); delete tests.local; if (cfg.local_only) render(); };
@@ -554,6 +563,13 @@ const binders = [
     }
   },
   () => {
+    bindKeys(['telegram']);
+    const checkKey = () => { // same rule as setSecret in main.js; spaces are taken out there
+      const k = (newKeys.telegram || '').replace(/[\s\u200b]/g, '');
+      $('phoneKeyMsg').textContent = !k || /^\d+:[\w-]{30,}$/.test(k) ? '' : 'This is not a bot key. It looks like 1234567890:AAE… and is about 46 characters long.';
+    };
+    $('key_telegram').addEventListener('input', checkKey);
+    checkKey();
     if ($('mic')) $('mic').onchange = e => { cfg.mic = e.target.value; };
     if ($('voice')) $('voice').onchange = e => { cfg.voice = e.target.value; };
     $('assistantName').oninput = e => {  // letters, digits, spaces, ' and - only: the engine turns it into the wake word

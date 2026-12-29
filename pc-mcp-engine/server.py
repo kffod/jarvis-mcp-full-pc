@@ -161,7 +161,7 @@ def _voice_confirm(action: str) -> bool:
     return ok
 
 
-def _ask_engine(action: str, timeout: float = 90) -> bool:
+def _ask_engine(action: str, timeout: float = 180) -> bool:
     """Hand the question to the Jarvis engine through two small files: <id>.ask from here, <id>.answer back."""
     folder, rid = Path(CONFIRM_DIR), uuid.uuid4().hex
     tmp, ask, answer = folder / f"{rid}.tmp", folder / f"{rid}.ask", folder / f"{rid}.answer"

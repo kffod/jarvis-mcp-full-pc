@@ -255,8 +255,9 @@ class Panel(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.now = server.time.time()
-        for target, name, value in ((server, "PANEL_FILE", Path(d.name) / "p.json"), (server.time, "sleep", lambda s: None),
-                                    (server.time, "time", lambda: self.now), (server, "_monitors", lambda: [(0, 0), (-1920, 0), (1920, 0)])):
+        # the server's own copy: threads left from other tests would spin at full speed without a real sleep
+        clock = types.SimpleNamespace(**{**vars(server.time), "sleep": lambda s: None, "time": lambda: self.now})
+        for target, name, value in ((server, "PANEL_FILE", Path(d.name) / "p.json"), (server, "time", clock), (server, "_monitors", lambda: [(0, 0), (-1920, 0), (1920, 0)])):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)

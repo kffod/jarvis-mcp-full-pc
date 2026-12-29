@@ -36,6 +36,11 @@ test('the engine files packed into the installers exist', () => {
   }
 });
 
+test('every engine module is packed into the installers', () => {
+  const packed = pkg.build.extraResources.map(r => path.basename(r.from));
+  for (const f of fs.readdirSync(path.join(ROOT, 'pc-mcp-engine')).filter(f => f.endsWith('.py'))) assert.ok(packed.includes(f), f);
+});
+
 test('tests and build tooling stay out of the installed app', () => {
   for (const pattern of ['!build${/*}', '!scripts${/*}', '!test${/*}']) assert.ok(pkg.build.files.includes(pattern), pattern);
 });
@@ -60,7 +65,7 @@ test('every app script parses', () => {
 // The files electron-builder makes, for a version, as named in package.json.
 function artifacts(ver) {
   const b = pkg.build, fill = (t, arch, ext) => t.replace('${version}', ver).replace('${arch}', arch).replace('${ext}', ext);
-  return [fill(b.nsis.artifactName, 'x64', 'exe'), fill(b.dmg.artifactName, 'arm64', 'dmg'),
+  return [fill(b.nsis.artifactName, 'x64', 'exe'), // no .dmg: Mac builds are on hold
     fill(b.appImage.artifactName, 'x86_64', 'AppImage'), fill(b.appImage.artifactName, 'arm64', 'AppImage'),
     fill(b.deb.artifactName, 'amd64', 'deb'), fill(b.deb.artifactName, 'arm64', 'deb')];
 }

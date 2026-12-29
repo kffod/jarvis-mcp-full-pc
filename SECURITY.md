@@ -12,6 +12,7 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 
 - Ways to get destructive actions past the spoken confirmation (`_RISKY`, `_voice_confirm` in `pc-mcp-engine/server.py`)
 - Prompt injection that makes Jarvis act on instructions hidden in files, web pages or clipboard content
+- Getting the Telegram bot to obey an account that didn't send the pairing code
 - API keys leaking from encrypted storage, logs, config files or process arguments
 - The Electron app: escaping the preload bridge, loading remote content, IPC abuse
 - The installers and install scripts (`install.ps1`, `install.sh`, the setup wizard's downloads): anything that could make them run or install something other than what they say
@@ -24,6 +25,7 @@ You can expect a first reply within 7 days. Fixes are released as soon as they a
 - `shortcut` asks before sending an email. Its other shortcuts, "close window" and "cut" included, are pressed without asking.
 - `click_on` asks before clicking a button whose name sounds destructive or costs money (Delete, Uninstall, Buy, Pay and similar), by keyword. Other names, "Send" included, are clicked without asking.
 - On Windows, models on your own network are told the active window's title, the text selected in it and other open windows' titles. Claude and cloud models get this only when you turn it on in Settings. Password fields, and windows whose titles look like password managers or private browsing, are left out; other sensitive titles or selections are not recognised.
+- With a Telegram bot set up, whoever can use your Telegram account (or an unlocked phone) can control the computer. Lock the phone and turn on Telegram's two-step verification. Whoever has the bot's key can read new messages to it and write as the bot. Messages and screenshots pass through Telegram's servers, not end-to-end encrypted.
 - Whoever can speak to your microphone can talk to Jarvis. Mute it (tray or title bar) when you don't want that.
 - The brain that answers sees your prompt, the lessons that apply to it and tool results. If your chosen brain fails, Jarvis asks the next brain that is set up, which may be a cloud service. For anything that must stay on your PC, set up only the local model.
 
