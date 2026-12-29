@@ -491,6 +491,25 @@ class BrainHelpers(unittest.TestCase):
         self.assertEqual(engine.trim_history(history, keep=4), history[3:])
         self.assertEqual(engine.trim_history(history, keep=10), history)
 
+    def test_a_long_conversation_is_cut_to_fit(self):
+        turn = lambda n: [{"role": "user", "content": f"q{n}"}, {"role": "tool", "content": "x" * 1000}, {"role": "tool", "content": "y" * 1000}]
+        history = [*turn(1), *turn(2)]
+        self.assertEqual(engine.trim_history(history, chars=2100), history[3:])  # the older turn goes first
+        cut = engine.trim_history(history, chars=1500)
+        self.assertEqual([m["content"][:2] for m in cut], ["q2", "xx", "yy"])
+        self.assertLess(sum(len(m["content"]) for m in cut), 1500)
+
+    def test_every_context_has_room_for_an_answer(self):
+        """Ollama refuses a request that is longer than the context."""
+        for ctx in (2048, 4096, 8192, 16384, 32768):
+            with mock.patch.dict(engine.CFG, local_ctx=ctx):
+                brain = engine.LocalBrain()
+                brain.looked = engine.CFG["local_model"]
+                brain.choose_tools("make a pdf report about my files, then send it to my phone and remind me")
+                used = (len(engine.LOCAL_PROMPT) + len(json.dumps(brain.tools)) + brain.memory) / 3.6
+                self.assertLess(used, brain.options["num_ctx"] - 300, ctx)
+                self.assertGreaterEqual(brain.room, 2000)
+
     def test_ollama_options(self):
         self.assertEqual(engine.ollama_options({"local_gpu_layers": None, "local_ctx": 8192}),
                          {"num_ctx": 8192, "temperature": 0.3})
@@ -527,7 +546,7 @@ class EveryBrainCanDoEverything(unittest.TestCase):
             self.assertIn(tool, self.names(specs), text)
             self.assertLessEqual(len(json.dumps(specs)), room + 100, text)
         self.assertEqual(self.names(engine.tools_for("hello", 2048)), set(engine.CORE_TOOLS))
-        self.assertEqual(self.names(engine.tools_for("hello", 8192)), set(engine.LOCAL_TOOLS))
+        self.assertEqual(self.names(engine.tools_for("hello", engine.FULL_TOOLS_CTX)), set(engine.LOCAL_TOOLS))
         self.assertNotIn("screenshot", self.names(engine.tools_for("what is on my screen", 4096)))
         self.assertIn("screenshot", self.names(engine.tools_for("what is on my screen", 4096, sees=True)))
 

@@ -281,7 +281,7 @@ class QuickButtons(Case):
 
     def test_every_button_is_understood_without_a_brain(self):
         names = [b for row in phone.BUTTONS for b in row]
-        for name, rule in zip(names, (engine.SCREEN, engine.DOWNLOADS, engine.PC_STATUS, engine.LOCK, engine.STOP_ONLY), strict=True):
+        for name, rule in zip(names, (engine.SCREEN, engine.DOWNLOADS, engine.PC_STATUS, engine.LOCK, engine.SUMMARY, engine.STOP_ONLY), strict=True):
             self.assertTrue(rule.match(name), name)
         for text in ("open my downloads folder", "delete my downloads", "tell me when my downloads are done", "download the report", "clean my downloads"):
             self.assertFalse(engine.DOWNLOADS.match(text), text)
@@ -531,6 +531,31 @@ class ThroughTheEngine(Case):
         self.assertTrue(until(lambda: "Deleted, sir." in self.tg.texts()))
         self.assertIn("Yes", self.tg.sent("editMessageText")[0]["text"])
         self.assertEqual(self.said, [])
+
+    def test_yes_to_all_covers_only_this_kind_in_this_request(self):
+        got = []
+
+        def ask(text, turn, lessons):
+            got.append([self.eng.confirm(a) for a in ("delete a.txt", "delete b.txt", "run this command: rm c", "delete d.txt")])
+            turn.say("Done.", last=True)
+            return True
+        self.brain.ask = ask
+        questions = lambda: [c for c in self.tg.sent() if c["text"].startswith("Should I")]
+        self.tg.add(text="delete my old files")
+        self.assertTrue(until(questions))
+        rows = questions()[0]["reply_markup"]["inline_keyboard"]
+        self.assertEqual(rows[1][0]["text"], "Yes to all in this request")
+        self.tg.press(rows[1][0]["callback_data"])
+        self.assertTrue(until(lambda: len(questions()) == 2))
+        self.assertIn("rm c", questions()[1]["text"])  # another kind is still asked about
+        self.assertEqual(len(questions()[1]["reply_markup"]["inline_keyboard"]), 1)  # and can't be answered for all
+        self.tg.add(text="no")
+        self.assertTrue(until(lambda: got))
+        self.assertEqual(got, [[True, True, False, True]])
+        self.assertTrue(until(lambda: not self.eng.busy))
+        self.tg.add(text="and the rest")  # the next request asks again
+        self.assertTrue(until(lambda: len(questions()) == 3))
+        self.eng.interrupt()
 
     def test_no_button_typed_no_and_silence(self):
         self.tg.add(text="something risky")

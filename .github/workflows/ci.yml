@@ -37,7 +37,7 @@ jobs:
           python -m pip install "mcp>=2.3,<3" psutil pillow numpy soundfile requests $extra
 
       - name: Compile
-        run: python -m py_compile pc-mcp-engine/server.py pc-mcp-engine/jarvis_engine.py pc-mcp-engine/phone.py
+        run: python -m py_compile pc-mcp-engine/server.py pc-mcp-engine/jarvis_engine.py pc-mcp-engine/phone.py pc-mcp-engine/pdf.py pc-mcp-engine/office.py pc-mcp-engine/agenda.py
 
       - name: Self-test (quick)
         run: python pc-mcp-engine/jarvis_engine.py --selftest --quick --data "$RUNNER_TEMP/jarvis"

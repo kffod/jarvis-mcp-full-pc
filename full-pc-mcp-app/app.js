@@ -115,7 +115,7 @@ function rateBar(id) {
 
 // ---------- yes/no questions from risky tools ----------
 const questions = {};          // id -> card, while open
-function addQuestion(id, action) {
+function addQuestion(id, action, several) {
   const card = el('div', 'msg confirm');
   card.setAttribute('role', 'alertdialog');
   card.setAttribute('aria-label', 'Jarvis asks for confirmation');
@@ -125,7 +125,15 @@ function addQuestion(id, action) {
   yes.type = no.type = 'button';
   yes.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: true });
   no.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: false });
-  row.append(yes, no, el('span', 'small dim', 'or say yes / no'));
+  row.append(yes, no);
+  if (several) {               // the same kind of step again in this request
+    const all = el('button', null, 'Yes to all');
+    all.type = 'button';
+    all.title = 'Also the same kind of step again in this request';
+    all.onclick = () => window.jarvis.send({ cmd: 'confirm', id, value: 'all' });
+    row.append(all);
+  }
+  row.append(el('span', 'small dim', several ? 'or say yes / no / yes to all' : 'or say yes / no'));
   card.append(row);
   current = null;              // the rest of the reply continues below the question
   questions[id] = card;
@@ -236,7 +244,7 @@ window.jarvis.on(ev => {
     case 'reply': addReply(ev.id, ev.text); break;
     case 'tool': addTool(ev.name); break;
     case 'reply_end': endReply(ev.id, ev.outcome, ev.flags); break;
-    case 'confirm': addQuestion(ev.id, ev.action); break;
+    case 'confirm': addQuestion(ev.id, ev.action, ev.all); break;
     case 'confirm_end': endQuestion(ev.id, ev.value); break;
     case 'learning': renderLearning(ev); break;
     case 'exported':

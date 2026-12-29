@@ -350,7 +350,7 @@ const pages = [
           <label class="field">Neural voice runs on<select data-k="tts_device">${opt('cuda', 'Graphics card', cfg.tts_device === 'cuda')}${opt('cpu', 'Processor (very slow)', cfg.tts_device === 'cpu')}</select></label>
           <label class="field">Local model (Ollama name)<input data-k="local_model" list="models" value="${esc(cfg.local_model)}">
             <datalist id="models">${[...LOCAL_MODELS, 'llama3.2:3b', 'llama3.3:70b'].map(m => `<option value="${m}">`).join('')}</datalist></label>
-          <label class="field">Local model memory (context)<select data-k="local_ctx" data-num>${[[2048, '2K tokens (least memory)'], [4096, '4K tokens'], [8192, '8K tokens'], [16384, '16K tokens (big GPU / DGX Spark)'], [32768, '32K tokens (big GPU / DGX Spark)']].map(([v, l]) => opt(v, l, cfg.local_ctx === v)).join('')}</select></label>
+          <label class="field">Local model memory (context)<select data-k="local_ctx" data-num>${[[4096, '4K tokens (least memory)'], [8192, '8K tokens'], [16384, '16K tokens (big GPU / DGX Spark)'], [32768, '32K tokens (big GPU / DGX Spark)']].map(([v, l]) => opt(v, l, cfg.local_ctx === v)).join('')}</select></label>
           <label class="field">Local model on the graphics card<select data-k="local_gpu_layers" data-num>${opt('', 'Automatic (as much as fits)', cfg.local_gpu_layers == null)}${opt(0, 'No, processor only (frees video memory)', cfg.local_gpu_layers === 0)}${opt(999, 'All of it (fastest, most memory)', cfg.local_gpu_layers === 999)}</select></label>
           <label class="field">Keep local model loaded for<select data-k="local_keep_alive_min" data-num>${[[1, '1 minute (frees memory soon)'], [5, '5 minutes'], [30, '30 minutes'], [60, '1 hour (fastest replies)']].map(([v, l]) => opt(v, l, cfg.local_keep_alive_min === v)).join('')}</select></label>
         </div>
@@ -438,7 +438,14 @@ const pages = [
         ${cfg.local_only ? '<p class="small muted" style="margin:0 0 10px">Off while Local only is on: Telegram is on the internet.</p>' : ''}
         ${keyBox('telegram', 'Bot key from @BotFather', 'Blank: no phone')}
         <p class="small err" id="phoneKeyMsg" role="status" style="margin:8px 0 0"></p>
-        <p class="small muted" style="margin:8px 0 0">Remove the key to disconnect your phone.</p></div>`;
+        <p class="small muted" style="margin:8px 0 0">Remove the key to disconnect your phone.</p></div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px"><div><b>Calendar and email</b> <span class="small muted">optional</span></div>
+        <p class="small muted" style="margin:0">For “what's on tomorrow?”, “any new email?” and your daily summary. Kept encrypted on this computer. What Jarvis reads is given to the model that answers you${cfg.local_only ? '' : ', so to Claude or your API if you use those'}. For a work account, check your company's rules first.</p>
+        ${keyBox('calendar', 'Calendar: secret address in iCal format', 'https://…  Blank: no calendar')}
+        <p class="small muted" style="margin:-4px 0 0">Google Calendar on the web: Settings, your calendar, Integrate calendar. Jarvis can read it, not change it.</p>
+        <label class="field">Email address<input id="mailAddress" type="email" autocomplete="off" maxlength="120" value="${esc(cfg.mail_address || '')}" placeholder="Blank: no email"></label>
+        ${keyBox('mail', 'App password (not your normal password)', 'Blank: no email')}
+        <p class="small muted" style="margin:-4px 0 0">Gmail: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords. Jarvis asks before it sends anything.</p></div>`;
   },
   () => {
     if (!seq || !seq.started) seq = { tasks: planTasks(), running: false, started: false };
@@ -563,7 +570,8 @@ const binders = [
     }
   },
   () => {
-    bindKeys(['telegram']);
+    bindKeys(['telegram', 'calendar', 'mail']);
+    $('mailAddress').onchange = e => { cfg.mail_address = e.target.value.trim(); };
     const checkKey = () => { // same rule as setSecret in main.js; spaces are taken out there
       const k = (newKeys.telegram || '').replace(/[\s\u200b]/g, '');
       $('phoneKeyMsg').textContent = !k || /^\d+:[\w-]{30,}$/.test(k) ? '' : 'This is not a bot key. It looks like 1234567890:AAE… and is about 46 characters long.';

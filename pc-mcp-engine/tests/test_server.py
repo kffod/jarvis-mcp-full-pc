@@ -15,7 +15,7 @@ class Names(unittest.TestCase):
     def test_nothing_is_defined_twice(self):
         """In files this long a second function of the same name silently replaces the first."""
         import ast
-        for file in ("server.py", "jarvis_engine.py", "phone.py"):
+        for file in ("server.py", "jarvis_engine.py", "phone.py", "pdf.py", "office.py", "agenda.py"):
             tree = ast.parse((Path(server.__file__).parent / file).read_text(encoding="utf-8"))
             names = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
             names += [t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
@@ -108,6 +108,100 @@ class AlertsAndPower(unittest.TestCase):
             self.assertTrue(server._PRIVATE_FILE.search(name), name)
         for name in ("C:/u/holiday.jpg", "D:/work/report.pdf", "keyboard.txt"):
             self.assertFalse(server._PRIVATE_FILE.search(name), name)
+
+
+class MakePdf(unittest.TestCase):
+    def setUp(self):
+        self.dir, self.pages = Path(tempfile.mkdtemp(dir=TMP)), []
+
+        def printed(page, target):  # not a real browser
+            self.pages.append(page)
+            target.write_bytes(b"%PDF-1.4 /Type /Pages /Type /Page /Type /Page")
+        for name, value in (("_print_pdf", printed), ("downloads_folder", lambda: self.dir)):
+            p = mock.patch.object(server, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_nothing_in_the_text_becomes_code_or_loads_anything(self):
+        page = server.pdf.page("<script>x</script>", "<img src=http://a/b.png onerror=x>\n\n[go](javascript:alert(1)) ![x](http://a/b.png)\n\n"
+                               "![p](http://a/b.png)\n\n`</style><script>`\n\n[a](https://x.com/\"onclick=1)", "</style>", "red;}</style>")
+        self.assertNotIn("<script", page)
+        self.assertNotIn("<img", page)
+        self.assertNotIn("javascript:", page)
+        self.assertEqual(page.count("</style>"), 1)
+        self.assertNotIn('"onclick', page)
+        self.assertIn("default-src 'none'", page)
+
+    def test_layout(self):
+        made = server.pdf.body("# Top\n## Part\nSome **bold**, *slanted*, 2 * 3 * 4, snake_case_name and `a*b*c`.\n\n"
+                               "1. one\n2. two\n   - inner\n     more\n3. three\n\n- [x] done\n- [ ] open\n\n"
+                               "| Name | Cost |\n|---|---|\n| Tea | 1,200 |\n| Total | $5.50 |\n\nKind regards,\nThe team\n\n---\n> note\n> **two**\n\n```\n<b>\n```")
+        for part in ("<h2>Top</h2><h2>Part</h2>", "<strong>bold</strong>, <em>slanted</em>, 2 * 3 * 4, snake_case_name and <code>a*b*c</code>.",
+                     "<ol><li>one</li><li>two<ul><li>inner more</li></ul></li><li>three</li></ol>", '<li class="task done"><i></i>done</li>',
+                     "<th class=r>Cost</th>", "<td class=r>1,200</td>", "<tr class=total>", "<p>Kind regards,<br>The team</p>", "<hr>",
+                     "<blockquote><p>note<br><strong>two</strong></p></blockquote>", "<pre><code>&lt;b&gt;</code></pre>"):
+            self.assertIn(part, made)
+        self.assertEqual(server.pdf.body("1. a\n- b\n2. c"), '<ol><li>a</li></ol><ul><li>b</li></ul><ol start="2"><li>c</li></ol>')
+        self.assertIn("हिन्दी रिपोर्ट", server.pdf.page("हिन्दी रिपोर्ट", "x").split("</style>")[0])
+
+    def test_where_it_is_saved(self):
+        self.assertIn("2 pages", server.make_pdf("Plan: A/B", "Text."))
+        self.assertTrue((self.dir / "Plan AB.pdf").exists())
+        self.assertIn("Plan AB (2).pdf", server.make_pdf("Plan: A/B", "Text."))  # never over another file
+        self.assertIn("own.pdf", server.make_pdf("Plan", "Text.", str(self.dir / "own.pdf")))
+        notes = self.dir / "notes.md"
+        notes.write_text("# My notes\n\nHello there", encoding="utf-8")
+        self.assertIn("notes.pdf", server.make_pdf("notes", str(notes)))
+        self.assertIn("Hello there", self.pages[-1])
+        server.make_pdf("", "# Trip\\n\\n- pack")  # as a small model writes it
+        self.assertIn("<h1>Trip</h1>", self.pages[-1])
+        self.assertIn("<li>pack</li>", self.pages[-1])
+        self.assertTrue(server.make_pdf("Empty", " ").startswith("Error"))
+        with mock.patch.object(server, "_print_pdf", mock.Mock(side_effect=OSError("no browser"))):
+            self.assertTrue(server.make_pdf("x", "y").startswith("Error: the PDF was not made: no browser"))
+
+
+class DeleteSeveral(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.files = [self.dir / f"it's {n}.txt" for n in range(7)]
+        for f in self.files:
+            f.write_text("x")
+        self.asked, self.answer = [], True
+        for name, value in (("confirm_hook", lambda action: self.asked.append(action) or self.answer), ("_recycle", self.gone), ("_trash", self.gone)):
+            p = mock.patch.object(server, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def gone(self, paths):  # not the real Recycle Bin
+        for p in paths if isinstance(paths, list) else [paths]:
+            p.unlink()
+        return "" if isinstance(paths, list) else f"Moved to Trash: {paths}"
+
+    def test_one_question_for_all(self):
+        self.answer = False
+        self.assertTrue(server.delete_path("\n".join(map(str, self.files))).startswith("NOT DONE"))
+        self.assertTrue(all(f.exists() for f in self.files))
+        self.answer = True
+        self.assertIn("all 7 items", server.delete_path("\n".join(map(str, self.files)) + "\n\n"))
+        self.assertEqual(len(self.asked), 2)
+        self.assertIn(f"delete 7 items in {self.dir.name}: it's 0.txt", self.asked[1])
+        self.assertIn("and 2 more", self.asked[1])
+        self.assertFalse(any(f.exists() for f in self.files))
+
+    def test_missing_ones_are_named(self):
+        r = server.delete_path(f"{self.files[0]}\n{self.files[1]}\n{self.dir / 'none.txt'}")
+        self.assertTrue(r.startswith("Not found"))
+        self.assertIn("2 of 3 were deleted", r)
+        self.assertTrue(server.delete_path(" ").startswith("Error"))
+
+    def test_what_yes_to_all_can_cover(self):
+        for action in ("delete a.txt", "close Notepad", "overwrite b.txt", "update Firefox with winget"):
+            self.assertTrue(server.batch_kind(action), action)
+        for action in ("run this command: del x", "close myself, not the PC", "look through your camera", "send the email x", "click Buy in Shop"):
+            self.assertFalse(server.batch_kind(action), action)
+        for text, want in (("yes to all", "all"), ("Yes, all of them", "all"), ("yes", True), ("no to all", False), ("all", None)):
+            self.assertEqual(server.yes_no_all(text), want, text)
 
 
 class YesNo(unittest.TestCase):

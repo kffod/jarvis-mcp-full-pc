@@ -3,6 +3,7 @@
 The PC asks Telegram for messages (long polling), so nothing on this computer is reachable from the internet. Only one
 Telegram account is obeyed: the one that sent the pairing code shown in the app. Everyone else gets no answer."""
 import email.utils
+import collections
 import hmac
 import io
 import json
@@ -26,14 +27,14 @@ SR = 16000
 MAX_FILE = 20 * 1024 * 1024  # what a bot may download
 FILES = ("document", "video", "audio", "animation", "video_note")  # and photo, which comes in several sizes
 FILE_NOTE = "\n(The file they sent with this is saved at: "
-BUTTONS = [["📸 Screenshot", "⬇️ Downloads"], ["💻 PC status", "🔒 Lock PC"], ["⏹ Stop"]]  # always under the chat; a tap sends the words
-BUTTONS_VERSION = 1  # raise it when BUTTONS changes: connected phones then get the new ones once
+BUTTONS = [["📸 Screenshot", "⬇️ Downloads"], ["💻 PC status", "🔒 Lock PC"], ["☀️ My day", "⏹ Stop"]]  # always under the chat; a tap sends the words
+BUTTONS_VERSION = 2  # raise it when BUTTONS changes: connected phones then get the new ones once
 KEPT = 200  # how many answers can still be rated by reacting to them
 GOOD = set("👍❤🔥👏🎉💯🏆😍🥰🤩👌🙏⚡😎🤝🫡")
 BAD = set("👎💩🤮😡🤬😢😭💔🖕🤨😐🥴🥱")
 HELP = ("Tell me what you want done on your PC, by text or voice note.\n\nTry:\n• Is my download finished?\n• Send a screenshot\n"
-        "• Tell me when my downloads finish\n• Send me the report from my desktop\n• Lock the PC\n• Stop\n\n"
-        "Send me a file and I save it on the PC.\nI ask with Yes / No buttons before anything risky.\n👍 or 👎 an answer to teach me.")
+        "• Tell me when my downloads finish\n• Every day at 8, send me my daily summary\n• Make a PDF about healthy breakfasts and send it to me\n• Stop\n\n"
+        "Send me a photo or file with a question, or just to save it on the PC.\nI ask with Yes / No buttons before anything risky.\n👍 or 👎 an answer to teach me.")
 
 log = logging.getLogger("jarvis")
 logging.getLogger("urllib3").setLevel(logging.WARNING)  # its debug lines have the address, and the address has the key
@@ -105,7 +106,7 @@ def save_file(folder: Path, name: str, data: bytes) -> Path:
 
 class Phone(threading.Thread):
     """on_feedback(turn, rating or correction) -> False if that turn is unknown.
-    on_text(text, spoken): a request, written or from a voice note. on_answer(yes, question id) -> False if that question is over. note(text): shown in the app."""
+    on_text(text, spoken): a request, written or from a voice note. on_answer(True / False / "all", question id) -> False if that question is over. note(text): shown in the app."""
 
     def __init__(self, key: str, file, on_text, on_answer, transcribe, note, on_feedback=None, inbox=None, on_go_ahead=None):
         super().__init__(daemon=True)
@@ -114,6 +115,7 @@ class Phone(threading.Thread):
         self.on_feedback, self.saving = on_feedback, threading.Lock()
         self.on_go_ahead = on_go_ahead  # (turn, yes) -> False if that question is over
         self.inbox = inbox  # the folder for files from the phone
+        self.recent = collections.deque(maxlen=10)  # (when, path) of those files: the next message may be about them
         self.bot = self.key.partition(":")[0]  # the bot's public number
         try:
             saved = json.loads(file.read_text(encoding="utf-8"))
@@ -221,9 +223,11 @@ class Phone(threading.Thread):
         """Show "typing". In the background: on a slow connection the request must not wait for it."""
         threading.Thread(target=self._send, args=("sendChatAction", 1), kwargs={"action": "typing"}, daemon=True).start()
 
-    def ask(self, text: str, qid: str):
-        """A question with Yes / No buttons; the message's number, or None if it couldn't be sent."""
+    def ask(self, text: str, qid: str, several: bool = False):
+        """A question with Yes / No buttons (several: and one for the same kind of step again in this request); the message's number, or None if it couldn't be sent."""
         buttons = [[{"text": "Yes", "callback_data": f"yes:{qid}"}, {"text": "No", "callback_data": f"no:{qid}"}]]
+        if several:
+            buttons.append([{"text": "Yes to all in this request", "callback_data": f"all:{qid}"}])
         sent = self._send("sendMessage", text=text[:MAX_TEXT], reply_markup={"inline_keyboard": buttons})
         return sent and sent["message_id"]
 
@@ -306,7 +310,7 @@ class Phone(threading.Thread):
             elif value in ("go", "leave"):
                 said = "Okay." if self.on_go_ahead and self.on_go_ahead(qid, value == "go") else "That question is over. Write what you want."
             else:
-                said = "" if self.on_answer(value == "yes", qid) else "That question is over."
+                said = "" if self.on_answer("all" if value == "all" else value == "yes", qid) else "That question is over."
             self._call("answerCallbackQuery", callback_query_id=pressed["id"], text=said)
             return
         if message.get("photo") or any(message.get(k) for k in FILES):
@@ -348,6 +352,8 @@ class Phone(threading.Thread):
             log.warning("phone: file not saved: %s", type(e).__name__ if isinstance(e, OSError) else e)
             return self.send("I couldn't save that file. Try sending it again.")
         log.info("phone: a file was saved (%d KB)", len(data) // 1024)
+        if not message.get("forward_origin"):
+            self.recent.append((time.time(), saved))
         caption = message.get("caption", "").strip()
         left = caption and (late or message.get("forward_origin"))
         self.send(f"Saved on your PC: {saved}" + ("\nI didn't act on the text with it, because it is " + (

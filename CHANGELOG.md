@@ -2,6 +2,30 @@
 
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+## [1.8.0] - 2026-12-29
+
+Your day at a glance, your own commands, documents and photos.
+
+### Added
+- **Daily summary**: "my day" (or the new button on your phone) gives the weather, your calendar, reminders, unread email, new downloads and the PC's health. "Every day at 8, send me my daily summary" sends it by itself.
+- **Routines**: "when I say work mode, open VS Code and set the volume to 20%" makes a command of your own. Any request can also run at a set time: "every weekday at 7 pm, check my downloads". Jarvis reads a routine back and asks before saving it.
+- **Photos and pictures**: send a photo with a question from your phone, or ask about a picture on the PC. Models that can't see pictures get the words in it, read by Windows itself (tesseract on Linux).
+- **Questions about your files**: Jarvis reads PDF, Word, Excel and PowerPoint files, and finds the right part of a long one.
+- **Word, Excel and PowerPoint files**: designed like the PDFs, with real numbers and totals in Excel. No Office needed to make them.
+- **Calendar and email** (optional, Settings > Voice & phone): "what's on tomorrow?", "any new email?", drafts, and sending after your yes. Works with a calendar's private iCal address and an app password; both are stored encrypted, and what they hold is kept out of the log and the training data.
+- **Weather**: "will it rain in Pune tomorrow?" No key needed (data by Open-Meteo.com).
+- **Beautiful PDFs**: "make a PDF about ..." gives a properly laid out document with a title, headings, tables, lists, pictures and page numbers, whichever model writes it. Also turns a Markdown or text file into a PDF. Needs Chrome, Edge or Chromium.
+- **One yes for many files**: deleting several files asks one question that says how many and which. **Yes to all** (button, or said) covers the same kind of step for the rest of that request. Shell commands, emails and purchases are still asked about each time.
+
+### Changed
+- The app now runs on Electron 45 (was 39), which fixes 12 published security problems.
+- Local models with less than a 16K context get the tools a request asks for, so more of the context is left for the conversation. The smallest context is now 4K.
+
+### Fixed
+- The Light setup could not answer at all with the newest Ollama, which refuses requests longer than the context instead of cutting them.
+
 ## [1.7.0] - 2026-12-29
 
 Alerts, files to and from your phone, quick buttons in the chat, and everything with local models too.
@@ -216,6 +240,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.8.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.8.0
 [1.7.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.7.0
 [1.6.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.6.0
 [1.5.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.5.0
