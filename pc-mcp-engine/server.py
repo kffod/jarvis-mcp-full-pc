@@ -1318,6 +1318,17 @@ def _unix_windows() -> list:
     return mac_ax.windows() if IS_MAC else _x11_windows()
 
 
+def window_named(name: str) -> bool:
+    """macOS: whether window(title=name) would act on a window with those whole words in its title or app name."""
+    if name.strip().lower() in ("all", "every", "everything", "other", "another", "this", "that", "it"):
+        return False
+    try:
+        row = _pick_window(_unix_windows(), name)
+    except _Unavailable:
+        return False
+    return bool(row and re.search(rf"(?<!\w){re.escape(name.strip())}(?!\w)", f"{row['title']}\n{row['app']}", re.I))
+
+
 def _not_found(title: str) -> str:
     if WAYLAND:
         return (f"Not found: no X11 (Xwayland) window matches '{title}'. On Wayland only X11 apps can be controlled; "

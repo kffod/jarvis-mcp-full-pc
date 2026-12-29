@@ -669,6 +669,14 @@ LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (
 CHECK_UP = re.compile(r"^\W*(?:(?:hey|okay|please)\W+)?(?:why(?:'s| is| does| can't| can ?not| won't)\W+(?:(?:my|this|the)\W+(?:mac|macbook|computer|laptop|fan|battery)\W+"
                       r"(?:(?:so|very|getting|running|being)\W+)*(?:slow|hot|warm|loud|noisy|lagging|drain(?:ing)?(?: so fast)?|sleep|go to sleep)|you\W+(?:hear me|see (?:my|the) screen))"
                       r"|(?:check|check ?up on|do a check ?-?up (?:of|on)|what'?s wrong with)\W+(?:my|this|the)\W+(?:mac|macbook|computer)|check your permissions)\W*$", re.I)
+# "hide this window", "tuck away the Notes window", "put Terminal down to the Dock": macOS only (hide_command)
+_TO_DOCK = r"(?:down )?(?:in)?to the (?:dock|task ?bar)"
+_FOR_NOW = rf"(?:\W+(?:for (?:now|later|a (?:bit|while|minute|moment|second))|out of (?:the|my) way|{_TO_DOCK}|please|now))*\W*$"
+_HIDE = (r"^\W*(?:(?:hey|okay|please|can you|could you|just)\W+)*"
+         rf"(?:hide|minimi[sz]e|tuck|stow|put(?=.*\b(?:away|out of (?:the|my) way|{_TO_DOCK})\b))\W+(?:away\W+)?")
+HIDE_THIS = re.compile(_HIDE + r"(?:(?:(?:this|the|my|current|active)\W+)+window|(?<!hide )(?:this|it))(?:\W+away)?" + _FOR_NOW, re.I)
+HIDE_NAMED = re.compile(_HIDE + r"(?:(?:the|my)\W+)?(?P<name>\w.{0,39}?)(?P<window>\W+window)?(?:\W+away)?" + _FOR_NOW, re.I)
+_HIDES = re.compile(rf"\b(?:minimi[sz]e|tuck|stow|{_TO_DOCK})\b", re.I)  # a window even without the word; "hide notes.txt" may be a file
 LABELS_SHOW = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:show|display|put)\W+(?:me\W+)?(?:the\W+|up\W+)*(?:numbers|labels)"
                          r"(?:\W+(?:on screen|on the screen|please))*\W*$", re.I)
 LABELS_HIDE = re.compile(r"^\W*(?:hide|remove|clear)\W+(?:the\W+)?(?:numbers|labels)\W*$", re.I)
@@ -844,6 +852,17 @@ def pc_command(text: str):
     if (m := TELL_CLOSED.match(text)) and server._program_open(m[1]):  # another name than its process has: a brain can look it up
         return "alert", {"action": "add", "kind": "closed", "target": m[1]}
     return None
+
+
+def hide_command(text: str):
+    """(tool, arguments) for hiding the window in use, or an open one by name, else None. It is always minimized: a small
+    local model sometimes closed it instead, and closing doesn't ask."""
+    if HIDE_THIS.match(text):
+        return "window", {"action": "minimize"}
+    m = HIDE_NAMED.match(text)
+    if m and (m["window"] or _HIDES.search(text)) and server.window_named(m["name"]):
+        return "window", {"action": "minimize", "title": m["name"]}
+    return None  # not open under that name ("vs code", "all"): a brain can look
 
 
 CLICK_NUMBER = re.compile(rf"^\W*(?:(?:click|press|tap|select|open|choose)\W+)?(?:on\W+)?(?:number\W+)?(\d{{1,3}}|{'|'.join(_NUMBERS)})\W*$", re.I)
@@ -3360,7 +3379,7 @@ class Engine:
 
     @staticmethod
     def label_command(text: str):
-        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, and a request that is only
+        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, on macOS "hide this window", and a request that is only
         the name of a shortcut ("new tab", "copy this"): no brain needed."""
         if known := panel_command(text) or pc_command(text):
             return known
@@ -3373,6 +3392,8 @@ class Engine:
             return "click_on", {"name": str(_NUMBERS.index(said) + 1) if said in _NUMBERS else said}
         if sys.platform == "darwin" and CHECK_UP.match(text):
             return "check_up", {"about": text.strip()}
+        if sys.platform == "darwin" and (hide := hide_command(text)):
+            return hide
         if name := server.spoken_shortcut(text):
             return "shortcut", {"action": name}
         return None
@@ -3405,7 +3426,7 @@ class Engine:
                 turn.say(line if turn.phone else re.sub(r"[^\w\s.,:;%()'\"!?/&+-]", "", line.replace("°C", " degrees")).strip(" -"))
         else:
             turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
-                     else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Clicked.", last=True)
+                     else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Minimized it." if name == "window" else "Clicked.", last=True)
         self.finish(turn, turn.record("direct", "ok"))
         self.speaker.wait_idle()
         if gen == self.turn:
