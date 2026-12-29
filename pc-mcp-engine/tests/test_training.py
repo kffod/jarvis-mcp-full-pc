@@ -47,6 +47,26 @@ class TrainingData(unittest.TestCase):
                     if tool == "run_command":
                         self.assertEqual(bool(risky.search(args["command"])), bool(c.get("risky")), (osn, args["command"]))
 
+    def test_windows_named_in_the_examples_are_found_by_the_tools(self):
+        for osn, apps in tasks.APPS.items():
+            known = [{"title": title, "app": exe, "front": False} for _, title, exe in apps.values()]
+            for c in tasks.cases(osn, 0, 700, 7):
+                for tool, args, result in c["steps"]:
+                    name = args.get("title") if tool == "window" else args.get("window_title") if tool == "type_text" else ""
+                    if name and not result.startswith("Not found"):
+                        self.assertTrue(server._pick_window(known, name), (osn, name))
+
+    def test_private_words_are_seen_on_every_line(self):
+        def why(result):
+            msgs = [{"role": "user", "content": "Read a.txt"}, {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "a.txt"}}}]},
+                    {"role": "tool", "content": result}, {"role": "assistant", "content": "Done."}]
+            return make_data.why_not(msgs, {"read_file"}, re.compile(r"\b(?:jane)", re.I))
+        self.assertEqual(why("x\ny 2048 a.txt\n 4120   820 MB  chrome.exe"), "")
+        self.assertEqual(why("x\nJane called"), "names or email addresses")
+        for text in ("x\npin 1234", "code\n492817", "x\tsaved passwords: a", "card 4111 1111 1111 1111"):
+            self.assertEqual(why(text), "logins or codes", text)
+        self.assertEqual(make_data.scrub("C:\\Users\\Jane Doe\\Desktop\\a.txt"), "~\\Desktop\\a.txt")
+
     def test_a_request_that_leans_on_an_earlier_one_is_left_out(self):
         def why(asked, tool, args, reply="Done."):
             msgs = [{"role": "user", "content": asked}, {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": tool, "arguments": args}}]},

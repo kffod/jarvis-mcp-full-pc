@@ -114,15 +114,17 @@ def example(osn: str, c: dict, rnd: random.Random, plain: bool):
     for part in (*before, (c["ask"], c["steps"], reply)):
         msgs += turn(*part)
     tool, args = c["steps"][0][:2] if c["steps"] else (None, {})
-    expect = {"tool": tool, "args": {k: v for k, v in args.items() if k not in c.get("loose", [])}, "also": [{"tool": t, "args": a} for t, a in c.get("also", []) if t in offered]}
+    expect = {"tool": tool, "args": {k: v for k, v in args.items() if k not in c.get("loose", [])}, "front": " ".join(c.get("front") or ()), "also": [{"tool": t, "args": a} for t, a in c.get("also", []) if t in offered]}
     if c.get("must"):
         expect.update(must=c["must"], risky=bool(c.get("risky")))
     return {"messages": msgs, "tools": tools, "os": osn, "kind": c["kind"], "mood": mood, "expect": expect}
 
 
 # a model can repeat what it was trained on: conversations about logins may hold a typed password, so they stay out
-SENSITIVE = re.compile(r"pass(?:word|code|phrase)?\b|\bpin\b|\botp\b|token|secret|api[ _-]?key|credential|log ?in\b|"
-                       r"sign ?in\b|user ?name|\b\d{6}\b", re.I)
+SENSITIVE = re.compile(r"pass(?:word|code|phrase)?s?\b|\bpin\b|\botp\b|token|secret|api[ _-]?key|credential|log ?in\b|"
+                       r"sign ?in\b|user ?name|\b\d{6}\b|\b(?:\d{4}[ -]){3}\d{1,7}\b|(?<!\w)\+\d[\d ()-]{8,}\d|"
+                       r"\bcode\W{1,3}\d{4,8}\b", re.I)
+assert all(map(SENSITIVE.search, ("saved passwords: x", "card 4111 1111 1111 1111", "call +91 98765 43210", "a\npin 1", "code: 4928")))
 assert SENSITIVE.search("type my password") and SENSITIVE.search("the code is 492817") and not SENSITIVE.search("open chrome")
 
 
@@ -130,7 +132,7 @@ EMAIL = re.compile(r"([\w.+-]+)@([\w-]+)\.\w+")
 TITLE_NAME = re.compile(r"(\w+), (\w+)(?: \(You\))? \|[^|\"]*\| \S+@")  # a Teams window title: "Doe, Jane | Org | mail"
 COMMON = {"gmail", "outlook", "hotmail", "yahoo", "icloud", "github", "example", "info", "support", "admin", "contact",
           "hello", "team", "noreply", "reply", "mail"}  # in email addresses, but nobody's name
-HOME = re.compile(rf"(?:[a-z]:)?[\\/]+(?:users|home)[\\/]+(?:{re.escape(Path.home().name)}|[^\\/\"'\s]+)", re.I)
+HOME = re.compile(rf"(?:[a-z]:)?[\\/]+(?:users|home)[\\/]+(?:{re.escape(Path.home().name)}|[^\\/\"'\s]+(?: [^\\/\"'\s]+){{0,3}}(?=[\\/])|[^\\/\"'\s]+)", re.I)
 
 
 def private_words(text: str) -> set:
@@ -154,10 +156,17 @@ def scrub(v):
     return [scrub(x) for x in v] if isinstance(v, list) else v
 
 
+def words_in(v) -> str:
+    """Every string inside v, one per line. Not its JSON text: there a new line is written \\n, and "\\nJane" hides the name."""
+    if isinstance(v, str):
+        return v
+    return "\n".join(map(words_in, v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()))
+
+
 def why_not(msgs: list, offered: set, private: re.Pattern) -> str:
     """Why a logged conversation (without its system prompt) can't be trained on; "" when it can. The log has single
     requests: one that leans on what was said before ("yeah, go ahead" and a folder is deleted) would teach guessing."""
-    text, asked, reply = json.dumps(msgs, ensure_ascii=False), msgs[0]["content"], msgs[-1]["content"]
+    text, asked, reply = words_in(msgs), msgs[0]["content"], msgs[-1]["content"]
     calls = [c["function"] for m in msgs for c in m.get("tool_calls", [])]
     if SENSITIVE.search(text):
         return "logins or codes"
@@ -201,7 +210,7 @@ def real_examples(data_dir: Path, osn: str) -> list:
     ex = j.Memory(tmp).export()
     rows = [json.loads(line) for line in (Path(ex["dir"]) / "sft.jsonl").read_text(encoding="utf-8").splitlines()]
     shutil.rmtree(tmp, ignore_errors=True)
-    words = private_words(json.dumps([r["messages"][1:] for r in rows], ensure_ascii=False))
+    words = private_words(words_in([r["messages"][1:] for r in rows]))
     private = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(words)))})" if words else r"(?!)", re.I)
     kept, dropped, seen, rnd = [], collections.Counter(), set(), random.Random(3)
     for r in rows:

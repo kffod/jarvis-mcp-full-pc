@@ -14,7 +14,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ### Fixed
 - A neural voice whose download was interrupted is completed the next time setup runs, instead of being taken as ready.
 - Windows: "open my Downloads folder" works when a model gives the folder as `~/Downloads`.
-- Windows: a command that empties the Recycle Bin asks for a yes first, like every other delete.
+- Windows: the `Clear-RecycleBin` command asks for a yes first, like the other delete commands.
 - macOS: "open Chrome" or "open Word" finds the app without its full name.
 - macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
 - macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.

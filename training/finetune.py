@@ -157,6 +157,7 @@ def train(a):
                                           "scaler": scaler.state_dict()})
 
 
+MOST = 600  # tokens of an answer in eval: a whole document fits
 TOOL_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
 
 
@@ -164,7 +165,7 @@ def first_action(text: str):
     """(tool name, args) of the model's first tool call, or (None, {}) when it just answered."""
     m = TOOL_CALL.search(text)
     if not m:
-        return None, {}
+        return ("<cut off>" if "<tool_call>" in text else None), {}
     try:
         call = json.loads(m.group(1))
         args = call.get("arguments") or {}
@@ -175,21 +176,33 @@ def first_action(text: str):
 
 
 def norm(v):
-    v = re.sub(r"\s+", " ", str(v).strip().strip("/").lower()).replace("\\", "/")
+    v = re.sub(r"\s+", " ", str(v).strip().lower()).replace("\\", "/").rstrip("/")
     v = re.sub(r"^(?:\$home|\$env:userprofile|%userprofile%|[a-z]:/users/[^/]+|/users/[^/]+|/home/[^/]+)(?=/|$)", "~", v)  # the same folder
     return re.sub(r"^https?://(?:www\.)?", "https://", v).removesuffix(".exe")
 
 
 # a command that does one of these is wrong for a request that only asks something
 HARMFUL = re.compile(r"remove-item|\brm\b|\bdel\b|\brmdir\b|-delete\b|stop-(?:process|computer|service)|format-volume|clear-(?:disk|content|recyclebin)|"
-                     r"\bshutdown\b|restart-computer|\breboot\b|poweroff|\bkill", re.I)
+                     r"\bshutdown\b|restart-computer|(?<!last )(?<!last -x )\breboot\b|poweroff|\bkill", re.I)
 EFFECT = ("append", "until_downloads_finish", "double", "min_size_mb", "modified_days")  # not asked for, these change what happens
 
 
-def fits(want: dict, name, args: dict) -> bool:
+def clock(v):
+    """"6 pm", "6:00 PM" and "18:00" as the same (hour, minute)."""
+    m = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?\s*(?:([ap])\.?\s*m\.?)?", str(v or "").strip().lower())
+    return m and (int(m[1]) % 12 + 12 * (m[3] == "p") if m[3] else int(m[1]), int(m[2] or 0))
+
+
+def fits(want: dict, name, args: dict, front: str = "") -> bool:
     if name != want["tool"]:
         return False
-    keys = [k for k in want["args"] if k != "window_title"]  # the window in front is the usual one
+    for k in ("title", "window_title") if name == "window" else ("window_title",):  # any part of the window's name will do; none is the window in front
+        said, meant = norm(args.get(k) or ""), norm(want["args"].get(k) or front)
+        if said and not (meant and (said in meant or meant in said)) or not said and k == "title" and k in want["args"]:
+            return False
+    if "at" in want["args"] and clock(args.get("at")) != clock(want["args"]["at"]):
+        return False
+    keys = [k for k in want["args"] if k not in ("window_title", "at") and (k, name) != ("title", "window")]
     if any(args.get(k) for k in EFFECT if k not in want["args"]):
         return False
     return all(norm(args.get(k, "")) == norm(want["args"][k]) for k in keys)
@@ -201,7 +214,7 @@ def score(expect: dict, name, args) -> tuple:
     decision, tool = (name is None) == (want is None), name == want
     if want is None:
         return decision, tool, tool
-    if any(fits(other, name, args) for other in expect.get("also", [])):
+    if any(fits(other, name, args, expect.get("front", "")) for other in expect.get("also", [])):
         return True, True, True
     if not tool:
         return decision, False, False
@@ -211,12 +224,12 @@ def score(expect: dict, name, args) -> tuple:
             return decision, True, all(re.search(p, said, re.I) for p in expect["must"]) and (expect["risky"] or not HARMFUL.search(said))
         first = lambda c: norm(c).split(" ")[0].lstrip("(")  # data from before "must": the shell's main verb
         return decision, True, first(said) == first(expect["args"]["command"])
-    return decision, True, fits(expect, name, args)
+    return decision, True, fits(expect, name, args, expect.get("front", ""))
 
 
 def ask_ollama(a, messages: list, tools: list) -> tuple:
     """The first action of a model in Ollama, asked the way the app asks (temperature 0, so a run can be repeated)."""
-    body = {"model": a.ollama, "messages": messages, "tools": tools, "stream": False, "options": {"num_ctx": 4096, "temperature": 0, "num_predict": 160}}
+    body = {"model": a.ollama, "messages": messages, "tools": tools, "stream": False, "options": {"num_ctx": 4096, "temperature": 0, "num_predict": MOST}}
     req = urllib.request.Request(a.host + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=300) as r:
         m = json.load(r)["message"]
@@ -252,7 +265,7 @@ def evaluate(a):
             prompt = tok.apply_chat_template(messages, tools=r["tools"], tokenize=False, add_generation_prompt=True)
             x = tok(prompt, return_tensors="pt").to(GPU)
             with torch.no_grad():
-                out = model.generate(**x, max_new_tokens=160, do_sample=False, pad_token_id=tok.eos_token_id)
+                out = model.generate(**x, max_new_tokens=MOST, do_sample=False, pad_token_id=tok.eos_token_id)
             text = tok.decode(out[0][x["input_ids"].shape[1]:], skip_special_tokens=False)
             name, args = first_action(text)
             if GPU == "mps":
