@@ -174,7 +174,7 @@ Plan for about 10 GB of free disk space (PyTorch and the models).
 | 1. Your PC | Detected GPUs, VRAM, RAM, microphones, Claude Code, Claude Desktop, Ollama, and anything missing on this system |
 | 2. Performance | Preset, which GPU, and under Advanced: speech model and device, voice engine and device, local model, context, GPU layers, keep-alive |
 | 3. Brain | **Local only** switch. Default brain, and which others are **backups**; only brains in use show their settings. Claude subscription or Anthropic API key. Local model on this computer or a remote machine. Any API provider, base URL, model (press **Load** to list the endpoint's models, or pick a server found running on this computer) and key. **Test** checks the address, the model and tool support |
-| 4. Voice & phone | Microphone, voice, what Full PC MCP calls you ("sir" by default, so replies end like "Done, sir."; leave it blank for nothing), how long it keeps listening after a reply. Optional: the key of your Telegram bot, to use it [from your phone](#from-your-phone) |
+| 4. Voice & phone | Microphone, voice, what Full PC MCP calls you ("sir" by default, so replies end like "Done, sir."; leave it blank for nothing), how long it keeps listening after a reply. Optional: the key of your Telegram bot, to use it [from your phone](#from-your-phone), and your [calendar and email](#calendar-and-email) |
 | 5. Install | **Download and set up** everything above, with progress. Add pc-control to Claude Desktop / Claude Code. Desktop shortcut, start at login |
 
 **Open Full PC MCP later:** from the Start menu, Applications or your app menu, or the desktop shortcut. Closing the window keeps it running in the tray / menu bar (click the icon to bring it back); **Quit Jarvis** in its menu exits it.
@@ -222,13 +222,22 @@ Text your PC or send it voice notes from anywhere, through your own Telegram bot
 
 It answers in the chat, not out loud, with short messages: the answer first, lists one item per line. When it asks for your go-ahead ("Want me to delete them?"), tap **Yes** or **No**. "Send me a screenshot" (or "SS", or "open Notepad and send a screenshot") sends a picture of the screen. A voice note is answered with a voice message as well as text; for a written request, ask for "a voice message". "Stop" stops what it's doing, and risky actions ask with **Yes** / **No** buttons (two minutes without an answer means no). Several requests are done one after the other. Reminders arrive there too.
 
-**Quick buttons** stay under the chat: Screenshot, Downloads, PC status, Lock PC and Stop. They need no model, so they answer at once. **Downloads** is one message that updates itself: how many are left, the speed and the free space, until all are done (browsers and Internet Download Manager).
+**Quick buttons** stay under the chat: Screenshot, Downloads, PC status, Lock PC, My day and Stop. They need no model, so they answer at once. **Downloads** is one message that updates itself: how many are left, the speed and the free space, until all are done (browsers and Internet Download Manager).
 
-**Files, both ways.** Send the bot a file or photo (up to 20 MB) and it is saved in **Downloads > From phone**, never opened by itself and never over another file; a caption ("print this") is the request. "Send the report from my desktop to my phone" sends one the other way (up to 50 MB). "Tell me when my downloads finish", "stay awake until my downloads finish" and "lock the PC" work from the phone too; a locked PC can only be unlocked at the PC.
+**Files, both ways.** Send the bot a file or photo (up to 20 MB) and it is saved in **Downloads > From phone**, never opened by itself and never over another file; a caption ("what does this error mean?", "turn this bill into an Excel sheet") is the request, and so is a question you send in the next minutes. "Send the report from my desktop to my phone" sends one the other way (up to 50 MB). "Tell me when my downloads finish", "stay awake until my downloads finish" and "lock the PC" work from the phone too; a locked PC can only be unlocked at the PC.
 
 Rate an answer with the 👍 / 👎 under it (an emoji reaction counts too, if Telegram passes it on to the bot). That counts like the thumbs in the app: good answers are marked as verified in the exported training data, bad ones are left out, and after a 👎 your reply to "What should I have done?" becomes a lesson.
 
 The computer must be on, awake and online with Full PC MCP running; a message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes, files and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
+
+### Calendar and email
+
+Optional, under **Settings > Voice & phone**. Both are stored encrypted, like the other keys.
+
+- **Calendar:** its private address in iCal format. Google Calendar on the web: Settings, your calendar, Integrate calendar, "Secret address in iCal format". Whoever has this address can read the calendar, so never share it. Jarvis can only read it.
+- **Email:** your address and an **app password**, not your normal one. Gmail: turn on 2-Step Verification, then make one at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords). Also for Yahoo, iCloud and other providers with IMAP; Outlook.com no longer allows it.
+
+What Jarvis reads there goes to the brain that answers you, so to Claude or your API provider if you use those; it is left out of the log and the training data. For a work account, check your company's rules first. As an MCP server only, set `PC_CALENDAR_URL`, `PC_MAIL_ADDRESS` and `PC_MAIL_PASSWORD`.
 
 ## Brains
 
@@ -268,7 +277,7 @@ Base URL `http://<server>:8000/v1`. Press **Load** next to the Model box to list
 
 | Preset | Target | Speech recognition | Voice | Local model | Context |
 |---|---|---|---|---|---|
-| **Light** | Any computer, CPU only | Whisper `base`, CPU | System voice | `qwen2.5:1.5b`, CPU | 2K |
+| **Light** | Any computer, CPU only | Whisper `base`, CPU | System voice | `qwen2.5:1.5b`, CPU | 4K |
 | **Balanced** | 6 GB+ NVIDIA GPU | Whisper `small`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:3b` | 4K |
 | **Performance** | 10 GB+ NVIDIA GPU | Whisper `medium`, GPU | XTTS-v2 neural voice, GPU | `qwen2.5:7b` | 8K |
 | **Apple Silicon** | Mac with an M-series chip | Whisper `small`, CPU | macOS voice | `qwen2.5:3b` on the Apple GPU | 4K |
@@ -281,9 +290,10 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | Tool | Does | Asks first? |
 |---|---|---|
 | `run_command` | Any shell command: PowerShell on Windows, your login shell (zsh, bash) on macOS and Linux | Yes, if it deletes, kills, formats a disk, uninstalls, shuts down, uses `sudo` or edits the registry (keyword check) |
-| `list_dir`, `read_file` | Browse and read files | |
+| `list_dir`, `read_file` | Browse and read files: text, PDF, Word, Excel and PowerPoint. Finds the parts of a long one that answer a question. A scanned PDF holds no text to read | |
+| `look_at` | Look at a picture file, such as a photo you sent from your phone. A model that can't see pictures gets the words in it (Windows' own reader; `tesseract` on Linux if installed) | |
 | `write_file` | Create or append to files | Yes, before overwriting |
-| `delete_path` | Delete (to the Recycle Bin or Trash) | Yes |
+| `delete_path` | Delete one or several files or folders (to the Recycle Bin or Trash) | Yes, one question for all of them |
 | `move_path` | Move or rename (never overwrites) | |
 | `open_item` | Open apps, files, folders, URLs | |
 | `web_inspect` | Inspect a website like a browser's developer tools: console errors, network requests, load times, tags, structure, accessibility gaps, security headers, robots.txt and sitemap. Uses your Chrome or Edge, hidden, with an empty profile (not signed in). On Windows, without an address: the page open in your browser | Yes, for addresses on this computer or your own network |
@@ -299,6 +309,13 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `startup_apps` | Programs that start at sign-in, on or off (Task Manager's list on Windows, login items on macOS, autostart on Linux) | Yes, to turn one on or off |
 | `apps_update` | Apps with updates, and updating one or all (winget, Homebrew, apt / dnf / pacman / flatpak) | Yes, before updating |
 | `reminder` | Reminders and timers ("in 20 minutes", "at 6:30 pm"); Full PC MCP says them when due, and ones missed while it was off when it starts. As an MCP server only, the server says them | |
+| `make_pdf` | "Make a PDF about ..." or "turn notes.md into a PDF": a well laid out A4 document with a title, headings, tables, lists, pictures and page numbers, in the colour you like. The layout is built in, so it looks the same with every model; the words are the model's. Printed by your Chrome or Edge, hidden. Saved in Downloads unless you say where, never over another file | |
+| `make_office` | "Make an Excel sheet of ...", "a presentation about ...", "a Word letter to ...", or "turn bank.csv into Excel": designed like the PDFs, with real numbers and totals. Needs no Office. Saved in Downloads unless you say where, never over another file | |
+| `daily_summary` | "My day": weather, calendar, reminders, unread email, new downloads and the PC's health. Needs no model | |
+| `routine` | Your own commands ("when I say work mode, open VS Code and set the volume to 20%") and requests at a set time ("every weekday at 7 pm, check my downloads"). Up to three hours late if the PC was off | Yes, before saving one; its risky steps ask again |
+| `weather` | Now and up to 7 days, from [Open-Meteo](https://open-meteo.com) (free for personal use, no key); remembers your city | |
+| `agenda` | What is in your calendar. It can't change it. See [Calendar and email](#calendar-and-email) | |
+| `mail` | New email, search, read, save a draft, send. Reading leaves mail unread | Yes, before sending, every time |
 | `alert` | "Tell me when my downloads finish" (browsers and Internet Download Manager), when a drive has less than X GB free, when a program closes or when a file appears: said out loud, and on your phone if it's connected | |
 | `power` | Keep the computer awake for a time, until the downloads finish or until you say so ("stay awake for 2 hours", "you can sleep now"), or lock it ("lock the PC"). The screen may still turn off. Closing the lid can still make a laptop sleep, and so can running on battery | |
 | `send_to_phone` | Send a file, up to 50 MB, to your [connected phone](#from-your-phone) | Yes, for files that look like they hold passwords or keys |
@@ -447,7 +464,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 
 Full PC MCP gives an AI control of your computer. Treat it like giving someone your keyboard.
 
-- Destructive actions need a "yes" (spoken, typed or clicked, or tapped on your phone). The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Full PC MCP at content you don't trust (web pages, emails) and then ask it to act on that content.
+- Destructive actions need a "yes" (spoken, typed or clicked, or tapped on your phone). **Yes to all** also covers the same kind of step (deleting, closing, overwriting, updating) for the rest of that request; shell commands, emails, purchases and the camera are asked about every time. The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Full PC MCP at content you don't trust (web pages, emails) and then ask it to act on that content.
 - Conversation logs and the lessons file stay on your computer. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Full PC MCP asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, turn on **Local only** (see [Brains](#brains)): Full PC MCP then never sends a request to Claude or an internet API.
 - The installers are not code-signed yet. Download them only from this repository's releases, and check them against `SHA256SUMS.txt`.
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).

@@ -26,7 +26,7 @@ const CONFIG = path.join(USER, 'config.json');
 const DATA = path.join(USER, 'data');
 // API keys, encrypted with the OS keychain via safeStorage (DPAPI / Keychain / libsecret); never written to config.json
 const SECRETS = { anthropic: path.join(USER, 'anthropic.key'), api: path.join(USER, 'api.key'), search: path.join(USER, 'search.key'),
-  telegram: path.join(USER, 'telegram.key') };
+  telegram: path.join(USER, 'telegram.key'), calendar: path.join(USER, 'calendar.key'), mail: path.join(USER, 'mail.key') };
 const LOG = path.join(USER, 'engine.log');
 const ICON = path.join(__dirname, 'icon.png');
 const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'jarvis.desktop'); // Linux
@@ -104,6 +104,8 @@ function setSecret(name, value) {
     value = value.replace(/[\s\u200b]/g, '');
     if (!/^\d+:[\w-]{30,}$/.test(value)) throw new Error('that is not a Telegram bot key. Go back to Voice & phone and paste the key @BotFather sent you.');
   }
+  if (name === 'mail') value = value.replace(/\s/g, ''); // Google shows app passwords in groups of four
+  if (name === 'calendar' && !/^(https|webcals?):\/\/\S+$/i.test(value.trim())) throw new Error('the calendar address must start with https://. Go back to Voice & phone and paste the secret address in iCal format.');
   if (!safeStorage.isEncryptionAvailable()) throw new Error('No system keychain is available to store the key safely.');
   // Linux without a keyring falls back to a fixed password ("basic_text"): that is not protection, so refuse
   if (IS_LINUX && safeStorage.getSelectedStorageBackend?.() === 'basic_text') {
@@ -136,7 +138,7 @@ function engineEnv() {
   delete env.ANTHROPIC_API_KEY;
   delete env.JARVIS_API_KEY;
   delete env.JARVIS_SEARCH_KEY;
-  delete env.JARVIS_TELEGRAM_KEY; // only the running engine gets it (startEngine), not setup's helpers
+  for (const k of ['JARVIS_TELEGRAM_KEY', 'PC_CALENDAR_URL', 'PC_MAIL_PASSWORD']) delete env[k]; // only the running engine gets them (startEngine), not setup's helpers
   const c = config() || {};
   if (c.claude_auth === 'api_key' && !c.local_only) { const k = secret('anthropic'); if (k) env.ANTHROPIC_API_KEY = k; }
   const k = secret('api');
@@ -170,7 +172,9 @@ function startEngine() {
   stopEngine();
   try { if (fs.statSync(LOG).size > 5e6) fs.rmSync(LOG); } catch { }
   const started = Date.now();
-  const phoneKey = secret('telegram');
+  // only the running engine gets these, never on a command line
+  const keys = Object.fromEntries([['JARVIS_TELEGRAM_KEY', 'telegram'], ['PC_CALENDAR_URL', 'calendar'], ['PC_MAIL_PASSWORD', 'mail']]
+    .map(([env, name]) => [env, secret(name)]).filter(([, value]) => value));
   const child = runPython([], ev => {
     if (ev.type === 'ready') { lastReady = ev; brain = ev.brain; }
     if (ev.type === 'brain') brain = ev.brain;
@@ -181,7 +185,7 @@ function startEngine() {
     if (ev.type === 'panels') showPanels(ev);
     else if (ev.type === 'labels') showLabels(ev.items);
     else broadcast(ev);
-  }, phoneKey ? { JARVIS_TELEGRAM_KEY: phoneKey } : {});
+  }, keys);
   child.on('exit', async code => {
     if (engine !== child) return;
     engine = null;
@@ -554,7 +558,8 @@ ipcMain.handle('detect', () => detect());
 const claudeSignedIn = () => !!(readJSON(path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'), null) || {}).oauthAccount;
 ipcMain.handle('get-setup', () => ({ config: config(), python: pythonPath(), loginItem: loginItem(), platform: process.platform,
   packaged: PACKAGED, log: LOG, stale: packagesStale(), claudeSignedIn: claudeSignedIn(),
-  hasKeys: { anthropic: !!secret('anthropic'), api: !!secret('api'), search: !!secret('search'), telegram: !!secret('telegram') } }));
+  hasKeys: { anthropic: !!secret('anthropic'), api: !!secret('api'), search: !!secret('search'), telegram: !!secret('telegram'),
+    calendar: !!secret('calendar'), mail: !!secret('mail') } }));
 ipcMain.handle('save-setup', (_, { config: c, keys = {} }) => {
   saveConfig(c);
   try { for (const [name, value] of Object.entries(keys)) setSecret(name, value); } catch (err) { return { error: err.message }; }

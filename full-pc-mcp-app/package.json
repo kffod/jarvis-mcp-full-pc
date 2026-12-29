@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "productName": "Jarvis",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Hands-free voice assistant that controls your PC with Claude, any OpenAI-compatible API or a local model",
   "author": "kffod",
   "license": "MIT",
@@ -21,11 +21,11 @@
     "dist:linux": "electron-builder --linux --publish never"
   },
   "devDependencies": {
-    "electron": "39.8.10",
+    "electron": "45.8.2",
     "electron-builder": "26.18.1"
   },
   "allowScripts": {
-    "electron@39.8.10": true,
+    "electron@45.8.2": true,
     "electron-winstaller": false
   },
   "build": {
@@ -50,6 +50,10 @@
       { "from": "../pc-mcp-engine/server.py", "to": "engine/server.py" },
       { "from": "../pc-mcp-engine/jarvis_engine.py", "to": "engine/jarvis_engine.py" },
       { "from": "../pc-mcp-engine/phone.py", "to": "engine/phone.py" },
+      { "from": "../pc-mcp-engine/pdf.py", "to": "engine/pdf.py" },
+      { "from": "../pc-mcp-engine/office.py", "to": "engine/office.py" },
+      { "from": "../pc-mcp-engine/agenda.py", "to": "engine/agenda.py" },
+      { "from": "../pc-mcp-engine/pypdf-7.4.2-py3-none-any.whl", "to": "engine/pypdf-7.4.2-py3-none-any.whl" },
       { "from": "../pc-mcp-engine/requirements.txt", "to": "engine/requirements.txt" },
       { "from": "../python-dist/${os}-${arch}", "to": "python" }
     ],
