@@ -255,7 +255,8 @@ def real_examples(data_dir: Path) -> list:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    default_real = Path(os.environ.get("APPDATA", "~/.config")).expanduser() / "Jarvis" / "data"
+    base = "~/Library/Application Support" if sys.platform == "darwin" else os.environ.get("APPDATA", "~/.config")
+    default_real = Path(base).expanduser() / "Jarvis" / "data"
     ap.add_argument("--real-data", type=Path, default=default_real, help="a Jarvis data folder with interactions.jsonl")
     ap.add_argument("--out", type=Path, default=HERE / "data")
     ap.add_argument("--seed", type=int, default=7)

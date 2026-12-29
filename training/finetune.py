@@ -111,7 +111,7 @@ def train(a):
             scaler.load_state_dict(saved["scaler"])
         print(f"going on after step {saved['step']}/{steps}")
     model.train()
-    step, t0, run = 0, time.time(), []
+    step, t0, run, peak = 0, time.time(), [], 0
     for epoch in range(a.epochs):
         random.Random(epoch).shuffle(data)
         for i, (ids, labels) in enumerate(data):
@@ -134,10 +134,11 @@ def train(a):
                 opt.zero_grad(set_to_none=True)
                 step += 1
                 if GPU == "mps":
+                    peak = max(peak, torch.mps.driver_allocated_memory())  # Metal keeps no maximum itself
                     torch.mps.empty_cache()  # examples differ in length, and it keeps a buffer for every size
                 if step % 10 == 0 or step == steps:
                     print(f"epoch {epoch + 1} step {step}/{steps} loss {sum(run) / len(run):.3f} "
-                          f"({time.time() - t0:.0f}s, {(torch.mps.driver_allocated_memory() if GPU == 'mps' else torch.cuda.max_memory_allocated()) / 2**30:.1f} GB GPU)", flush=True)
+                          f"({time.time() - t0:.0f}s, {(peak if GPU == 'mps' else torch.cuda.max_memory_allocated()) / 2**30:.1f} GB GPU)", flush=True)
                     run = []
                     save(a, model, tok, {"step": step, "plan": plan, "opt": opt.state_dict(), "sched": sched.state_dict(),
                                           "scaler": scaler.state_dict()})
@@ -177,13 +178,18 @@ def score(expect: dict, name, args) -> tuple:
 
 
 def evaluate(a):
+    if GPU == "mps" and a.adapter and not a.adapter.exists():  # else the base model's score is shown as the adapter's
+        raise SystemExit(f"there is no adapter at {a.adapter}")
     tok = AutoTokenizer.from_pretrained(a.base)
     model = AutoModelForCausalLM.from_pretrained(a.base, dtype=number_format(a), use_kernels=False).to(GPU)
     if a.adapter and Path(a.adapter).exists():
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, a.adapter)
     model.eval()
-    rows = [r for r in load(a.data / "eval.jsonl") if r.get("expect")][: a.n]
+    rows = [r for r in load(a.data / "eval.jsonl") if r.get("expect")]
+    if GPU == "mps":
+        rows.sort(key=lambda r: r["os"] != "darwin")  # with a small --n: a Mac's own requests, not only Windows ones
+    rows = rows[: a.n]
     totals, by_kind, misses = [0, 0, 0], {}, []
     for r in rows:
         prompt = tok.apply_chat_template(r["messages"][:2], tools=r["tools"], tokenize=False, add_generation_prompt=True)

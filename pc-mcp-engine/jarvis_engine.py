@@ -2769,7 +2769,8 @@ class Engine:
         code = self.links.show_code()
         emit("note", text=f"Link code: {code}")
         return (f"The code is {code}. Type" if self.from_phone else "The code is on the screen. Type") + (
-            f" it to {NAME} on the other computer in the next {link.CODE_MINUTES} minutes. Both must be on the same network; if one asks about its firewall, choose Allow.")
+            f" it to {NAME} on the other computer in the next {link.CODE_MINUTES} minutes. Both must be on the same network; if one asks about its firewall, choose Allow."
+            + (" If macOS asks about devices on your local network, choose Allow too." if server.IS_MAC else ""))
 
     def link_join(self, code: str) -> str:
         self.status("thinking", "Looking for the other computer...")
@@ -2995,7 +2996,10 @@ class Engine:
     def _phone_screen(self, turn: str = "", chat=None):
         chat = chat or self.phone
         try:
-            picture = server.screenshot(1.0).data
+            shot = server.screenshot(1.0)
+            if server.IS_MAC and isinstance(shot, str):  # says which permission is missing
+                return chat.send(shot.removeprefix("Error: "))
+            picture = shot.data
         except Exception:
             log.exception("phone: screenshot failed")
             return chat.send("I couldn't take a picture of the screen. The PC may be locked.")

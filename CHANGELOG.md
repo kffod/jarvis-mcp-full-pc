@@ -8,6 +8,13 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.
 - Fine-tuning on a Mac's graphics (`training/finetune.py`).
 
+### Fixed
+- macOS: "open Chrome" or "open Word" finds the app without its full name.
+- macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
+- macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.
+- macOS: pictures given as `file:///` addresses show up in PDFs, and a finished PDF is no longer reported as failed when Chrome is just closing.
+- macOS: `training/make_data.py` finds your own conversations, and `finetune.py` shows the highest memory use.
+
 ## [1.8.0] - 2026-12-29
 
 Your day at a glance, your own commands, documents and photos.

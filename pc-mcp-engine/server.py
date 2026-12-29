@@ -216,6 +216,9 @@ def _kill_tree(p: subprocess.Popen):
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:  # macOS says this of a group that is just ending
+            if not IS_MAC:
+                raise
         return
     try:  # Windows has no process groups: children first, while the shell still links them
         procs = psutil.Process(p.pid).children(recursive=True) + [psutil.Process(p.pid)]
@@ -530,6 +533,14 @@ def _desktop_file(name: str):
     return partial[0] if partial else None
 
 
+def _mac_apps(name: str, folders=("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "~/Applications")) -> list:
+    """macOS: the installed apps with all these words in their name ("chrome" -> Google Chrome); open -a wants the full name."""
+    said = " ".join(re.findall(r"\w+", name.lower().removesuffix(".app")))
+    want = set({"vs code": "visual studio code", "vscode": "visual studio code"}.get(said, said).split())
+    apps = [app for d in folders for app in sorted(Path(d).expanduser().glob("*.app"))]
+    return [app for app in apps if want and want <= set(re.findall(r"\w+", app.stem.lower()))]
+
+
 def _open_command(target: str) -> list:
     """macOS / Linux: the command that opens a file, folder, URL or app; [] if nothing has that name."""
     t = os.path.expanduser(target)
@@ -551,6 +562,11 @@ def _open_unix(target: str) -> str:
         return f"Error: no file, URL or installed app called {target!r}."
     if IS_MAC:  # open reports a missing app straight away
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if r.returncode and cmd[1] == "-a" and (apps := _mac_apps(target)):
+            if len(apps) > 1:
+                return f"Error: several apps match {target!r}: {', '.join(a.stem for a in apps)}. Use the full name."
+            r = subprocess.run(["open", str(apps[0])], capture_output=True, text=True, timeout=20)
+            target = apps[0].stem
         return f"Opened {target}" if r.returncode == 0 else f"Error: {r.stderr.strip() or 'open failed'}"
     # WSLg: apps default to native Wayland windows, which the window / key / mouse tools can't reach; X11 they can
     env = {**os.environ, "GDK_BACKEND": "x11", "QT_QPA_PLATFORM": "xcb"} if WSLG else None
@@ -4045,7 +4061,10 @@ _PRIVATE_FILE = re.compile(r"(^|[\\/])(\.ssh|\.gnupg|\.aws|\.kube)([\\/]|$)|(^|[
 
 def private_file(f: Path) -> bool:
     """May it hold passwords or keys? f: resolved."""
-    return bool(_PRIVATE_FILE.search(str(f))) or f.is_relative_to(REMINDER_DIR.parent.resolve())
+    own = REMINDER_DIR.parent.resolve()
+    if _PRIVATE_FILE.search(str(f)) or f.is_relative_to(own):
+        return True
+    return IS_MAC and own.exists() and any(p.exists() and p.samefile(own) for p in f.parents)  # there JARVIS/data is Jarvis/data too
 
 
 def _shared(name: str) -> Path:
@@ -4515,6 +4534,9 @@ def mail(action: str = "unread", which: str = "", query: str = "", to: str = "",
 def _fresh_downloads() -> list:
     """Names of what arrived in Downloads since yesterday, newest first."""
     found = []
+    if IS_MAC:
+        with contextlib.suppress(FileNotFoundError):
+            os.scandir(downloads_folder()).close()  # PermissionError: the user has not allowed it
     with contextlib.suppress(OSError):
         for f in os.scandir(downloads_folder()):
             with contextlib.suppress(OSError):
@@ -4557,7 +4579,11 @@ def daily_summary() -> str:
     if post:
         lines.append("✉️ " + (problem(post) if not post[0].isdigit() else f"{post.split()[0]} unread:"))
         lines += [re.sub(r"^\d+  ", "- ", x) for x in post.splitlines()[1:4]] if post[0].isdigit() else []
-    fresh = _fresh_downloads()
+    try:
+        fresh = _fresh_downloads()
+    except PermissionError:
+        lines.append("⬇️ macOS has not allowed Jarvis to look in Downloads (System Settings > Privacy & Security > Files & Folders).")
+        return "\n".join([*lines, *pc_status().splitlines()])
     lines.append(f"⬇️ {len(fresh)} new in Downloads: {', '.join(fresh[:3])}{' and more' if len(fresh) > 3 else ''}." if fresh else "⬇️ No new downloads.")
     return "\n".join([*lines, *pc_status().splitlines()])
 

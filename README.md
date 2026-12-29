@@ -86,6 +86,7 @@ The installers are not signed yet, so your system warns you the first time.
   - **Accessibility**: for the mouse, keyboard and window tools. Turn on **Jarvis** in the list.
   - **Screen & System Audio Recording**: for screenshots.
   - **Camera**: for the `camera` tool, the first time Full PC MCP looks.
+  - **Local Network**: to link this Mac with your other computers.
 
   After an update, macOS may ask again.
 - **Linux**: the `.deb` also installs PortAudio (`libportaudio2`), which the microphone needs. With the AppImage, install it yourself (`sudo apt install libportaudio2`) or let the setup wizard do it. On a **Wayland** desktop (the default on Ubuntu), the mouse, keyboard and window tools only reach X11 / Xwayland apps, not native Wayland windows. For full control, log in with an X11 session ("Ubuntu on Xorg") if your system still offers one. Screenshots (through the desktop's screenshot permission) and the clipboard (with `wl-clipboard` or `xclip`) work on Wayland too.
@@ -248,7 +249,7 @@ For example, with a Windows desktop called Office and a MacBook:
 | "Ask Office to delete the old backups" | Office's question, "Should I delete ...?", is asked on the MacBook |
 | "Which PCs are linked?", "call Office desktop", "unlink Office" | List, rename, end it |
 
-If the firewall of one asks about Python or Full PC MCP, choose **Allow** (private networks); one of the two is enough. Guest and company networks often keep computers apart; then they can't find each other. What a linked computer can do is what you can do on it, so link only your own. Its owner sees every request in its window. A computer set to **Local only** answers only computers that are Local only too, and never uses a cloud model for them.
+If the firewall of one asks about Python or Full PC MCP, choose **Allow** (private networks); one of the two is enough. A Mac also needs **System Settings > Privacy & Security > Local Network** turned on for Jarvis. Guest and company networks often keep computers apart; then they can't find each other. What a linked computer can do is what you can do on it, so link only your own. Its owner sees every request in its window. A computer set to **Local only** answers only computers that are Local only too, and never uses a cloud model for them.
 
 ### Calendar and email
 

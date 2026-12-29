@@ -20,6 +20,7 @@ import secrets
 import socket
 import ssl
 import struct
+import sys
 import threading
 import time
 from pathlib import Path
@@ -33,6 +34,9 @@ CODE = re.compile(rf"(?<![A-Z0-9-])([{_LETTERS}]{{4}})[- ]([{_LETTERS}]{{4}})[- 
 CHUNK = 256 * 1024
 MOST = 2 * 1024 ** 3  # bytes of one file
 _FRAME = 1024 * 1024
+
+# macOS blocks the hellos and calls without an error anyone sees until the user allows them
+MAC_HINT = ". On this Mac, also check that Jarvis is allowed in System Settings > Privacy & Security > Local Network" if sys.platform == "darwin" else ""
 
 log = logging.getLogger("jarvis")
 
@@ -393,7 +397,7 @@ class Links:
                 return new[0]
         self.code = None
         raise LinkError("no computer with that code was found. Check the code, that both are on the same network, and that the firewall "
-                        "question on either one was answered with Allow")
+                        "question on either one was answered with Allow" + MAC_HINT)
 
     def rename(self, pid: str, name: str) -> str:
         with self.lock:
@@ -428,7 +432,7 @@ class Links:
     def find(self, name: str = "") -> Partner:
         pid = self.which(name)
         if not (p := self.online.get(pid)):
-            raise LinkError(f"{self.partners[pid]['name']} can't be reached now. It must be on, on the same network, with Full PC MCP running")
+            raise LinkError(f"{self.partners[pid]['name']} can't be reached now. It must be on, on the same network, with Full PC MCP running{MAC_HINT}")
         return p
 
     # -- finding each other --
