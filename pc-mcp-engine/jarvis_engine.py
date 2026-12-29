@@ -2085,6 +2085,15 @@ CORE_TOOLS = ("run_command", "list_dir", "read_file", "write_file", "delete_path
               "system_info", "web_fetch")
 FULL_TOOLS_CTX = 16384
 MIN_CTX = 4096  # the instructions and the core tools alone take 2.4K
+_SHORTCUT_WORDS = r"shortcut|tab\b|save|undo|redo|copy|paste|snap|zoom|refresh|desktop"
+_MENU_WORDS = r"|menu|export|full ?screen|go (?:back|forward)|new (?:window|folder|note)|bold|italic"  # any menu command, on a Mac
+
+
+def shortcut_words(system: str) -> re.Pattern:
+    """For training/make_data.py: the words on another system."""
+    return re.compile(rf"\b(?:{_SHORTCUT_WORDS}{_MENU_WORDS if system == 'darwin' else ''})", re.I)
+
+
 # With a small context, a request that sounds like one of the other tools gets it in place of core tools
 TOOL_WORDS = {n: re.compile(rf"\b(?:{words})", re.I) for names, words in (
     ("alert", r"alert|notify|(?:tell|let|text|ping|message|inform) me\b.*\b(?:when|once|if|as soon)|warn"),
@@ -2094,7 +2103,7 @@ TOOL_WORDS = {n: re.compile(rf"\b(?:{words})", re.I) for names, words in (
     ("media", r"music|song|play|pause|resume|volume|mute|unmute|louder|quieter|track|next|previous"),
     ("find_files", r"find|search|look for|where|locate|send|share|files?\b"),
     ("click_on show_labels", r"click|press|button|link|tab\b|select|tick|choose|labels|numbers"),
-    ("shortcut", r"shortcut|tab\b|save|undo|redo|copy|paste|snap|zoom|refresh|desktop"),
+    ("shortcut", _SHORTCUT_WORDS + (_MENU_WORDS if sys.platform == "darwin" else "")),
     ("show_panel change_panel", r"panel|graph|overlay|agents|monitor"),
     ("web_search", r"search|look up|google|news|latest|weather|price|who|what is"),
     ("make_office", r"word (?:file|doc)|docx?\b|excel|xlsx?|spread ?sheet|sheet|slides?|presentation|power ?point|pptx?|deck|csv|table"),
@@ -2129,6 +2138,11 @@ def tool_specs(names) -> list:
                                               "parameters": t.input_schema}} for n, t in _TOOLS.items() if n in names]
 
 
+# "press enter" also sounds like a click, and the click tools would leave no room for press_keys. macOS only so far
+KEYS_FIRST = sys.platform == "darwin"
+NAMES_A_KEY = re.compile(r"\b(?:press|hit|push|tap)\b(?!.*\bbutton).*\b(?:enter|return|escape|esc|tab|space(?:bar)?|arrow|page (?:up|down)|backspace|control|ctrl|alt|shift|command|option|f\d{1,2}|keys?)\b", re.I)
+
+
 def tools_for(text: str, ctx: int, sees: bool = False) -> list:
     """The tools a model with this context gets for a request: every one when they fit, else those the words point to, then the core
     ones, in the room the core ones alone would take. So a small model can do everything too, only not all of it at once."""
@@ -2138,8 +2152,10 @@ def tools_for(text: str, ctx: int, sees: bool = False) -> list:
     size = lambda n: len(json.dumps(tool_specs([n])))
     room = max(sum(map(size, CORE_TOOLS)), ctx)  # characters: about a quarter of the context
     said = [n for n in known if n in TOOL_WORDS and n not in CORE_TOOLS and TOOL_WORDS[n].search(text)]
+    if KEYS_FIRST and NAMES_A_KEY.search(text):
+        said.insert(0, "press_keys")
     picked = []
-    for n in [*said, *CORE_TOOLS]:
+    for n in dict.fromkeys([*said, *CORE_TOOLS]):
         if n in known and size(n) <= room:
             picked.append(n)
             room -= size(n)

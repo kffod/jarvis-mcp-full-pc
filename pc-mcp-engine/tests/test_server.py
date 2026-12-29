@@ -430,6 +430,15 @@ class Shortcuts(unittest.TestCase):
                         self.assertTrue(set(mods) <= set(server._VK), name)
         self.assertLessEqual({k for k in server._KEY_NAMES.values() if len(k) > 1}, set(server._VK))
 
+    def test_spelled_out_keys_are_refused(self):
+        for keys in ("^alt+r", "ctrl+s", "Ctrl + Shift + T", "^enter", "cmd+c", "%tab", "alt+{F4}"):
+            self.assertTrue(server.press_keys(keys).startswith("Error: nothing pressed"), keys)
+        for keys in ("^s", "^+t", "%{F4}", "{CTRL}c", "{WIN}+s", "{CTRL}+{ESC}", "+{TAB}", "^a", "hello", "^(ac)", "{DOWN 3}", " ", "%f", "1+2", "^%{RIGHT}", "{ENTER}"):
+            self.assertIsNone(server._SPELLED.search(keys), keys)
+        for table in (server._SYSTEM_KEYS, server._WINDOW_KEYS, server._MAC_EDIT, *server._APP_KEYS.values(), *server._MAC_KEYS.values()):
+            for keys in table.values():
+                self.assertIsNone(server._SPELLED.search(keys), keys)
+
     def test_aliases_lead_somewhere(self):
         known = set(server._SYSTEM_KEYS).union(*server._APP_KEYS.values())
         self.assertLessEqual(set(server._SHORTCUT_ALIASES.values()), known)
