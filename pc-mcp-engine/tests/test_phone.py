@@ -100,7 +100,12 @@ class Case(unittest.TestCase):
             self.file.write_text(json.dumps({"bot": "123456", "owner": OWNER, "offset": 0}), encoding="utf-8")
         args = {"on_text": lambda text, spoken: self.heard.append(text), "on_answer": lambda yes, qid: True, "transcribe": lambda a: "open notes",
                 "note": self.notes.append, **kw}
-        return phone.Phone(KEY, self.file, **args)
+        p = phone.Phone(KEY, self.file, **args)
+
+        def over(*a, **k):
+            raise SystemExit  # ends its thread: it would answer the next test's messages too
+        self.addCleanup(setattr, p, "_call", over)
+        return p
 
     def feed(self, p):
         for u in self.tg.updates:
