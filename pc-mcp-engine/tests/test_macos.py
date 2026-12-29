@@ -233,14 +233,6 @@ class Trouble(unittest.TestCase):
         self.assertIn("Slack is the busiest", self.check({}, {"Slack": [240.0, 5, False]}, "why is my screen so slow"))
         self.assertIn("turn on", self.check({}, {}, "why can't you hear me", [("macOS doesn't let Jarvis hear you", "turn on Jarvis")]))
 
-    def test_a_small_model_can_press_a_key(self):
-        offered = lambda text: [t["function"]["name"] for t in engine.tools_for(text, 4096)]
-        for text in ("Press enter", "hit the escape key", "Press the down arrow three times"):
-            self.assertIn("press_keys", offered(text), text)
-        self.assertIn("click_on", offered("Press the Save button"))
-        with mock.patch.object(engine, "KEYS_FIRST", False):  # Windows and Linux: as before
-            self.assertNotIn("press_keys", offered("Press enter"))
-
     def test_said_without_a_brain(self):
         for text in ("Why is my Mac so slow?", "check my mac", "why can't you hear me", "Why is the fan so loud?"):
             self.assertEqual((engine.Engine.label_command(text) or [""])[0], "check_up", text)

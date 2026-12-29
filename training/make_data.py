@@ -63,7 +63,7 @@ def on(osn: str):
     saved, words, keys = j._TOOLS, j.TOOL_WORDS["shortcut"], j.KEYS_FIRST
     table = tool_table(osn)
     j._TOOLS, j.TOOL_WORDS["shortcut"] = table, j.shortcut_words(osn)
-    j.KEYS_FIRST = osn == "darwin"
+    j.KEYS_FIRST = osn != "linux"
     try:
         yield
     finally:

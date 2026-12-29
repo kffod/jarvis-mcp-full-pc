@@ -2138,8 +2138,8 @@ def tool_specs(names) -> list:
                                               "parameters": t.input_schema}} for n, t in _TOOLS.items() if n in names]
 
 
-# "press enter" also sounds like a click, and the click tools would leave no room for press_keys. macOS only so far
-KEYS_FIRST = sys.platform == "darwin"
+# "press enter" also sounds like a click, and the click tools would leave no room for press_keys (Linux has no click tools)
+KEYS_FIRST = sys.platform in ("win32", "darwin")
 NAMES_A_KEY = re.compile(r"\b(?:press|hit|push|tap)\b(?!.*\bbutton).*\b(?:enter|return|escape|esc|tab|space(?:bar)?|arrow|page (?:up|down)|backspace|control|ctrl|alt|shift|command|option|f\d{1,2}|keys?)\b", re.I)
 
 
