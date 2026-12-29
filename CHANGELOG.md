@@ -15,7 +15,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
 - macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.
 - macOS: pictures given as `file:///` addresses show up in PDFs, and a finished PDF is no longer reported as failed when Chrome is just closing.
-- macOS: `training/make_data.py` finds your own conversations, and `finetune.py` shows the highest memory use.
+- macOS: `training/make_data.py` finds your own conversations, and `finetune.py` needs about 3 GB instead of 17 and shows its highest memory use.
 
 ## [1.8.0] - 2026-12-29
 

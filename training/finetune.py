@@ -72,6 +72,16 @@ def save(a, model, tok, state: dict):
     print(f"saved {out}", flush=True)
 
 
+def loss_of(model, ids: list, labels: list):
+    """The model's own loss. On a Mac the scores are made only for the few tokens it needs: all of them take 5 GB more."""
+    x = torch.tensor([ids], device=GPU)
+    if GPU != "mps":
+        return model(input_ids=x, labels=torch.tensor([labels], device=GPU)).loss
+    at = torch.tensor([i for i in range(len(labels) - 1) if labels[i + 1] != -100], device=GPU)
+    scores = model(input_ids=x, logits_to_keep=at).logits[0].float()
+    return torch.nn.functional.cross_entropy(scores, torch.tensor(labels, device=GPU)[at + 1])
+
+
 def train(a):
     from peft import LoraConfig, PeftModel, get_peft_model
     tok = AutoTokenizer.from_pretrained(a.base)
@@ -118,13 +128,15 @@ def train(a):
             if saved and step < saved["step"]:  # done before the interruption
                 step += (i + 1) % a.accum == 0 or i + 1 == len(data)
                 continue
-            x = torch.tensor([ids], device=GPU)
             with torch.autocast(GPU, dtype=dtype):
-                loss = model(input_ids=x, labels=torch.tensor([labels], device=GPU)).loss / a.accum
+                loss = loss_of(model, ids, labels) / a.accum
             if not math.isfinite(loss.item()):
                 raise SystemExit(f"the loss is {loss.item()} after step {step}: go on from the last checkpoint with --dtype bf16")
             scaler.scale(loss).backward()
             run.append(loss.item() * a.accum)
+            if GPU == "mps":
+                peak = max(peak, torch.mps.driver_allocated_memory())  # Metal keeps no maximum itself
+                torch.mps.empty_cache()  # examples differ in length, and it keeps a buffer for every size
             if (i + 1) % a.accum == 0 or i + 1 == len(data):
                 scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0)
@@ -133,9 +145,6 @@ def train(a):
                 sched.step()
                 opt.zero_grad(set_to_none=True)
                 step += 1
-                if GPU == "mps":
-                    peak = max(peak, torch.mps.driver_allocated_memory())  # Metal keeps no maximum itself
-                    torch.mps.empty_cache()  # examples differ in length, and it keeps a buffer for every size
                 if step % 10 == 0 or step == steps:
                     print(f"epoch {epoch + 1} step {step}/{steps} loss {sum(run) / len(run):.3f} "
                           f"({time.time() - t0:.0f}s, {(peak if GPU == 'mps' else torch.cuda.max_memory_allocated()) / 2**30:.1f} GB GPU)", flush=True)
