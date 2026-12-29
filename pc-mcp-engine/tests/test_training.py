@@ -27,7 +27,8 @@ class TrainingData(unittest.TestCase):
                     known = offered[call["name"]]
                     self.assertLessEqual(set(call["arguments"]), set(known["properties"]), call)
                     self.assertLessEqual(set(known.get("required", [])), set(call["arguments"]), call)
-                self.assertEqual("shortcut" in offered and osn != "win32", False)
+                self.assertFalse("shortcut" in offered and osn == "linux")
+            self.assertEqual("check_up" in make_data.tool_table(osn), osn == "darwin")
         self.assertEqual(engine._TOOLS, before)  # the engine's own list is as it was
 
     def test_the_check_is_not_in_the_training(self):

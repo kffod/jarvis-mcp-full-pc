@@ -421,7 +421,7 @@ const pages = [
   () => {
     const voices = cfg.tts_engine === 'xtts' ? hw.xtts_voices : hw.system_voices;
     return `<h1>Voice and phone</h1>
-      <p class="lead">Wake word: “<span id="wakeWord">${esc(cfg.name || 'Jarvis')}</span>”. Ctrl+Alt+V also talks or interrupts.</p>
+      <p class="lead">Wake word: “<span id="wakeWord">${esc(cfg.name || 'Jarvis')}</span>”. ${PLATFORM === 'darwin' ? 'Control+Option+V' : 'Ctrl+Alt+V'} also talks or interrupts.</p>
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <label class="field">Assistant's name (say it to wake it)<input id="assistantName" maxlength="30" value="${esc(cfg.name || 'Jarvis')}" placeholder="Jarvis"></label>
         <label class="field">Microphone<select id="mic">${hw.mics.map(m => opt(m, m, m === cfg.mic)).join('')}</select></label>
