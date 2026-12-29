@@ -182,6 +182,14 @@ def screen_note(brain: str) -> str:
 
 
 XTTS_GLOB = os.path.expanduser("~/.cache/huggingface/hub/models--tts-hub--XTTS-v2/snapshots/*/")
+
+
+def xtts_folder() -> str:
+    """Where the neural voice is, "" if it isn't all here: the folder is made first, its files come one by one."""
+    needed = ("model.pth", "config.json", "vocab.json", "speakers_xtts.pth")
+    return next((d for d in glob.glob(XTTS_GLOB) if all(os.path.isfile(d + f) for f in needed)), "")
+
+
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 0 off Windows
 
 
@@ -467,7 +475,7 @@ def detect() -> dict:
         "gpus": gpus, "torch": torch_plan(gpus), "ram_gb": _ram_gb(), "cpu_cores": os.cpu_count(),
         "mics": _mics(), "ffmpeg": bool(shutil.which("ffmpeg")),
         "whisper_cached": sorted(p.name.rsplit("-", 1)[-1] for p in hub.glob("models--Systran--faster-whisper-*")),
-        "xtts_cached": bool(glob.glob(XTTS_GLOB)),
+        "xtts_cached": bool(xtts_folder()),
         "xtts_voices": ["Damien Black", "Viktor Menelaos", "Torcull Diarmuid", "Royston Min", "Craig Gutsy",
                         "Andrew Chipper", "Claribel Dervla", "Ana Florence", "Sofia Hellen", "Gracie Wise"],
         "system_voices": _system_voices(),
@@ -1753,7 +1761,7 @@ class XttsVoice(_Voice):
         server.find_cuda_libs()
         from TTS.tts.configs.xtts_config import XttsConfig
         from TTS.tts.models.xtts import Xtts
-        d = glob.glob(XTTS_GLOB)[0]
+        d = xtts_folder()
         cfg = XttsConfig()
         cfg.load_json(d + "config.json")
         self.model = Xtts.init_from_config(cfg)
@@ -1927,7 +1935,7 @@ def xtts_loads() -> bool:
 
 
 def make_voice(on_play) -> _Voice:
-    if not (CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB) and xtts_loads()):
+    if not (CFG["tts_engine"] == "xtts" and xtts_folder() and xtts_loads()):
         return SystemVoice(on_play)
     try:
         return XttsVoice(on_play, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
@@ -3590,7 +3598,7 @@ def prepare():
         from faster_whisper.utils import download_model
         download_model(CFG["stt_model"])
         emit("progress", step="stt", text="Speech recognition ready", pct=100)
-        if CFG["tts_engine"] == "xtts" and not glob.glob(XTTS_GLOB) and xtts_loads():
+        if CFG["tts_engine"] == "xtts" and not xtts_folder() and xtts_loads():
             emit("progress", step="tts", text="Neural voice (XTTS-v2, about 1.8 GB)...", pct=None)
             download_voice()
         emit("progress", step="tts", text="Voice ready", pct=100)
@@ -3627,7 +3635,7 @@ def selftest(quick=False):
     if not quick:
         print("ears: Whisper + wake word on a synthetic command", file=sys.stderr)
         server._get_whisper()
-    if not quick and CFG["tts_engine"] == "xtts" and glob.glob(XTTS_GLOB):
+    if not quick and CFG["tts_engine"] == "xtts" and xtts_folder():
         sp = XttsVoice(lambda t: None, "cuda" if CFG["tts_device"] == "cuda" else "cpu")
         wav = sp.synth("Jarvis, what is my battery level?")
         audio16 = np.interp(np.arange(0, len(wav), 24000 / SR), np.arange(len(wav)), wav).astype(np.float32)

@@ -429,7 +429,7 @@ class Address(unittest.TestCase):
 class NeuralVoiceFallback(unittest.TestCase):
     def setUp(self):
         for p in (mock.patch.dict(engine.CFG, {"tts_engine": "xtts", "tts_device": "cpu"}),
-                  mock.patch.object(engine.glob, "glob", return_value=["xtts/"]),  # model downloaded
+                  mock.patch.object(engine, "xtts_folder", lambda: "x/"),  # model downloaded
                   mock.patch.object(engine, "SystemVoice", return_value="system"),
                   mock.patch.object(engine, "XttsVoice", return_value="neural")):
             p.start()
@@ -674,6 +674,25 @@ class VoiceDownload(unittest.TestCase):
                 time.sleep(0.05)
                 self.assertEqual(len(seen), count)  # nothing comes after the end
         return seen
+
+    def test_a_half_finished_voice_is_downloaded_again(self):
+        folder = Path(tempfile.mkdtemp()) / "snapshots" / "1"
+        folder.mkdir(parents=True)
+        cfg = {"tts_engine": "xtts", "local_enabled": False}
+        fetched, whisper = [], types.SimpleNamespace(download_model=lambda name: None)
+        with mock.patch.object(engine, "XTTS_GLOB", str(folder.parent / "*") + os.sep), mock.patch.dict(engine.CFG, cfg), \
+                mock.patch.object(engine, "xtts_loads", lambda: True), mock.patch.object(engine, "emit"), \
+                mock.patch.object(engine, "download_voice", lambda: fetched.append(1)), mock.patch.dict(sys.modules, {"faster_whisper.utils": whisper}):
+            for name in ("config.json", "vocab.json", "speakers_xtts.pth"):
+                (folder / name).write_text("x")
+            self.assertEqual(engine.xtts_folder(), "")
+            self.assertIsInstance(engine.make_voice(None), engine.SystemVoice)
+            engine.prepare()
+            self.assertEqual(fetched, [1])
+            (folder / "model.pth").write_text("x")
+            self.assertEqual(engine.xtts_folder(), str(folder) + os.sep)
+            engine.prepare()
+            self.assertEqual(fetched, [1])  # all here: not again
 
     def test_finished_files_kept_elsewhere_count_once(self):
         root = Path(tempfile.mkdtemp())
