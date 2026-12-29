@@ -137,6 +137,25 @@ class Screen(unittest.TestCase):
         self.assertEqual(server.spoken_shortcut("mission control"), "task view")
         self.assertEqual(engine.Engine.label_command("copy this"), ("shortcut", {"action": "copy"}))
 
+    def test_hiding_a_window_minimizes_it_and_never_closes_it(self):
+        said = engine.Engine.label_command
+        for text in ("Hide this window for now.", "hide the window", "Please hide my current window", "Minimize this", "tuck this window away",
+                     "Put this window away", "minimise it please", "put the window down to the dock"):
+            self.assertEqual(said(text), ("window", {"action": "minimize"}), text)
+        self.rows = [row("Google Chrome", "Notes on installing"), row("Terminal", "zsh")]
+        for text in ("Tuck away the Terminal window.", "Put terminal down to the taskbar.", "hide the terminal window for a minute", "minimize Terminal"):
+            self.assertEqual({k: v.lower() for k, v in said(text)[1].items()}, {"action": "minimize", "title": "terminal"}, text)
+        for text in ("hide terminal", "hide notes.txt", "hide the other window", "minimize all", "hide the install window", "minimize Slack", "hide this window and open Notes",
+                     "don't hide this window", "put this window on the left", "close this window", "put notes in my folder", "hide this", "minimize terminal and open Notes"):
+            self.assertNotEqual((said(text) or [""])[0], "window", text)
+        self.assertEqual(said("hide the numbers"), ("show_labels", {"hide": True}))
+        self.assertEqual(said("hide the graphs")[0], "show_panel")
+        self.assertIn("Minimized", server.window(**said("hide the terminal window")[1]))
+        self.assertEqual(self.did, [("minimize", "Terminal")])
+        for system in ("win32", "linux"):  # as before there
+            with mock.patch.object(engine.sys, "platform", system), mock.patch.object(server, "spoken_shortcut", lambda t: ""):
+                self.assertIsNone(said("hide this window"))
+
     def test_any_menu_command_by_name_and_risky_ones_ask(self):
         self.menu = [{"name": n, "path": f"File > {n}", "ax": n} for n in ("Export as PDF", "Empty Bin", "Export")]
         self.assertIn("Chose File > Export as PDF", server.shortcut("export as pdf"))
