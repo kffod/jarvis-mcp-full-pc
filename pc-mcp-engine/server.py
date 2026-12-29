@@ -35,6 +35,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import ImageGrab
 
 import agenda as _agenda  # weather, calendar and mail
+import mac_ax  # windows, buttons and menus on a Mac
 import office  # Word, Excel and PowerPoint files, and reading documents
 import pdf  # the page layout for make_pdf
 
@@ -1153,55 +1154,33 @@ _WINDOW_ACTIONS = {"focus": "Focused", "minimize": "Minimized", "maximize": "Max
 # macOS / Linux windows are rows: {"title", "app", "front": the active window, "ax" (macOS) or "id" (X11)}, front to back
 
 
-def _ax(element, attribute):
-    from ApplicationServices import AXUIElementCopyAttributeValue
-    err, value = AXUIElementCopyAttributeValue(element, attribute, None)
-    return None if err else value
-
-
-def _mac_windows() -> list:
-    """Through the Accessibility API (no Automation prompt). NSWorkspace's app list is not used: without a main run
-    loop it never updates, while the Quartz window list is read fresh every time."""
-    import Quartz
-    from ApplicationServices import (AXUIElementCreateApplication, AXUIElementCreateSystemWide, AXUIElementGetPid,
-                                     kAXFocusedApplicationAttribute, kAXTitleAttribute, kAXWindowsAttribute)
-    infos = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []
-    apps = {}  # pid -> app name, front to back
-    for info in infos:
-        if info.get(Quartz.kCGWindowLayer) == 0:  # normal app windows; menu bar, Dock and overlays sit on other layers
-            apps.setdefault(int(info[Quartz.kCGWindowOwnerPID]), str(info.get(Quartz.kCGWindowOwnerName) or "?"))
-    focused = _ax(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute)
-    front = AXUIElementGetPid(focused, None)[1] if focused is not None else -1
-    rows = []
-    for pid, app in apps.items():
-        for n, w in enumerate(_ax(AXUIElementCreateApplication(pid), kAXWindowsAttribute) or []):
-            rows.append({"title": str(_ax(w, kAXTitleAttribute) or ""), "app": app, "pid": pid,
-                         "front": pid == front and n == 0, "ax": w})
-    return sorted(rows, key=lambda r: not r["front"])
-
-
-def _mac_window_do(row: dict, action: str):
+def _mac_window_do(row: dict, action: str) -> bool:
+    """Do it and say whether it worked. "snap left" and "snap right" too."""
     from AppKit import NSRunningApplication
-    from ApplicationServices import (AXUIElementCreateApplication, AXUIElementPerformAction,
-                                     AXUIElementSetAttributeValue, kAXCloseButtonAttribute, kAXMainAttribute,
-                                     kAXMinimizedAttribute, kAXPressAction, kAXRaiseAction, kAXZoomButtonAttribute)
+    from ApplicationServices import AXUIElementCreateApplication, AXUIElementPerformAction, AXUIElementSetAttributeValue
     w = row["ax"]
-    if action in ("focus", "restore"):
-        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, False)
+    if action == "restore":
+        return mac_ax.unfill(w)
+    if action in ("maximize", "snap left", "snap right"):
+        return mac_ax.fill(w, action.removeprefix("maximize").removeprefix("snap "))
+    if action == "focus":
+        AXUIElementSetAttributeValue(w, "AXMinimized", False)
         app = NSRunningApplication.runningApplicationWithProcessIdentifier_(row["pid"])
         if app is not None and app.bundleIdentifier():  # activateWithOptions_ is unreliable from the background on 14+
             subprocess.run(["open", "-b", app.bundleIdentifier()], capture_output=True, timeout=10)
         else:
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(row["pid"]), "AXFrontmost", True)
-        AXUIElementSetAttributeValue(w, kAXMainAttribute, True)
-        AXUIElementPerformAction(w, kAXRaiseAction)
-    elif action == "minimize":
-        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, True)
-    else:  # the green (zoom) or red (close) title-bar button, like a click; close may ask to save
-        button = _ax(w, kAXZoomButtonAttribute if action == "maximize" else kAXCloseButtonAttribute)
-        if button is None:
-            raise _Unavailable(f"Error: '{row['title'] or row['app']}' has no {action} button.")
-        AXUIElementPerformAction(button, kAXPressAction)
+        AXUIElementSetAttributeValue(w, "AXMain", True)
+        AXUIElementPerformAction(w, "AXRaise")
+        return _wait_for(lambda: mac_ax.is_front(row["pid"]), 1.5)
+    if action == "minimize":
+        AXUIElementSetAttributeValue(w, "AXMinimized", True)
+        return _wait_for(lambda: mac_ax.attr(w, "AXMinimized"), 1.5)
+    button = mac_ax.attr(w, "AXCloseButton")  # the red one, like a click; the app may ask to save
+    if button is None:
+        raise _Unavailable(f"Error: '{row['title'] or row['app']}' has no close button.")
+    AXUIElementPerformAction(button, "AXPress")
+    return _wait_for(lambda: mac_ax.closed(w), 2)
 
 
 def _x11():
@@ -1336,7 +1315,7 @@ def _pick_window(rows: list, title: str, wayland: bool = False):
 
 def _unix_windows() -> list:
     _need_display("see and control windows")
-    return _mac_windows() if IS_MAC else _x11_windows()
+    return mac_ax.windows() if IS_MAC else _x11_windows()
 
 
 def _not_found(title: str) -> str:
@@ -1352,7 +1331,11 @@ def _unix_target(window_title: str):
     row = _pick_window(_unix_windows(), window_title, WAYLAND)
     if not row:
         return None, _not_found(window_title)
-    (_mac_window_do if IS_MAC else _x11_window_do)(row, "focus")
+    if IS_MAC:
+        if not (row["front"] and mac_ax.is_front(row["pid"])) and not _mac_window_do(row, "focus"):
+            return None, f"Error: nothing sent, '{row['title'] or row['app']}' could not be brought to the front."
+    else:
+        _x11_window_do(row, "focus")
     time.sleep(0.25)  # let it take focus before keys arrive
     return row, row["title"] or row["app"]
 
@@ -1369,8 +1352,13 @@ def _window_unix(action: str, title: str) -> str:
     row = _pick_window(rows, title, WAYLAND)
     if not row:
         return _not_found(title)
-    (_mac_window_do if IS_MAC else _x11_window_do)(row, action)
-    return f"{_WINDOW_ACTIONS[action]}: {row['title'] or row['app']}"
+    name = row["title"] or row["app"]
+    if not IS_MAC:
+        _x11_window_do(row, action)
+    elif not _mac_window_do(row, action):
+        return _unsure(f"'{name}' was asked to close but is still open. It may be asking whether to save" if action == "close"
+                       else f"'{name}' did not {action}")
+    return f"{'Closed' if IS_MAC and action == 'close' else _WINDOW_ACTIONS[action]}: {name}"
 
 
 @tool
@@ -1485,11 +1473,10 @@ def _match_controls(name: str, controls: list) -> list:
     return [c for r, c in close if r == best] if best >= 0.8 else []
 
 
-def _set_labels(h, controls: list):
-    import win32gui
+def _set_labels(h, controls: list, title: str):
     items = [{"n": i, **c} for i, c in enumerate(controls[:MAX_LABELS], 1)]
     tmp = LABELS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"window": h, "title": win32gui.GetWindowText(h), "until": time.time() + LABELS_SECONDS,
+    tmp.write_text(json.dumps({"window": h, "title": title, "until": time.time() + LABELS_SECONDS,
                                "items": items}), encoding="utf-8")
     os.replace(tmp, LABELS_FILE)
     return "\n".join(f"{c['n']} {c['kind']} '{c['name'] or 'no name'}'" for c in items)
@@ -1529,11 +1516,118 @@ def _click_control(h, c: dict, button: str, double: bool) -> str:
     return f"Clicked {label} in {title}." + (f" Now in front: '{front}'." if front and front != title else "")
 
 
-# registered only on Windows; elsewhere the model isn't offered them
-_windows_tool = tool if IS_WIN else (lambda fn: fn)
+# ---- the same on a Mac ----
+
+_RISKY_MENU = re.compile(_RISKY_BUTTON.pattern + r"|\b(?:empty|clear|move to (?:the )?(?:bin|trash)|log ?out|sign ?out|revert)\b", re.I)
+_NO_TITLES = ("Safari", "Arc")  # they don't say which of their windows are private, so what is in them is never told
 
 
-@_windows_tool
+def _mac_click(row: dict, c: dict, button: str, double: bool) -> str:
+    label, title = f"{c['kind']} '{c['name'] or 'no name'}'", row["title"] or row["app"]
+    if c["kind"] not in ("field", "tab") and _RISKY_MENU.search(c["name"]) and not _voice_confirm(f"click {c['name']} in {title[:60]}"):
+        return _declined(f"clicking {label}")
+    hide_labels()
+    if not _mac_window_do(row, "focus"):
+        return f"Error: not clicked, {title} could not be brought to the front."
+    time.sleep(0.2)
+    if mac_ax.owner_at(c["x"], c["y"]) not in (row["pid"], -1):
+        return f"Error: not clicked, {label} is covered by another window."
+    _pointer_to(c["x"], c["y"])
+    _click_unix(button, 2 if double else 1)
+    time.sleep(0.4)
+    front = next((r["title"] or r["app"] for r in mac_ax.windows() if r["front"]), "")
+    return f"Clicked {label} in {title}." + (f" Now in front: '{front}'." if front and front != title else "")
+
+
+def _mac_menu(row: dict, name: str) -> str:
+    """Choose a command from the app's menus by its name; "" when it has none called that."""
+    title, plain = row["title"] or row["app"], lambda s: " ".join(re.findall(r"\w+", s.lower()))
+    commands = list({plain(c["path"]): c for c in reversed(mac_ax.menu(row["pid"]))}.values())[::-1]  # the first of two alike: the one that asks
+    hits = [c for c in commands if plain(c["path"]) == plain(name)] or _match_controls(name, commands)
+    if not hits:
+        return ""
+    if len(hits) > 1:
+        return f"Not clicked: {len(hits)} menu commands of {row['app']} fit '{name}'. Ask which one:\n" + "\n".join(h["path"] for h in hits[:12])
+    path = hits[0]["path"]
+    if (_RISKY_MENU.search(path) or hits[0]["name"].lower().startswith("send")) and not _voice_confirm(f"choose {path} in {row['app']}"):
+        return _declined(f"choosing {path}")
+    if not _mac_window_do(row, "focus"):
+        return f"Error: nothing done, {title} could not be brought to the front."
+    if not mac_ax.press(hits[0]["ax"]):
+        return f"Error: {row['app']} did not accept the menu command {path}."
+    return f"Chose {path} in {title}."
+
+
+def _mac_click_on(name: str, window_title: str, button: str, double: bool) -> str:
+    rows, shown = _unix_windows(), labels_now()
+    if shown and name.strip().isdigit():
+        c = next((c for c in shown["items"] if c["n"] == int(name)), None)
+        if not c:
+            return f"Not found: there is no number {name.strip()} on screen."
+        row = next((r for r in rows if [r["pid"], r["title"]] == shown["window"]), None)
+        if row and _mac_window_do(row, "focus"):
+            with mac_ax.page_open(row):
+                now = mac_ax.controls(row["ax"])
+        else:
+            now = []
+        if not any(k["name"] == c["name"] and k["kind"] == c["kind"] and abs(k["x"] - c["x"]) + abs(k["y"] - c["y"]) < 12 for k in now):
+            hide_labels()
+            return "Error: not clicked, the window changed since the numbers were shown. Show them again."
+        return _mac_click(row, c, button, double)
+    row = _pick_window(rows, window_title)
+    if not row:
+        return _not_found(window_title)
+    title = row["title"] or row["app"]
+    _mac_window_do(row, "focus")  # a browser tells what is on its page only while it can be seen
+    with mac_ax.page_open(row):
+        hits = _match_controls(name, mac_ax.controls(row["ax"]))
+    if len(hits) > 1:
+        return f"Not clicked: {len(hits)} things in {title} fit '{name}'. They are numbered on screen now:\n{_set_labels([row['pid'], row['title']], hits, title)}"
+    if hits:
+        return _mac_click(row, hits[0], button, double)
+    return (_mac_menu(row, name) if button == "left" else "") or (
+        f"Not found: nothing called '{name}' can be clicked in {title}. It may be off screen (scroll), or the app may not "
+        "name its buttons: use show_labels to see what there is, or a screenshot and mouse_click.")
+
+
+def _mac_show_labels(window_title: str) -> str:
+    row = _pick_window(_unix_windows(), window_title)
+    if not row:
+        return _not_found(window_title)
+    title = row["title"] or row["app"]
+    _mac_window_do(row, "focus")
+    with mac_ax.page_open(row):
+        controls = mac_ax.controls(row["ax"])
+    if not controls:
+        return f"Not found: {title} doesn't tell macOS about its buttons. Use a screenshot and mouse_click."
+    more = f"\n({len(controls) - MAX_LABELS} more not numbered)" if len(controls) > MAX_LABELS else ""
+    return f"Numbered in {title}:\n{_set_labels([row['pid'], row['title']], controls, title)}{more}"
+
+
+def _mac_screen_context() -> str:
+    try:
+        rows = _unix_windows()
+    except _Unavailable:
+        return ""
+    short = lambda s, n=100: " ".join(s.split())[:n]
+    private = lambda r: bool(_PRIVATE.search(r["title"] + r["app"]) or "(private)" in r["title"].lower())  # Brave
+    title = lambda r: r["app"] if r["app"] in _NO_TITLES else r["title"] or r["app"]
+    row, lines = _pick_window(rows, ""), []
+    if row and not private(row):
+        lines.append(f"Active window: {short(title(row))} ({row['app']})")
+        if row["app"] not in _NO_TITLES and (picked := short(mac_ax.selected_text(row["pid"]), 500)):
+            lines.append(f"Selected text: {picked}")
+    others = list(dict.fromkeys(short(title(r), 60) for r in rows if r is not row and not r["small"] and not private(r) and not _row_is_jarvis(r)))[:6]
+    if others:
+        lines.append("Also open: " + "; ".join(others))
+    return "\n".join(lines)
+
+
+# registered only on Windows and macOS; on Linux the model isn't offered them
+_desktop_tool = tool if IS_WIN or IS_MAC else (lambda fn: fn)
+
+
+@_desktop_tool
 def click_on(name: str, window_title: str = "", button: str = "left", double: bool = False) -> str:
     """Click a button, link, tab, menu item, checkbox or field by its name, e.g. 'Save' or 'View Details', or by its number
     while show_labels numbers are on screen, e.g. '7'. No screenshot needed: faster and surer than mouse_click. If several
@@ -1542,6 +1636,8 @@ def click_on(name: str, window_title: str = "", button: str = "left", double: bo
     button = button.lower()
     if button not in _BUTTONS:
         return "Error: button must be left, right or middle"
+    if IS_MAC:
+        return _mac_click_on(name, window_title, button, double)
     import win32gui
     shown = labels_now()
     if shown and name.strip().isdigit():
@@ -1561,17 +1657,19 @@ def click_on(name: str, window_title: str = "", button: str = "left", double: bo
         return (f"Not found: nothing called '{name}' can be clicked in {title}. It may be off screen (scroll), or the app may not "
                 "name its buttons: use show_labels to see what there is, or a screenshot and mouse_click.")
     if len(hits) > 1:
-        return f"Not clicked: {len(hits)} things in {title} fit '{name}'. They are numbered on screen now:\n{_set_labels(h, hits)}"
+        return f"Not clicked: {len(hits)} things in {title} fit '{name}'. They are numbered on screen now:\n{_set_labels(h, hits, title)}"
     return _click_control(h, hits[0], button, double)
 
 
-@_windows_tool
+@_desktop_tool
 def show_labels(window_title: str = "", hide: bool = False) -> str:
     """Put a number on everything clickable in a window, so the user can say "click 7", and list the numbers with their
     names. They go away after a click, after a minute, or with hide=true. Then click_on('7')."""
     if hide:
         hide_labels()
         return "The numbers are gone."
+    if IS_MAC:
+        return _mac_show_labels(window_title)
     h, title = _target(window_title)
     if not h:
         return title
@@ -1579,12 +1677,14 @@ def show_labels(window_title: str = "", hide: bool = False) -> str:
     if not controls:
         return f"Not found: {title} doesn't tell Windows about its buttons. Use a screenshot and mouse_click."
     more = f"\n({len(controls) - MAX_LABELS} more not numbered)" if len(controls) > MAX_LABELS else ""
-    return f"Numbered in {title}:\n{_set_labels(h, controls)}{more}"
+    return f"Numbered in {title}:\n{_set_labels(h, controls, title)}{more}"
 
 
 def screen_context() -> str:
     """The active window, what's selected in it and the other open windows, in a few lines. Never private browsing,
     password managers or password fields. "" when there's nothing to tell."""
+    if IS_MAC:
+        return _mac_screen_context()
     if not IS_WIN:
         return ""
     import win32gui
@@ -1692,6 +1792,49 @@ _SHORTCUT_ALIASES = {"desktop": "show desktop", "undo close tab": "reopen tab", 
                      "new document": "new file", "save file": "save", "save document": "save", "find on page": "find"}
 
 
+# The same names on a Mac (^ is Command there). By the app's name, not its program file.
+_MAC_SYSTEM = {"show desktop": ["open", "-a", "Mission Control", "--args", "1"],
+               "task view": ["open", "-a", "Mission Control"], "file explorer": ["open", "-a", "Finder"],
+               "settings": ["open", "-a", "System Settings"], "task manager": ["open", "-a", "Activity Monitor"],
+               "snipping tool": ["open", "-a", "Screenshot"], "next desktop": 124, "previous desktop": 123}  # or Control and that arrow
+_MAC_WINDOW = {"close window": "close", "snap left": "snap left", "snap right": "snap right"}  # done to the window, without keys
+_MAC_EDIT = {"copy": "^c", "cut": "^x", "paste": "^v", "undo": "^z", "redo": "^+z", "select all": "^a", "save": "^s", "find": "^f",
+             "print": "^p", "scroll down": "{PGDN}", "scroll up": "{PGUP}", "top": "^{HOME}", "bottom": "^{END}",
+             "emoji panel": "{CTRL}^{SPACE}", "full screen": "{CTRL}^f"}
+_MAC_BROWSER = {**_MAC_EDIT, **_ZOOM_KEYS, **_TAB_KEYS, "reopen tab": "^+t", "go back": "^[", "go forward": "^]", "refresh": "^r",
+                "hard refresh": "^+r", "address bar": "^l", "bookmark page": "^d", "browser history": "{WIN}y",
+                "browser downloads": "^+j", "new window": "^n", "private window": "^+n", "developer tools": "^%i"}
+_MAC_OFFICE = {**_MAC_EDIT, "redo": "{WIN}y", "bold": "^b", "italic": "^i", "underline": "^u", "new file": "^n", "open file": "^o",
+               "save as": "^+s", "top": "", "bottom": ""}  # Command and the arrows move by paragraph or cell there
+_MAC_CODE = {**_MAC_EDIT, **_ZOOM_KEYS, "print": "", "command palette": "^+p", "open file": "^p", "new file": "^n", "terminal": "{CTRL}`",
+             "search files": "^+f", "replace": "^%f", "close tab": "^w", "next tab": "^%{RIGHT}", "previous tab": "^%{LEFT}",
+             "reopen tab": "^+t", "toggle comment": "^/", "format document": "%+f", "go to line": "{CTRL}g", "side bar": "^b", "new window": "^+n"}
+_MAC_TERMINAL = {**{k: v for k, v in _MAC_EDIT.items() if k not in ("cut", "undo", "redo", "save", "top", "bottom")}, **_ZOOM_KEYS, **_TAB_KEYS,
+                 "interrupt program": "{CTRL}c", "new window": "^n"}
+_MAC_KEYS = {
+    **dict.fromkeys(("Google Chrome", "Microsoft Edge", "Brave Browser", "Vivaldi"), _MAC_BROWSER),
+    "Safari": {**_MAC_BROWSER, "hard refresh": "^%r", "browser downloads": "^%l"},
+    "Firefox": {**_MAC_BROWSER, "private window": "^+p", "browser downloads": "^j", "browser history": "^+h"},
+    "Finder": {**{k: v for k, v in _MAC_EDIT.items() if k not in ("save", "print", "top", "bottom")}, **_TAB_KEYS, "new folder": "^+n",
+               "rename": "{ENTER}", "go back": "^[", "go forward": "^]", "parent folder": "{WIN}{UP}", "address bar": "^+g", "properties": "^i",
+               "new window": "^n"},
+    **dict.fromkeys(("Code", "Cursor"), _MAC_CODE),
+    **dict.fromkeys(("Terminal", "iTerm2"), _MAC_TERMINAL),
+    "Microsoft Word": {**_MAC_OFFICE, "replace": "^+h"},
+    "Microsoft Excel": {**_MAC_OFFICE, "replace": "{CTRL}h", "sum": "^+t", "filter": "^+f", "new sheet": "+{F11}", "edit cell": "{CTRL}u"},
+    "Microsoft PowerPoint": {**_MAC_OFFICE, "new slide": "^+n", "start slide show": "^+{ENTER}"},
+    "Microsoft Outlook": {**{k: v for k, v in _MAC_EDIT.items() if k not in ("find", "top", "bottom")}, "new email": "^n", "reply": "^r",
+                          "reply all": "^+r", "forward email": "^j", "search": "^%f", "send email": "^{ENTER}"},
+    "Mail": {**_MAC_EDIT, "new email": "^n", "reply": "^r", "reply all": "^+r", "forward email": "^+f", "search": "^%f", "send email": "^+d"},
+    "TextEdit": {**_MAC_EDIT, "new file": "^n", "open file": "^o", "save as": "^%+s", "bold": "^b", "italic": "^i", "underline": "^u"},
+    "Notes": {**{k: v for k, v in _MAC_EDIT.items() if k != "save"}, "new file": "^n", "search": "^%f", "bold": "^b", "italic": "^i", "underline": "^u"},
+}
+if IS_MAC:
+    _SHORTCUT_ALIASES |= {"mission control": "task view", "finder": "file explorer", "system settings": "settings", "new note": "new file",
+                          "system preferences": "settings", "activity monitor": "task manager", "get info": "properties",
+                          "go to folder": "address bar", "new finder window": "new window", "toggle full screen": "full screen"}
+
+
 def _shortcut_name(said: str, known) -> str:
     """The known shortcut that is all of what was said ("Open a new tab, please." -> "new tab"), or ""."""
     skip = {"a", "an", "the", "this", "my", "please", "can", "could", "you", "now", "to"}
@@ -1709,19 +1852,60 @@ def _shortcuts_in(h) -> dict:
     return {k: v for k, v in {**_SYSTEM_KEYS, **(_WINDOW_KEYS if h else {}), **app}.items() if v}
 
 
+def _mac_shortcuts_in(row) -> dict:
+    """name -> keys, a window action or a program to start"""
+    app = _MAC_KEYS.get(row["app"], _MAC_EDIT) if row else {}
+    return {k: v for k, v in {**_MAC_SYSTEM, **(_MAC_WINDOW if row else {}), **app}.items() if v}
+
+
+def _mac_shortcut(action: str, window_title: str) -> str:
+    row = _pick_window(_unix_windows(), window_title)
+    if window_title.strip() and not row:
+        return _not_found(window_title)
+    known, where = _mac_shortcuts_in(row), (row["title"] or row["app"]) if row else "macOS"
+    listing = f"Shortcuts in {where}: " + ", ".join(known)
+    if not action.strip():
+        return listing + ". Any command in the app's menus works too, by its name."
+    name = _shortcut_name(action, known)
+    if name in _MAC_SYSTEM:
+        if isinstance(_MAC_SYSTEM[name], int):
+            mac_ax.key(_MAC_SYSTEM[name], "Control", "SecondaryFn", "NumericPad")
+            return f"Sent '{name}' to macOS. Nothing changes when there is no other desktop that way."
+        ran = subprocess.run(_MAC_SYSTEM[name], capture_output=True, text=True, timeout=15)
+        return f"Error: macOS did not do '{name}': {ran.stderr.strip()[:200]}" if ran.returncode else f"Did '{name}' in macOS"
+    if not name:
+        return (row and _mac_menu(row, action)) or f"Not found: no shortcut or menu command called '{action}' is known there. Use press_keys if you know its keys.\n{listing}"
+    if name in _MAC_WINDOW:
+        return f"Did '{name}' in {where}" if _mac_window_do(row, _MAC_WINDOW[name]) else _unsure(f"'{name}' did not finish in {where}")
+    if name == "send email" and not _voice_confirm(f"send the email {where[:60]}"):
+        return _declined("sending the email")
+    done = _press_keys_unix(known[name], window_title)
+    return f"Did '{name}' ({known[name]}) in {where}" if done.startswith("Pressed") else done
+
+
 def spoken_shortcut(text: str) -> str:
     """The shortcut a whole spoken request names, if the window the user is working in has it; else ""."""
+    if IS_MAC:
+        name = _shortcut_name(text, set(_MAC_SYSTEM).union(_MAC_WINDOW, _MAC_EDIT, *_MAC_KEYS.values())) if len(text) <= 60 else ""
+        if not name or name in _MAC_SYSTEM:
+            return name
+        try:
+            return _shortcut_name(text, _mac_shortcuts_in(_pick_window(_unix_windows(), "")))
+        except _Unavailable:
+            return name  # shortcut() says which permission is missing
     known = set(_SYSTEM_KEYS).union(_WINDOW_KEYS, _EDIT_KEYS, *_APP_KEYS.values())
     if not IS_WIN or len(text) > 60 or not _shortcut_name(text, known):
         return ""  # most requests: without looking at the windows
     return _shortcut_name(text, _shortcuts_in(_find_window("")))
 
 
-@_windows_tool
+@_desktop_tool
 def shortcut(action: str = "", window_title: str = "") -> str:
     """Do something in an app with its keyboard shortcut, by name: 'new tab', 'save', 'reopen tab', 'command palette', 'snap left',
     'show desktop', 'clipboard history'. It knows the right keys for each app, so use it before press_keys, click_on or the mouse.
     action empty = list what the window has. window_title: part of its title or app name; empty = the window the user is working in."""
+    if IS_MAC:
+        return _mac_shortcut(action, window_title)
     import win32gui
     h = _find_window(window_title)
     if window_title.strip() and not h:
@@ -3459,8 +3643,10 @@ def _gateway_dns_wifi() -> tuple:
     if IS_MAC:
         gw = re.search(r"gateway:\s*(\S+)", _out(["route", "-n", "get", "default"]))
         dns = sorted(set(re.findall(r"nameserver\[\d+\]\s*:\s*(\S+)", _out(["scutil", "--dns"]))))
-        ssid = re.search(r"Current Wi-Fi Network:\s*(.+)", _out(["networksetup", "-getairportnetwork", "en0"]))
-        return gw.group(1) if gw else "", ", ".join(dns), ssid.group(1).strip() if ssid else ""
+        port = re.search(r"Hardware Port: Wi-Fi\s+Device: (\S+)", _out(["networksetup", "-listallhardwareports"]))
+        ssid = re.search(r"^\s*SSID : (.+)$", _out(["ipconfig", "getsummary", port.group(1)]), re.M) if port else None
+        name = ssid.group(1).strip() if ssid else ""
+        return gw.group(1) if gw else "", ", ".join(dns), "connected (macOS hides the network's name)" if name == "<redacted>" else name
     gw = re.search(r"default via (\S+)", _out(["ip", "route", "show", "default"]))
     dns = re.findall(r"DNS Servers?:\s*(.+)", _out(["resolvectl", "status"])) or \
         re.findall(r"^nameserver\s+(\S+)", Path("/etc/resolv.conf").read_text() if Path("/etc/resolv.conf").exists() else "", re.M)
@@ -3511,6 +3697,8 @@ def listening_ports(port: int = 0) -> str:
                 rows.add(("TCP" if tcp else "UDP", c.laddr.ip, c.laddr.port, c.pid))
     except psutil.AccessDenied:  # macOS without root: lsof shows the user's own programs
         for m in re.finditer(r"^(\S+)\s+(\d+)\s.*?\s(TCP|UDP)\s+(\S+):(\d+)", _out(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP"]), re.M):
+            if "->" in m.group(4):  # a connection to somewhere, not a listener
+                continue
             rows.add((m.group(3), m.group(4).strip("[]").replace("*", "0.0.0.0"), int(m.group(5)), int(m.group(2))))
     rows = sorted((r for r in rows if not port or r[2] == port), key=lambda r: (r[2], r[0], r[1], r[3] or 0))
     if not rows:
@@ -3638,6 +3826,11 @@ def _size(n: float) -> str:
         n /= 1024
 
 
+def _on_disk(st) -> int:
+    """The space a file takes. On a Mac, disk images and files kept in iCloud or OneDrive say a size they don't take."""
+    return st.st_blocks * 512 if IS_MAC else st.st_size
+
+
 def _walk(root: str, deadline: float, on_entry, skip=frozenset()) -> bool:
     """Every file and folder under root, depth first, without following links or Windows junctions (which loop back,
     e.g. "Application Data"); folders whose lowercase name is in skip are not entered. False: stopped at deadline."""
@@ -3693,13 +3886,13 @@ def disk_hogs(path: str = "~", top: int = 15) -> str:
 
                 def count(e, is_dir, folder=folder):
                     if not is_dir:
-                        size = e.stat(follow_symlinks=False).st_size
+                        size = _on_disk(e.stat(follow_symlinks=False))
                         folder[0] += size
                         add_file(e, size)
                 complete &= _walk(c.path, deadline, count)
                 folders[c.name] = folder[0]
             elif c.is_file(follow_symlinks=False):
-                add_file(c, c.stat(follow_symlinks=False).st_size)
+                add_file(c, _on_disk(c.stat(follow_symlinks=False)))
         except OSError:
             continue
     lines = [f"{root}: {_size(total)} in files" + ("" if complete else " so far (stopped after 60 s: the numbers are partial)")]
@@ -3745,6 +3938,123 @@ def find_files(name: str = "*", path: str = "~", min_size_mb: float = 0, modifie
     return "\n".join(lines)
 
 
+_CRASHED = {"SIGSEGV": "it used memory it may not (a fault in the app or a plug-in)", "SIGBUS": "it used memory it may not (a fault in the app or a plug-in)",
+            "SIGTRAP": "it stopped itself when a check inside it failed", "SIGILL": "it stopped itself when a check inside it failed",
+            "SIGABRT": "it stopped itself after an error it couldn't handle", "SIGKILL": "macOS or the user ended it"}
+
+
+def _mac_report(f: Path) -> str:
+    """A report file in a few words. Many of them are notes about busy programs, not crashes."""
+    try:
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if f.suffix == ".diag":
+            event, command = (re.search(rf"^{k}:\s*(.+)$", text, re.M) for k in ("Event", "Command"))
+            return f"Note, not a crash: {command.group(1).strip() if command else f.stem.split('_')[0]} was busy ({event.group(1).strip() if event else 'resource use'})"
+        first, _, rest = text.partition("\n")
+        head = json.loads(first)
+        app, kind = head.get("app_name") or head.get("name") or f.stem, str(head.get("bug_type"))
+        if kind == "309":
+            body = json.loads(rest)
+            sig = (body.get("exception") or {}).get("signal") or "?"
+            return f"Crash: {app} {head.get('app_version') or ''}".rstrip() + f": {_CRASHED.get(sig, 'it ended unexpectedly')} ({sig})"
+        if kind == "298" or f.name.startswith("JetsamEvent"):
+            return f"The Mac ran low on memory; the largest program was {json.loads(rest).get('largestProcess', 'unknown')}"
+        if kind == "210" or "panic" in f.name.lower():
+            return "The whole Mac stopped and restarted (kernel panic)"
+    except (OSError, ValueError, AttributeError):
+        pass
+    return f.name
+
+
+# ---------------- one look at what is wrong with a Mac ----------------
+
+def _mac_allowed(kind: str) -> int:
+    """'soun' or 'vide': 0 never asked, 1 and 2 not allowed, 3 allowed. Only looks, never asks."""
+    import objc
+    found = {}
+    objc.loadBundle("AVFoundation", found, "/System/Library/Frameworks/AVFoundation.framework", scan_classes=False)
+    return int(objc.lookUpClass("AVCaptureDevice").authorizationStatusForMediaType_(kind))
+
+
+def _mac_permissions(about: str) -> list:
+    """(what is wrong, what to do) for each permission Jarvis misses"""
+    import Quartz
+    from ApplicationServices import AXIsProcessTrusted
+    checks = {"hear": lambda: _mac_allowed("soun") in (0, 3), "see": Quartz.CGPreflightScreenCaptureAccess, "act": AXIsProcessTrusted}
+    names = {"hear": ("hear you", "Microphone"), "see": ("see the screen", "Screen Recording"), "act": ("use the mouse, keyboard and windows", "Accessibility")}
+    return [(f"macOS doesn't let Jarvis {names[k][0]}", f"turn on Jarvis in System Settings > Privacy & Security > {names[k][1]}, then restart Jarvis")
+            for k, fine in checks.items() if about in ("", k) and not fine()]
+
+
+def _mac_load() -> dict:
+    """{app: [share of one core in %, bytes, whether it is a part of macOS]}, helpers counted with their app"""
+    apps = {}
+    for m in re.finditer(r"^\s*\d+\s+([\d.,]+)\s+(\d+)\s+(.+)$", _out(["ps", "-Aeo", "pid,pcpu,rss,comm", "-r"]), re.M):
+        program = m.group(3).strip()
+        a = apps.setdefault(re.sub(r" Helper\b.*$", "", program.rsplit("/", 1)[-1]), [0.0, 0, program.startswith(("/System/Library/", "/usr/", "/sbin/", "/bin/"))])
+        a[0] += float(m.group(1).replace(",", "."))
+        a[1] += int(m.group(2)) * 1024
+    return apps
+
+
+_mac_tool = tool if IS_MAC else (lambda fn: fn)
+
+
+@_mac_tool
+def check_up(about: str = "") -> str:
+    """Find out what is wrong with this Mac: why it is slow, hot or loud, why the battery drains or it won't sleep, and why
+    Jarvis can't hear the user, see the screen or press keys. Gives the likely cause and the next step. about: the user's
+    words, e.g. 'slow', 'battery', "can't hear me"; empty = everything. For one website or port use net_check."""
+    said = about.lower()
+    part = "" if re.search(r"slow|lag|hot\b|heat|fan\b|loud|batter|drain|freez|stuck|sleep", said) else "hear" if re.search(r"\b(?:hear|mic|microphone|listen)", said) else "see" if re.search(r"\bscreen|\bsee\b", said) else \
+        "act" if re.search(r"\b(?:click|type|typing|keys?|mouse|control)\b", said) else ""
+    wrong = _mac_permissions(part)
+    if part:
+        if part == "hear" and not wrong:
+            try:
+                import sounddevice
+                wrong = [] if sounddevice.query_devices(kind="input") else [("no microphone was found", "connect one, or choose it in Jarvis settings")]
+            except Exception:
+                wrong = [("no microphone was found", "connect one, or choose it in Jarvis settings")]
+        fine = {"hear": "The microphone is there and allowed. Check that Jarvis is not muted and that the right microphone is chosen in its settings.",
+                "see": "Jarvis is allowed to see the screen.", "act": "Jarvis is allowed to use the mouse, keyboard and windows."}[part]
+        return "\n".join(f"Likely cause: {w}. Next step: {n}." for w, n in wrong) or fine
+    from Foundation import NSProcessInfo
+    cores, apps, disk = os.cpu_count() or 1, _mac_load(), psutil.disk_usage(MAC_DATA if os.path.isdir(MAC_DATA) else "/")
+    heat, level = int(NSProcessInfo.processInfo().thermalState()), _out(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]).strip()
+    busy, big = (max(apps.items(), key=lambda a: a[1][n], default=("?", [0.0, 0, False])) for n in (0, 1))
+    stop = lambda app: "it belongs to macOS: wait a few minutes, then restart the Mac if it stays" if apps.get(app, (0, 0, False))[2] else f"close {app} if you don't need it now"
+    using = f"{busy[0]} is the busiest, with {busy[1][0] / cores:.0f}% of the processor"
+    battery, awake = _out(["pmset", "-g", "batt"]), _out(["pmset", "-g", "assertions"])
+    on_battery, percent = "Battery Power" in battery, re.search(r"(\d+)%", battery)
+    first = []
+    if disk.free < max(10 * 2 ** 30, disk.total * 0.04):
+        first.append((f"the disk is almost full, {_size(disk.free)} left", "ask what is filling the disk"))
+    if level in ("2", "4"):
+        first.append((f"memory is running out; {big[0]} uses the most, {_size(big[1][1])}", stop(big[0])))
+    if heat >= 2:
+        first.append((f"the Mac is too hot and slows itself down; {using}", stop(busy[0])))
+    elif busy[1][0] >= 100:  # a whole core
+        first.append((using + (", which also makes it warm" if heat else ""), stop(busy[0])))
+    if re.search(r"batter|drain|charg", said) or not said:
+        health = _out(["system_profiler", "SPPowerDataType"])
+        if (state := re.search(r"Condition: (.+)", health)) and state.group(1).strip() != "Normal":
+            first.append((f"macOS says about the battery: {state.group(1).strip()}", "have the battery checked by Apple"))
+    if re.search(r"sleep|awake|batter|drain", said) or (on_battery and not said):
+        holding = sorted({m.group(1) for m in re.finditer(r"pid \d+\((.+?)\): \[\w+\] [\d:]+ PreventUserIdleSystemSleep", awake)} - {"powerd"})
+        if holding:
+            first.append((f"{', '.join(holding[:4])} keep{'s' if len(holding) == 1 else ''} the Mac awake", "close what you don't need"))
+    first += wrong
+    now = [f"processor {min(sum(a[0] for a in apps.values()) / cores, 100):.0f}% busy", f"memory {'fine' if level == '1' else 'low' if level in ('2', '4') else 'unknown'}",
+           f"heat {('normal', 'slightly up', 'high', 'very high')[min(heat, 3)]}", f"{_size(disk.free)} of disk free"]
+    if percent:
+        now.append(f"battery {percent.group(1)}% {'in use' if on_battery else 'plugged in'}")
+    days = int((time.time() - psutil.boot_time()) // 86400)
+    lines = [f"{'Likely cause' if n == 0 else 'Also'}: {w}. Next step: {s}." for n, (w, s) in enumerate(first[:4])] or \
+        ["Nothing looks wrong at this moment." + (f" It has been on for {days} days, so a restart may help." if days >= 14 else "")]
+    return "\n".join([*lines, "Now: " + ", ".join(now) + "."])
+
+
 @tool
 @_doc(_per_os(
     win="Recent errors and crashes from the Windows event logs (System and Application, critical and error level):\n"
@@ -3764,11 +4074,11 @@ def recent_errors(hours: int = 24, limit: int = 25) -> str:
         since, reports = time.time() - hours * 3600, []
         for d in (Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")):
             try:
-                reports += [(f.stat().st_mtime, f.name) for f in d.iterdir() if f.suffix in (".ips", ".crash", ".panic", ".diag")
+                reports += [(f.stat().st_mtime, f) for f in d.iterdir() if f.suffix in (".ips", ".crash", ".panic", ".diag")
                             and f.stat().st_mtime >= since]
             except OSError:
                 continue
-        out = "\n".join(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(t))}  {n}" for t, n in sorted(reports, reverse=True)[:limit])
+        out = "\n".join(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(t))}  {_mac_report(f)}" for t, f in sorted(reports, reverse=True)[:limit])
     else:
         out = _out(["journalctl", "-p", "err", f"--since=-{hours}h", "-n", str(limit), "--no-pager", "-o", "short-iso", "-q"], 30)
         dumps = _out(["coredumpctl", "list", f"--since=-{hours}h", "--no-pager", "-q"], 15).strip()
@@ -4766,6 +5076,29 @@ _MEDIA = {"play_pause": (0xB3, "play-pause", "playpause"), "next": (0xB0, "next"
           "previous": (0xB1, "previous", "previous track"), "stop": (0xB2, "stop", "pause")}
 
 
+def _mac_media(action: str, command: str) -> str:
+    """The Mac's own media keys, which reach whatever played last (a browser too). There is no stop key, and play/pause would
+    start what is silent, so stop asks the players and looks who is making sound."""
+    from pynput.keyboard import Key
+    if action != "stop":
+        _controller("keyboard").tap({"play_pause": Key.media_play_pause, "next": Key.media_next, "previous": Key.media_previous}[action])
+        return f"Sent {action.replace('_', '/')}."
+    for app in ("Spotify", "Music"):
+        script = f'if application "{app}" is running then tell application "{app}"\nif player state is playing then\n{command}\nreturn "stopped"\nend if\nend tell'
+        try:
+            ran = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:  # macOS is asking the user for permission
+            return f"Error: macOS did not answer. Allow Jarvis to control {app} (Privacy & Security > Automation)."
+        if "-1743" in ran.stderr:
+            return f"Error: macOS refused. Allow Jarvis to control {app} (Privacy & Security > Automation)."
+        if "stopped" in ran.stdout:
+            return "Sent stop."
+    if re.search(r'"(?:Playing audio|Video Wake Lock)"', _out(["pmset", "-g", "assertions"])):  # a browser says so while it plays
+        _controller("keyboard").tap(Key.media_play_pause)
+        return "Sent stop."
+    return "Nothing is playing that can be controlled."
+
+
 @tool
 def media(action: str = "volume", level: int = -1) -> str:
     """Music and sound. action play_pause, next, previous or stop controls whatever is playing (Spotify, a browser,
@@ -4779,10 +5112,7 @@ def media(action: str = "volume", level: int = -1) -> str:
             for flags in (1, 3):  # extended key down, then up
                 ctypes.windll.user32.keybd_event(vk, 0, flags, 0)
         elif IS_MAC:
-            script = (f'if application "Spotify" is running then\ntell application "Spotify" to {mac}\n'
-                      f'else\ntell application "Music" to {mac}\nend if')
-            if subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10).returncode:
-                return "Error: macOS refused. Allow Jarvis to control Spotify or Music (Privacy & Security > Automation)."
+            return _mac_media(action, mac)
         elif shutil.which("playerctl"):
             if subprocess.run(["playerctl", playerctl], capture_output=True, timeout=10).returncode:
                 return "Nothing is playing that can be controlled."

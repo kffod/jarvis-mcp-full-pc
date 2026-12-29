@@ -665,6 +665,10 @@ WANTS_SCREEN = re.compile(r"\b(?:screen ?shots?|ss|(?:picture|photo|image|pic) o
 WANTS_VOICE = re.compile(r"\b(?:(?:voice|audio) (?:message|msg|note|reply|answer)s?|(?:by|in|with) voice)\b", re.I)
 LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (?:longer|for (?:a|one) minute|a bit longer)|"
                            r"keep listening|give me (?:a minute|more time)|hold on)(?:\W+please)?\W*$", re.I)
+# "why is my Mac so slow", "why can't you hear me", "check my Mac": macOS only (server.check_up)
+CHECK_UP = re.compile(r"^\W*(?:(?:hey|okay|please)\W+)?(?:why(?:'s| is| does| can't| can ?not| won't)\W+(?:(?:my|this|the)\W+(?:mac|macbook|computer|laptop|fan|battery)\W+"
+                      r"(?:(?:so|very|getting|running|being)\W+)*(?:slow|hot|warm|loud|noisy|lagging|drain(?:ing)?(?: so fast)?|sleep|go to sleep)|you\W+(?:hear me|see (?:my|the) screen))"
+                      r"|(?:check|check ?up on|do a check ?-?up (?:of|on)|what'?s wrong with)\W+(?:my|this|the)\W+(?:mac|macbook|computer)|check your permissions)\W*$", re.I)
 LABELS_SHOW = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:show|display|put)\W+(?:me\W+)?(?:the\W+|up\W+)*(?:numbers|labels)"
                          r"(?:\W+(?:on screen|on the screen|please))*\W*$", re.I)
 LABELS_HIDE = re.compile(r"^\W*(?:hide|remove|clear)\W+(?:the\W+)?(?:numbers|labels)\W*$", re.I)
@@ -898,7 +902,8 @@ def prompts(system: str = sys.platform) -> tuple:
         "(take a screenshot first to see where). "
         + ("Inside an app, use shortcut first (new tab, save, find, snap left...): it knows each app's keys. To press a "
            "button, link, tab or field, use click_on with its name: it needs no screenshot; use the mouse "
-           "tools only when click_on can't find it. " if system == "win32" else "") +
+           "tools only when click_on can't find it. " if system in ("win32", "darwin") else "")
+        + ("shortcut and click_on also choose any command in the app's menus by its name. " if system == "darwin" else "") +
         "To see the user or something they hold up, use camera "
         "(it asks first; camera('list') names the cameras when the user wants another one). Use WebSearch to look things up, web_inspect to check a website "
         "the way developer tools do, reminder for reminders and timers, "
@@ -2106,6 +2111,7 @@ TOOL_WORDS = {n: re.compile(rf"\b(?:{words})", re.I) for names, words in (
     ("apps_update", r"updat|upgrad"),
     ("disk_hogs", r"disk|space|storage|drive|biggest|largest"),
     ("recent_errors", r"error|crash|event log|blue ?screen"),
+    ("check_up", r"slow|lag|hot\b|heat|fan\b|loud|battery|drain|freez|stuck|wrong|check ?-?up|hear me|permission"),
     ("network_info net_check", r"network|internet|wi-?fi|ip\b|connect|dns|online|ping"),
     ("lan_scan", r"devices|lan\b|network|router"),
     ("listening_ports port_check", r"ports?\b|listening"),
@@ -3338,17 +3344,19 @@ class Engine:
 
     @staticmethod
     def label_command(text: str):
-        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows also "show numbers", "hide numbers", "click 7" while they are up, and a request that is only
+        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, and a request that is only
         the name of a shortcut ("new tab", "copy this"): no brain needed."""
         if known := panel_command(text) or pc_command(text):
             return known
-        if sys.platform != "win32":
+        if sys.platform not in ("win32", "darwin"):
             return None
         if LABELS_SHOW.match(text) or LABELS_HIDE.match(text):
             return "show_labels", {"hide": bool(LABELS_HIDE.match(text))}
         if (m := CLICK_NUMBER.match(text)) and server.labels_now():
             said = m.group(1).lower()
             return "click_on", {"name": str(_NUMBERS.index(said) + 1) if said in _NUMBERS else said}
+        if sys.platform == "darwin" and CHECK_UP.match(text):
+            return "check_up", {"about": text.strip()}
         if name := server.spoken_shortcut(text):
             return "shortcut", {"action": name}
         return None
@@ -3380,7 +3388,7 @@ class Engine:
             for line in [result] if turn.phone else result.splitlines():  # out loud: a sentence at a time, without the little pictures
                 turn.say(line if turn.phone else re.sub(r"[^\w\s.,:;%()'\"!?/&+-]", "", line.replace("°C", " degrees")).strip(" -"))
         else:
-            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
+            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
                      else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Clicked.", last=True)
         self.finish(turn, turn.record("direct", "ok"))
         self.speaker.wait_idle()

@@ -269,11 +269,14 @@ function createOverlay() {
 // Numbers over everything clickable, on the monitor the window is on. Click-through, like the overlay.
 function showLabels(items) {
   if (!items.length || quitting) { if (labels) labels.hide(); return; }
-  const dip = items.map(i => ({ n: i.n, ...screen.screenToDipPoint({ x: i.left, y: i.top }) })); // screen pixels -> CSS pixels
+  // screen pixels -> CSS pixels; a Mac already counts in those, and has no screenToDipPoint
+  const dip = items.map(i => ({ n: i.n, ...(IS_MAC ? { x: i.left, y: i.top } : screen.screenToDipPoint({ x: i.left, y: i.top })) }));
   const { bounds } = screen.getDisplayNearestPoint(dip[0]);
   const draw = () => {
     labels.setBounds(bounds);
-    labels.webContents.send('engine', { type: 'labels', items: dip.map(({ n, x, y }) => ({ n, x: x - bounds.x, y: y - bounds.y })) });
+    if (IS_MAC) labels.showInactive(); // shown first: that is when macOS moves it down, below the menu bar
+    const at = IS_MAC ? labels.getBounds() : bounds;
+    labels.webContents.send('engine', { type: 'labels', items: dip.map(({ n, x, y }) => ({ n, x: x - at.x, y: y - at.y })) });
     labels.showInactive();
   };
   if (labels) return labels.webContents.isLoading() ? labels.webContents.once('did-finish-load', draw) : draw();

@@ -9,6 +9,11 @@ const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not'
 let current = null;            // the Full PC MCP bubble being written: { id, el, text, chips }
 let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
 
+if (window.jarvis.platform === 'darwin') { // the same keys, as a Mac names them
+  $('hotkey').textContent = 'Control+Option+V';
+  $('orbWrap').title = 'Click (or Control+Option+V) to talk or interrupt';
+}
+
 // ---------- status & orb ----------
 const orb = Orb.mount($('orb'));
 function setStatus(s, text) {

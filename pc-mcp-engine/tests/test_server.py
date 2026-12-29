@@ -16,7 +16,7 @@ class Names(unittest.TestCase):
     def test_nothing_is_defined_twice(self):
         """In files this long a second function of the same name silently replaces the first."""
         import ast
-        for file in ("server.py", "jarvis_engine.py", "phone.py", "pdf.py", "office.py", "agenda.py"):
+        for file in ("server.py", "jarvis_engine.py", "phone.py", "pdf.py", "office.py", "agenda.py", "mac_ax.py"):
             tree = ast.parse((Path(server.__file__).parent / file).read_text(encoding="utf-8"))
             names = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
             names += [t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets

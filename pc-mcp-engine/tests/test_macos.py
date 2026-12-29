@@ -89,5 +89,156 @@ class Mac(unittest.TestCase):
             self.assertIn("Disk / 172/460 GB (40.4%), 254 GB free", server.system_info())
 
 
+def row(app="Google Chrome", title="Shop", front=True, small=False, pid=7):
+    return {"title": title, "app": app, "pid": pid, "front": front, "small": small, "ax": app}
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS")
+class Screen(unittest.TestCase):
+    """The tools on a pretend screen: no window is touched."""
+    def setUp(self):
+        self.rows, self.controls, self.menu, self.did = [row()], [], [], []
+        import contextlib
+        for target, name, new in (
+                (server, "_unix_windows", lambda: self.rows), (server, "_need_display", lambda what: None), (server.mac_ax, "windows", lambda: self.rows),
+                (server.mac_ax, "page_open", lambda r: contextlib.nullcontext()), (server.mac_ax, "controls", lambda w: self.controls),
+                (server.mac_ax, "menu", lambda pid: self.menu), (server.mac_ax, "press", lambda e: self.did.append(("menu", e)) or True),
+                (server.mac_ax, "owner_at", lambda x, y: self.over), (server, "_mac_window_do", lambda r, a: self.did.append((a, r["app"])) or True),
+                (server, "_pointer_to", lambda x, y: self.did.append(("at", x, y))), (server, "_click_unix", lambda b, n: self.did.append((b, n))),
+                (server, "_press_keys_unix", lambda k, t: self.did.append(("keys", k)) or "Pressed"), (server.time, "sleep", lambda s: None),
+                (server, "_voice_confirm", lambda q: self.did.append(("asked", q)) or False), (server, "LABELS_FILE", Path(tempfile.mkdtemp()) / "l.json")):
+            p = mock.patch.object(target, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+        self.over = 7
+
+    def control(self, name, kind="button", x=50, y=60):
+        return {"name": name, "kind": kind, "x": x, "y": y, "left": x - 9, "top": y - 9}
+
+    def test_every_shortcut_can_be_pressed(self):
+        for app, keys in {**server._MAC_KEYS, "other": server._MAC_EDIT}.items():
+            for name, k in keys.items():
+                if k:
+                    server._chords_for_os(server._parse_keys(k), "darwin")  # raises for a key a Mac doesn't have
+        known = set(server._MAC_SYSTEM).union(server._MAC_WINDOW, *server._MAC_KEYS.values(), server._SYSTEM_KEYS, *server._APP_KEYS.values())
+        self.assertLessEqual(set(server._SHORTCUT_ALIASES.values()), known)
+        mean = lambda app, name: server._chords_for_os(server._parse_keys(server._MAC_KEYS[app][name]), "darwin")
+        self.assertEqual(mean("Google Chrome", "browser history"), [(("cmd",), "y")])  # not redo
+        self.assertEqual(mean("Finder", "parent folder"), [(("cmd",), "up")])
+        self.assertEqual(mean("Terminal", "interrupt program"), [(("ctrl",), "c")])
+        self.assertEqual(mean("Google Chrome", "next tab"), [(("ctrl",), "tab")])
+
+    def test_shortcuts_go_by_the_app_in_front(self):
+        self.assertEqual(server.spoken_shortcut("Open a new tab, please."), "new tab")
+        self.assertIn("Did 'new tab'", server.shortcut("new tab"))
+        self.assertEqual(self.did, [("keys", "^t")])
+        self.rows = [row("Code")]
+        self.assertEqual(server.spoken_shortcut("new tab"), "")
+        self.assertEqual(server.spoken_shortcut("mission control"), "task view")
+        self.assertEqual(engine.Engine.label_command("copy this"), ("shortcut", {"action": "copy"}))
+
+    def test_any_menu_command_by_name_and_risky_ones_ask(self):
+        self.menu = [{"name": n, "path": f"File > {n}", "ax": n} for n in ("Export as PDF", "Empty Bin", "Export")]
+        self.assertIn("Chose File > Export as PDF", server.shortcut("export as pdf"))
+        self.assertIn("Chose File > Export ", server.click_on("Export"))
+        self.did.clear()
+        self.assertTrue(server.shortcut("empty bin").startswith("NOT DONE"))
+        self.assertEqual([d[0] for d in self.did], ["asked"])
+        self.assertTrue(server.click_on("flux capacitor").startswith("Not found"))
+        self.menu = [{"name": "Start", "path": f"{m} > Start", "ax": m} for m in ("Run", "Speech")] + \
+            [{"name": "Last Saved", "path": "File > Revert To > Last Saved", "ax": 3}, {"name": "Tidy", "path": "View > Tidy…", "ax": "first"}, {"name": "Tidy", "path": "View > Tidy", "ax": "second"}]
+        self.assertIn("2 menu commands", server.shortcut("start"))
+        self.assertIn("Chose Speech > Start", server.shortcut("Speech > Start"))
+        self.assertTrue(server.shortcut("last saved").startswith("NOT DONE"))
+        server.shortcut("tidy")
+        self.assertEqual(self.did[-1], ("menu", "first"))
+
+    def test_click_by_name_by_number_and_not_through_another_window(self):
+        self.controls = [self.control("Sign in"), self.control("Delete", y=90), self.control("Empty Bin", y=120)]
+        self.assertIn("Clicked button 'Sign in'", server.click_on("sign in"))
+        self.assertIn(("at", 50, 60), self.did)
+        self.assertTrue(server.click_on("Delete").startswith("NOT DONE"))
+        self.assertTrue(server.click_on("Empty Bin").startswith("NOT DONE"))
+        self.over = 8
+        self.assertIn("covered", server.click_on("sign in"))
+        self.over = 7
+        self.assertIn("1 button 'Sign in'", server.show_labels())
+        self.assertIn("Clicked button 'Sign in'", server.click_on("1"))
+        server.show_labels()
+        self.controls = [self.control("Sign out")]
+        self.assertIn("the window changed", server.click_on("1"))
+
+    def test_the_screen_note_leaves_out_what_is_private(self):
+        self.rows = [row("Safari", "My bank"), row("Google Chrome", "Mail (Incognito)", False), row("Notes", "Plans", False), row("Electron", "Jarvis overlay", False)]
+        with mock.patch.object(server.mac_ax, "selected_text", lambda pid: "secret"):
+            self.assertEqual(server.screen_context(), "Active window: Safari (Safari)\nAlso open: Plans")
+            self.rows = [row("Brave Browser", "Gifts - Brave (Private)")]
+            self.assertEqual(server.screen_context(), "")
+            self.rows = [row("TextEdit", "Letter")]
+            self.assertIn("Selected text: secret", server.screen_context())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS")
+class Windows(unittest.TestCase):
+    def test_the_active_window(self):
+        """Not a tool panel, and not another app's when the active one has no window."""
+        ax = {"app1": {"AXFrontmost": True, "AXWindows": ["fonts", "letter"], "AXFocusedWindow": "letter"}, "app2": {"AXWindows": ["other"]}}
+        about = {"fonts": ("AXWindow", "AXFloatingWindow", "Fonts", False), "letter": ("AXWindow", "AXStandardWindow", "Letter", False), "other": ("AXWindow", "AXStandardWindow", "Other", False)}
+        infos = [{"kCGWindowLayer": 0, "kCGWindowOwnerPID": n, "kCGWindowOwnerName": f"App{n}"} for n in (1, 2)]
+        with mock.patch("Quartz.CGWindowListCopyWindowInfo", lambda *a: infos), mock.patch.object(server.mac_ax, "_app", lambda pid: f"app{pid}"), \
+                mock.patch.object(server.mac_ax, "attr", lambda e, n: ax.get(e, {}).get(n)), mock.patch.object(server.mac_ax, "_many", lambda e, n: about[e]):
+            active = lambda: [(r["app"], r["title"]) for r in server.mac_ax.windows() if r["front"]]
+            self.assertEqual(active(), [("App1", "Letter")])
+            ax["app1"]["AXWindows"] = []
+            self.assertEqual(active(), [("App1", "")])
+
+    def test_a_floating_window_covers_what_is_under_it(self):
+        box = {"X": 0, "Y": 0, "Width": 100, "Height": 100}
+        infos = [{"kCGWindowLayer": n, "kCGWindowOwnerPID": pid, "kCGWindowBounds": box} for n, pid in ((1000, 5), (3, 99), (0, 7))]  # 1000: Jarvis's own overlay
+        with mock.patch("Quartz.CGWindowListCopyWindowInfo", lambda *a: infos):
+            self.assertEqual(server.mac_ax.owner_at(50, 50), 99)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS")
+class Trouble(unittest.TestCase):
+    def test_reports_say_what_happened(self):
+        import json
+        d = Path(tempfile.mkdtemp())
+        crash = d / "App-1.ips"
+        crash.write_text(json.dumps({"app_name": "App", "app_version": "2", "bug_type": "309"}) + "\n" + json.dumps({"exception": {"signal": "SIGSEGV"}}))
+        self.assertIn("Crash: App 2: it used memory", server._mac_report(crash))
+        note = d / "App_2.diag"
+        note.write_text("Event:            disk writes\nCommand:          App\n")
+        self.assertEqual(server._mac_report(note), "Note, not a crash: App was busy (disk writes)")
+        bad = d / "bad.ips"
+        bad.write_text("not json")
+        self.assertEqual(server._mac_report(bad), "bad.ips")
+
+    def test_a_connection_is_not_a_listener(self):
+        lines = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\napp 11 me 5u IPv4 0x1 0t0 UDP 192.0.2.1:500->192.0.2.9:443\napp 11 me 6u IPv4 0x2 0t0 TCP *:3000 (LISTEN)\n"
+        with mock.patch.object(server.psutil, "net_connections", side_effect=server.psutil.AccessDenied()), mock.patch.object(server, "_out", lambda *a: lines):
+            self.assertEqual(len(server.listening_ports().splitlines()), 1)
+            self.assertIn("3000", server.listening_ports(3000))
+
+    def check(self, out, load, about="slow", wrong=()):
+        reply = lambda argv, *a: next((v for k, v in out.items() if k in argv), "1\n" if "sysctl" in argv else "")
+        with mock.patch.object(server, "_out", reply), mock.patch.object(server, "_mac_load", lambda: load), mock.patch.object(server, "_mac_permissions", lambda part: list(wrong)):
+            return server.check_up(about)
+
+    def test_the_check_up_names_the_cause(self):
+        big = 2 ** 33
+        self.assertIn("Slack is the busiest", self.check({}, {"Slack": [240.0, 5, False], "Finder": [1.0, 1, True]}))
+        self.assertIn("memory is running out; Chrome uses the most", self.check({"kern.memorystatus_vm_pressure_level": "4\n"}, {"Chrome": [5.0, big, False]}))
+        self.assertIn("belongs to macOS", self.check({}, {"mdworker_shared": [150.0, 5, True]}))
+        self.assertIn("Slack is the busiest", self.check({}, {"Slack": [240.0, 5, False]}, "why is my screen so slow"))
+        self.assertIn("turn on", self.check({}, {}, "why can't you hear me", [("macOS doesn't let Jarvis hear you", "turn on Jarvis")]))
+
+    def test_said_without_a_brain(self):
+        for text in ("Why is my Mac so slow?", "check my mac", "why can't you hear me", "Why is the fan so loud?"):
+            self.assertEqual((engine.Engine.label_command(text) or [""])[0], "check_up", text)
+        for text in ("why is my code slow", "check my mail", "why is the sky blue"):
+            self.assertNotEqual((engine.Engine.label_command(text) or [""])[0], "check_up", text)
+
+
 if __name__ == "__main__":
     unittest.main()

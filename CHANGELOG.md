@@ -6,6 +6,9 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ### Added
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.
+- macOS: click by name ("click Sign in"), numbers on everything clickable ("show numbers", "click 7") and shortcuts by name ("new tab", "snap left", "show desktop"), as on Windows. Any command in an app's menus works by its name too.
+- macOS: the local model knows the active window, the selected text and the other open windows, as on Windows. Private windows, Safari pages and password fields are left out.
+- macOS: "why is my Mac slow?", "why is the battery draining?" or "why can't you hear me?" gives the likely cause and the next step (`check_up`).
 - Fine-tuning on a Mac's graphics (`training/finetune.py`).
 - Setup shows how much of the neural voice has been downloaded.
 - Better training data for the local model: about 1,400 different requests instead of 104 per system, worded the way speech is heard, with the tools and the prompt Jarvis really gives the model, results that vary and sometimes fail, follow-up requests, volume, timers, clipboard and shortcuts. `finetune.py eval` checks the whole answer and can score a model in Ollama (`--ollama`).
@@ -15,6 +18,11 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - A neural voice whose download was interrupted is completed the next time setup runs, instead of being taken as ready.
 - Windows: "open my Downloads folder" works when a model gives the folder as `~/Downloads`.
 - Windows: the `Clear-RecycleBin` command asks for a yes first, like the other delete commands.
+- macOS: requests without a window name ("copy this", "close this window") go to the window you are in, not to another one.
+- macOS: maximize fills the screen instead of going full screen, restore brings back the old size, and window actions say when they did not work.
+- macOS: play, pause, next and previous reach whatever is playing, a browser too; "stop" no longer fails when nothing plays.
+- macOS: Wi-Fi is no longer reported as not connected, "what is using port 3000?" no longer fails, `recent_errors` tells crashes from harmless reports, and `disk_hogs` counts the space files really take.
+- macOS: the app shows its hotkey as Control+Option+V.
 - macOS: "open Chrome" or "open Word" finds the app without its full name.
 - macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
 - macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.
