@@ -712,6 +712,12 @@ class VoiceDownload(unittest.TestCase):
         self.assertIn(40, seen)
         self.assertEqual((seen, seen[-1]), (sorted(seen), 99))  # 100 only when it is ready
 
+    def test_the_bar_never_goes_back(self):
+        sizes = iter([400, 0, 600, 0])
+        with mock.patch.object(engine, "arrived", lambda folder: next(sizes, 700)):
+            seen = self.run_it(lambda *a, **k: types.SimpleNamespace(siblings=[types.SimpleNamespace(size=1000)]))
+        self.assertEqual(seen[:5], [40, 40, 60, 60, 70])
+
     def test_an_unknown_size_or_a_failed_download(self):
         self.assertEqual(self.run_it(mock.Mock(side_effect=OSError("offline"))), [])
         with self.assertRaisesRegex(OSError, "no network"):

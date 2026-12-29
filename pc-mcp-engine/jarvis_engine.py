@@ -3577,8 +3577,9 @@ def download_voice(every: float = 1.0):
         size = 0
 
     def watch():
+        here = 0
         while not done.wait(every):
-            here = min(arrived(folder), size)
+            here = max(here, min(arrived(folder), size))  # a file being moved is missing for a moment: never back
             emit("progress", step="tts", text=f"Neural voice (XTTS-v2): {here / 1e9:.1f} of {size / 1e9:.1f} GB", pct=min(99, 100 * here // size))
     watcher = threading.Thread(target=watch, daemon=True)
     if size:
