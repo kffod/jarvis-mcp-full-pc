@@ -300,6 +300,17 @@ def _unsure(what: str) -> str:
     return f"Not confirmed: {what}."
 
 
+def _replace(tmp: Path, path: Path):
+    """os.replace, again when Windows refuses because another process is reading the file at that moment."""
+    for n in range(20):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if n == 19:
+                raise
+            time.sleep(0.02)
+
+
 def _wait_for(seen, seconds: float) -> bool:
     end = time.monotonic() + seconds
     while not seen():
@@ -2328,7 +2339,7 @@ def _panels() -> list:
 def _write_panels(panels: list):
     tmp = PANEL_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps({"panels": panels}), encoding="utf-8")
-    os.replace(tmp, PANEL_FILE)
+    _replace(tmp, PANEL_FILE)
 
 
 def open_panels() -> list:
@@ -3763,6 +3774,364 @@ def reminder(action: str = "add", text: str = "", minutes: float = 0, at: str = 
     return f"Reminder set for {_clock(due)} (id {rid}): {text.strip()[:300]}"
 
 
+# ---------------- alerts, staying awake, files to the phone ----------------
+# Like reminders: small files next to theirs, shared by this server and the Full PC MCP engine. watch() acts on them.
+ALERT_EVERY = 15  # seconds between looks
+ALERT_KINDS = ("downloads", "disk", "closed", "file")
+PHONE_MAX = 50 * 1024 * 1024  # what a Telegram bot may send
+_PRIVATE_FILE = re.compile(r"(^|[\\/])(\.ssh|\.gnupg|\.aws|\.kube)([\\/]|$)|(^|[\\/])(\.env[^\\/]*|\.netrc|\.git-credentials|\.npmrc|\.pypirc|"
+                           r"id_(rsa|dsa|ecdsa|ed25519)[^\\/]*|login data|cookies|logins\.json|key\d\.db|wallet\.dat)$|"
+                           r"\.(pem|key|pfx|p12|ppk|kdbx?|jks|keystore|ovpn|rdp)$|passw|credential|secret|token|recovery|seed.?phrase", re.I)
+
+
+def _shared(name: str) -> Path:
+    return REMINDER_DIR.parent / name
+
+
+def _write_json(path: Path, data: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    _replace(tmp, path)  # never seen half-written
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def downloads_folder() -> Path:
+    """The user's Downloads folder, also when it was moved to another drive."""
+    try:
+        if IS_WIN:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+                return Path(os.path.expandvars(winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0]))
+        if IS_LINUX:
+            said = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=5).stdout.strip()
+            if said and Path(said) != Path.home():
+                return Path(said)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path.home() / "Downloads"
+
+
+def _part_bytes(path: str) -> int:
+    """Bytes on disk of an unfinished download: a part file, or a folder of parts."""
+    try:
+        return sum(f.stat().st_size for f in os.scandir(path) if f.is_file()) if os.path.isdir(path) else os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+class DownloadProgress:
+    """How the downloads are going, as a short chat message. Each look() compares with the one before."""
+
+    def __init__(self):
+        self.ignore = set(_abandoned())
+        self.seen, self.before, self.at, self.since, self.clear = set(), {}, 0.0, time.time(), 0
+
+    def look(self) -> tuple:
+        """(the message, whether all are done). Done after three clear looks: a download manager is idle for a moment between two."""
+        now, sizes = time.time(), {p: _part_bytes(p) for p in unfinished_downloads() if p not in self.ignore}
+        grown = sum(max(0, n - self.before[p]) for p, n in sizes.items() if p in self.before)
+        speed = grown / 1024 ** 2 / (now - self.at) if self.at and now > self.at else None
+        self.seen |= set(sizes)
+        self.before, self.at, self.clear = sizes, now, 0 if sizes else self.clear + 1
+        if not self.seen:
+            return "No browser or IDM download is running.", True
+        done = len(self.seen) - len(sizes)
+        if self.clear >= 3:
+            return f"✅ All {done} downloads are done." if done > 1 else "✅ Your download is done.", True
+        lines = [f"⬇️ {len(sizes)} download{'s' * (len(sizes) != 1)} left" + (f", {done} done since {_clock(self.since)}" if done else "")]
+        if speed is not None:
+            lines.append(f"Speed: {speed:.1f} MB/s" if speed >= 0.05 else "Speed: nothing is coming in right now")
+        with contextlib.suppress(OSError):
+            where = next(iter(sizes), str(downloads_folder()))
+            lines.append(f"{Path(where).drive or 'Disk'} {_free_gb(Path(where).anchor):.0f} GB free")
+        return "\n".join(lines), False
+
+
+def pc_status() -> str:
+    """The PC's state as a short chat message."""
+    lines = ["💻 PC status", f"CPU {psutil.cpu_percent(interval=0.5):.0f}% · Memory {psutil.virtual_memory().percent:.0f}%"]
+    disks = []
+    for d in psutil.disk_partitions():
+        if IS_WIN or d.mountpoint == "/" or d.mountpoint.startswith(("/home", "/mnt", "/media", "/Volumes")):
+            with contextlib.suppress(OSError):  # an empty card reader
+                disks.append(f"{d.mountpoint.rstrip(chr(92)) or '/'} {_free_gb(d.mountpoint):.0f} GB free")
+    lines.append(" · ".join(disks[:4]))
+    if b := getattr(psutil, "sensors_battery", lambda: None)():
+        lines.append(f"Battery {b.percent:.0f}%, {'charging' if b.power_plugged else 'not charging'}")
+    if left := len(set(unfinished_downloads()) - set(_abandoned())):
+        lines.append(f"{left} download{'s' * (left != 1)} running")
+    if _read_json(_shared("awake.json")):
+        lines.append(power("status"))
+    return "\n".join(filter(None, lines))
+
+
+def unfinished_downloads() -> dict:
+    """{path: when it last grew} of the browsers' part files and Internet Download Manager's folders of parts."""
+    found = {}
+    try:
+        for f in downloads_folder().iterdir():
+            if f.suffix.lower() in (".crdownload", ".part", ".partial", ".download", ".opdownload"):
+                with contextlib.suppress(OSError):
+                    found[str(f)] = f.stat().st_mtime
+    except OSError:
+        pass
+    if IS_WIN:
+        for d in Path(os.environ.get("APPDATA", "")).glob("IDM/DwnlData/*/*"):
+            with contextlib.suppress(OSError):  # finished while we looked; an empty folder is a finished download
+                if times := [f.stat().st_mtime for f in d.iterdir() if f.is_file()]:
+                    found[str(d)] = max(times)
+    return found
+
+
+def _abandoned() -> list:
+    """Downloads that haven't grown for a day: nobody is waiting for them."""
+    return [p for p, t in unfinished_downloads().items() if time.time() - t > 86400]
+
+
+def _program_open(name: str) -> bool:
+    want = name.lower().removesuffix(".exe")
+    return any(want in (p.info["name"] or "").lower().removesuffix(".exe") for p in psutil.process_iter(["name"]))
+
+
+def _free_gb(drive: str) -> float:
+    return shutil.disk_usage(drive).free / 1024 ** 3
+
+
+def _alert_words(a: dict) -> str:
+    """What an alert waits for."""
+    return {"downloads": "your downloads finish", "closed": f"{a['target']} closes", "file": f"{a['target']} appears",
+            "disk": f"{a['target']} has less than {a['amount']:g} GB free"}[a["kind"]]
+
+
+def _alert_now(a: dict) -> str:
+    """What to tell the user if it has happened, else ""."""
+    kind, target = a["kind"], a["target"]
+    if kind == "downloads":
+        return "" if set(unfinished_downloads()) - set(a.get("ignore", [])) else "Your downloads are done: none is unfinished any more."
+    if kind == "closed":
+        return "" if _program_open(target) else f"{target} has closed."
+    if kind == "file":
+        return f"{target} is there now." if os.path.exists(target) else ""
+    free = _free_gb(target)
+    return f"{target} is running out of space: {free:.1f} GB free." if free < a["amount"] else ""
+
+
+def _alerts() -> list:
+    out = []
+    for f in sorted(_shared("alerts").glob("*.json")):
+        a = _read_json(f)
+        if a.get("kind") in ALERT_KINDS and isinstance(a.get("target"), str) and isinstance(a.get("amount"), (int, float)):
+            out.append({**a, "id": f.stem, "name": _alert_words(a)})
+    return out
+
+
+def take_alerts(looks: dict) -> list:
+    """Remove the alerts that have happened and return what to say. looks (kept by the caller) counts the looks in a row:
+    a download manager is idle for a moment between two downloads, and a program that restarts is gone for a moment."""
+    said = []
+    for a in _alerts():
+        try:
+            text = _alert_now(a)
+        except OSError:  # the drive is unplugged
+            continue
+        looks[a["id"]] = looks.get(a["id"], 0) + 1 if text else 0
+        if looks[a["id"]] >= (3 if a["kind"] in ("downloads", "closed") else 1):
+            try:
+                (_shared("alerts") / f"{a['id']}.json").unlink()
+            except OSError:
+                continue  # cancelled, or another process says it
+            said.append(text)
+    return said
+
+
+@tool
+def alert(action: str = "add", kind: str = "downloads", target: str = "", amount: float = 0, which: str = "") -> str:
+    """Tell the user when something happens, out loud and on their phone. action 'add' with kind: 'downloads' (browser
+    and IDM downloads finish), 'disk' (drive target, like "C", has less than amount GB free), 'closed' (program
+    target closes) or 'file' (the file at path target appears). 'list' shows them; 'cancel' removes one by id or words (which)."""
+    action, kind, target = action.strip().lower(), kind.strip().lower(), target.strip().strip('"')
+    if action in ALERT_KINDS:  # small models mix the two up: alert("closed", "Photoshop"), alert("disk", "C")
+        if kind not in ALERT_KINDS and not target:
+            target = kind
+        action, kind = "add", action
+    if action == "list":
+        return "\n".join(f"{a['id']}  when {a['name']}" for a in _alerts()) or "No alerts."
+    if action == "cancel":
+        items = _alerts()
+        a = next((i for i in items if i["id"] == which.strip()), None) or _pick(items, which, "alert")
+        if isinstance(a, str):
+            return a
+        (_shared("alerts") / f"{a['id']}.json").unlink(missing_ok=True)
+        return f"Cancelled: when {a['name']}."
+    if action != "add":
+        return "Error: action must be add, list or cancel."
+    if kind not in ALERT_KINDS:
+        return f"Error: kind must be one of {', '.join(ALERT_KINDS)}."
+    a = {"kind": kind, "target": target, "amount": amount}
+    if kind == "downloads":
+        a.update(target="", ignore=_abandoned())
+        if not set(unfinished_downloads()) - set(a["ignore"]):
+            return "Error: no browser or IDM download is running now, so there is nothing to wait for."
+    elif kind == "disk":
+        if IS_WIN:
+            letter = re.match(r"(?:drive\s+)?([a-z])\b", target or "C", re.I)
+            a["target"] = f"{letter[1].upper()}:\\" if letter else target
+        else:
+            a["target"] = target or "/"
+        if amount <= 0:
+            return "Error: say how many GB should be left (amount)."
+        if not os.path.exists(a["target"]):
+            return f"Error: there is no drive {a['target']}."
+    elif not target:
+        return "Error: say which " + ("program." if kind == "closed" else "file: its full path.")
+    elif kind == "closed" and not _program_open(target):
+        return f"Error: {target} isn't running. list_processes shows the program names."
+    elif kind == "file":
+        a["target"] = os.path.expanduser(os.path.expandvars(target))
+        if not os.path.isabs(a["target"]):
+            return "Error: give the file's full path."
+    if kind in ("disk", "file") and (now := _alert_now(a)):
+        return f"No alert needed. {now}"
+    _write_json(_shared("alerts") / f"{uuid.uuid4().hex[:6]}.json", a)
+    return f"Okay, I'll tell you when {_alert_words(a)}."
+
+
+def _keep_awake(on: bool, held):
+    """Start or end keeping the PC awake; the screen may still turn off. Windows ties it to the calling thread."""
+    if IS_WIN:
+        if not ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000):
+            raise OSError("Windows refused")
+        return True if on else None
+    if held:
+        held.terminate()
+        held.wait(5)
+    # both end with this process, so a crash can't keep the computer awake for ever
+    return subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())] if IS_MAC else
+                            ["systemd-inhibit", "--what=idle:sleep", "--who=Full PC MCP", "--why=You asked", "tail", f"--pid={os.getpid()}",
+                             "-f", "/dev/null"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if on else None
+
+
+def _awake_wanted(looks: dict, look: bool) -> bool:
+    """Whether the PC should be kept awake now; forgets the wish once its time or the downloads are over."""
+    file = _shared("awake.json")
+    wish = _read_json(file)
+    if not wish:
+        return False
+    over = bool(wish.get("until")) and time.time() >= wish["until"]
+    if wish.get("downloads") and look:
+        looks["awake"] = 0 if set(unfinished_downloads()) - set(wish.get("ignore", [])) else looks.get("awake", 0) + 1
+        over = over or looks["awake"] >= 3
+    if over:
+        looks.pop("awake", None)
+        file.unlink(missing_ok=True)
+    return not over
+
+
+def watch(say):
+    """Run for ever on a thread of its own: say(text) for each alert that happens, and keep the PC awake while asked."""
+    held, looks, n = None, {}, 0
+    while True:
+        try:
+            wanted = _awake_wanted(looks, n % ALERT_EVERY == 0)
+            if wanted != bool(held):
+                held = _keep_awake(wanted, held)
+            if held and held is not True and held.poll() is not None:  # the system refused
+                held = None
+                _shared("awake.json").unlink(missing_ok=True)
+                say("I couldn't keep the computer awake.")
+            if n % ALERT_EVERY == 0:
+                for text in take_alerts(looks):
+                    say(text)
+        except Exception:
+            logging.getLogger("jarvis").exception("watching for alerts failed")
+            time.sleep(ALERT_EVERY)
+        n += 1
+        time.sleep(1)
+
+
+@tool
+def power(action: str = "status", minutes: float = 0, until_downloads_finish: bool = False) -> str:
+    """Keep the computer awake or lock it. action 'stay_awake' (for minutes, or until the downloads finish, or until told
+    otherwise), 'allow_sleep' (back to normal), 'lock' (lock the screen; only the user can unlock it, at the computer), 'status'."""
+    action, file = action.strip().lower().replace(" ", "_"), _shared("awake.json")
+    if action == "lock":
+        if IS_WIN:
+            ok = bool(ctypes.windll.user32.LockWorkStation())
+        else:
+            try:
+                ok = subprocess.run(["pmset", "displaysleepnow"] if IS_MAC else ["loginctl", "lock-session"], capture_output=True, timeout=10).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+        return ("Locked." if not IS_MAC else "The screen is off. It locks if your Mac asks for the password after that.") if ok else \
+            "Error: the computer could not be locked."
+    if action == "allow_sleep":
+        file.unlink(missing_ok=True)
+        return "Okay, the computer can sleep again."
+    if action == "status":
+        wish = _read_json(file)
+        return "The computer sleeps as usual." if not wish else "I'm keeping the computer awake" + (
+            f" until {_clock(wish['until'])}." if wish.get("until") else " until the downloads finish." if wish.get("downloads") else " until you tell me to stop.")
+    if action != "stay_awake":
+        return "Error: action must be stay_awake, allow_sleep, lock or status."
+    if IS_LINUX and not shutil.which("systemd-inhibit"):
+        return "Error: this needs systemd-inhibit, which this computer doesn't have."
+    wish = {"until": time.time() + minutes * 60 if minutes > 0 else 0, "downloads": until_downloads_finish}
+    if until_downloads_finish:
+        wish["ignore"] = _abandoned()
+        if not set(unfinished_downloads()) - set(wish["ignore"]):
+            return "Error: no browser or IDM download is running now. Say how long to stay awake instead."
+    _write_json(file, wish)
+    return "Okay, I'll keep the computer awake" + (f" until {_clock(wish['until'])}" if wish["until"] else "") + (
+        " until your downloads finish" if until_downloads_finish and not wish["until"] else " or until your downloads finish" if until_downloads_finish
+        else "" if wish["until"] else " until you tell me to stop") + ". Leave the lid open."
+
+
+@tool
+def send_to_phone(path: str) -> str:
+    """Send a file from this computer to the user's own phone (their Telegram chat), up to 50 MB. path: its full path;
+    use find_files first if you only know its name. Zip a folder first."""
+    if not ENGINE_FIRES:
+        return "Error: this works only inside Full PC MCP, with a phone connected."
+    f = Path(os.path.expandvars(path.strip().strip('"'))).expanduser()
+    try:
+        f = f.resolve()  # a shortcut's harmless name must not hide what it points to
+        if f.is_dir():
+            return "Error: that is a folder. Zip it first, then send the zip."
+        if not f.is_file():
+            return f"Not found: {f}"
+        size = f.stat().st_size
+    except OSError as e:
+        return f"Error: {e}"
+    if not size:
+        return f"Error: {f.name} is empty; Telegram doesn't take empty files."
+    if size > PHONE_MAX:
+        return f"Error: {f.name} is {size / 1024 ** 2:.0f} MB. A Telegram bot can send 50 MB at most."
+    if (_PRIVATE_FILE.search(str(f)) or f.is_relative_to(REMINDER_DIR.parent.resolve())) and \
+            not _voice_confirm(f"send {f.name}, which may hold passwords or keys, to your phone through Telegram"):
+        return _declined(f"sending {f.name}")
+    box, rid = _shared("outbox"), uuid.uuid4().hex
+    ask, done = box / f"{rid}.json", box / f"{rid}.done"
+    try:
+        _write_json(ask, {"path": str(f)})
+        end = time.monotonic() + 300
+        while time.monotonic() < end:
+            if done.exists():
+                return done.read_text(encoding="utf-8")
+            time.sleep(0.1)
+        return _unsure(f"{f.name} was still being sent after five minutes")
+    finally:
+        for x in (ask, done):
+            x.unlink(missing_ok=True)
+
+
 # Windows Core Audio through PowerShell: exact volume without an extra Python package
 _WIN_AUDIO = r"""Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
@@ -3912,4 +4281,5 @@ def web_search(query: str, count: int = 5) -> str:
 if __name__ == "__main__":
     if not ENGINE_FIRES:  # standalone (Claude Desktop): nobody else says the reminders
         threading.Thread(target=_reminder_loop, daemon=True).start()
+        threading.Thread(target=watch, args=(_say,), daemon=True).start()
     mcp.run()

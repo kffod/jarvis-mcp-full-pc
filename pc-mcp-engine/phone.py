@@ -1,4 +1,4 @@
-"""The user's phone, through their own Telegram bot: text and voice notes in; answers, Yes / No buttons, screenshots and voice messages out.
+"""The user's phone, through their own Telegram bot: text, voice notes and files in; answers, Yes / No buttons, screenshots, voice messages and files out.
 
 The PC asks Telegram for messages (long polling), so nothing on this computer is reachable from the internet. Only one
 Telegram account is obeyed: the one that sent the pairing code shown in the app. Everyone else gets no answer."""
@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 import numpy as np
 import requests
@@ -22,12 +23,17 @@ FRESH_SECONDS = 120  # Telegram keeps messages for a day: "shut down" sent while
 MAX_VOICE_SECONDS = 300
 MAX_TEXT = 4096  # Telegram's limit for one message
 SR = 16000
+MAX_FILE = 20 * 1024 * 1024  # what a bot may download
+FILES = ("document", "video", "audio", "animation", "video_note")  # and photo, which comes in several sizes
+FILE_NOTE = "\n(The file they sent with this is saved at: "
+BUTTONS = [["📸 Screenshot", "⬇️ Downloads"], ["💻 PC status", "🔒 Lock PC"], ["⏹ Stop"]]  # always under the chat; a tap sends the words
+BUTTONS_VERSION = 1  # raise it when BUTTONS changes: connected phones then get the new ones once
 KEPT = 200  # how many answers can still be rated by reacting to them
 GOOD = set("👍❤🔥👏🎉💯🏆😍🥰🤩👌🙏⚡😎🤝🫡")
 BAD = set("👎💩🤮😡🤬😢😭💔🖕🤨😐🥴🥱")
-HELP = ("Write or send a voice note with what you want done on your PC, for example \"is my download finished?\".\n\n"
-        "\"Send a screenshot\" shows you the screen. A voice note is answered with one; or ask for a voice message. "
-        "\"Stop\" stops what I'm doing. 👍 or 👎 an answer to teach me. Before anything risky I ask you with Yes / No buttons.")
+HELP = ("Tell me what you want done on your PC, by text or voice note.\n\nTry:\n• Is my download finished?\n• Send a screenshot\n"
+        "• Tell me when my downloads finish\n• Send me the report from my desktop\n• Lock the PC\n• Stop\n\n"
+        "Send me a file and I save it on the PC.\nI ask with Yes / No buttons before anything risky.\n👍 or 👎 an answer to teach me.")
 
 log = logging.getLogger("jarvis")
 logging.getLogger("urllib3").setLevel(logging.WARNING)  # its debug lines have the address, and the address has the key
@@ -64,15 +70,50 @@ def encode_voice(audio: np.ndarray, rate: int) -> bytes:
     return out.getvalue()
 
 
+def words(prompt: str) -> str:
+    """What the user wrote, without the note about the file: a file called "screenshot.png" doesn't ask for one."""
+    return prompt.partition(FILE_NOTE)[0]
+
+
+def save_file(folder: Path, name: str, data: bytes) -> Path:
+    """Save a file under a safe version of its name, never over another one. It is only saved, never opened."""
+    name = re.split(r"[\\/]", name)[-1]
+    name = "".join(c for c in name if c.isprintable() and c not in '<>:"|?*').strip(". ") or "file"  # also drops hidden direction marks
+    stem, ext = os.path.splitext(name)
+    stem, ext = stem[:100], ext[:20]
+    if re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", stem, re.I):
+        stem = f"_{stem}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 10000):
+        path = folder / f"{stem}{f' ({n})' if n > 1 else ''}{ext}"
+        try:
+            with open(path, "xb") as f:
+                f.write(data)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise OSError("too many files with that name")
+    if os.name == "nt":  # like a browser's download: Windows warns before it runs one
+        try:
+            with open(f"{path}:Zone.Identifier", "w", encoding="ascii") as f:
+                f.write("[ZoneTransfer]\nZoneId=3\n")
+        except OSError:
+            pass  # a drive that can't hold the mark
+    return path
+
+
 class Phone(threading.Thread):
     """on_feedback(turn, rating or correction) -> False if that turn is unknown.
     on_text(text, spoken): a request, written or from a voice note. on_answer(yes, question id) -> False if that question is over. note(text): shown in the app."""
 
-    def __init__(self, key: str, file, on_text, on_answer, transcribe, note, on_feedback=None):
+    def __init__(self, key: str, file, on_text, on_answer, transcribe, note, on_feedback=None, inbox=None, on_go_ahead=None):
         super().__init__(daemon=True)
         self.key, self.file = re.sub(r"[\s\u200b]", "", key), file  # copied out of a message or mail it can hold a space
         self.on_text, self.on_answer, self.transcribe, self.note = on_text, on_answer, transcribe, note
         self.on_feedback, self.saving = on_feedback, threading.Lock()
+        self.on_go_ahead = on_go_ahead  # (turn, yes) -> False if that question is over
+        self.inbox = inbox  # the folder for files from the phone
         self.bot = self.key.partition(":")[0]  # the bot's public number
         try:
             saved = json.loads(file.read_text(encoding="utf-8"))
@@ -81,6 +122,7 @@ class Phone(threading.Thread):
         if saved.get("bot") != self.bot:  # another bot: pair again
             saved = {}
         self.owner, self.offset = saved.get("owner"), saved.get("offset", 0)
+        self.buttons = saved.get("buttons", 0)  # the version of BUTTONS this phone has
         self.answers = saved.get("answers", {})  # message -> the turn it answers, for reactions
         self.asked = saved.get("asked", {})  # "What should I have done?" message -> the turn it is about
         self.code = f"{secrets.randbelow(10 ** 8):08d}"
@@ -90,7 +132,7 @@ class Phone(threading.Thread):
         tmp = self.file.with_suffix(".tmp")
         with self.saving:  # answers are remembered from other threads
             tmp.write_text(json.dumps({"bot": self.bot, "owner": self.owner, "offset": self.offset,
-                                       "answers": self.answers, "asked": self.asked}), encoding="utf-8")
+                                       "answers": self.answers, "asked": self.asked, "buttons": self.buttons}), encoding="utf-8")
             os.replace(tmp, self.file)
 
     def _remember(self, sent, turn: str, where: str = "answers"):
@@ -140,14 +182,36 @@ class Phone(threading.Thread):
             log.warning("phone: %s failed: %s", method, e)
             return None
 
-    def send(self, text: str, turn: str = ""):
-        """turn: the text answers this request, so it can be rated with the buttons under it or a reaction."""
+    def send(self, text: str, turn: str = "", asks: bool = False):
+        """turn: the text answers this request, so it can be rated with the buttons under it or a reaction. asks: it ends with a yes-or-no question."""
         for i in range(0, len(text), MAX_TEXT):
             rate = {}
             if turn and i + MAX_TEXT >= len(text):
-                rate["reply_markup"] = {"inline_keyboard": [[{"text": "👍", "callback_data": f"up:{turn}"},
-                                                            {"text": "👎", "callback_data": f"down:{turn}"}]]}
+                rows = [[{"text": "✅ Yes", "callback_data": f"go:{turn}"}, {"text": "❌ No", "callback_data": f"leave:{turn}"}]] if asks else []
+                rate["reply_markup"] = {"inline_keyboard": [*rows, [{"text": "👍", "callback_data": f"up:{turn}"},
+                                                                    {"text": "👎", "callback_data": f"down:{turn}"}]]}
             self._remember(self._send("sendMessage", text=text[i:i + MAX_TEXT], **rate), turn)
+
+    def show_buttons(self, text: str):
+        """Send text and put the quick buttons under the chat, where they stay."""
+        if self._send("sendMessage", text=text, reply_markup={
+                "keyboard": [[{"text": b} for b in row] for row in BUTTONS], "resize_keyboard": True, "is_persistent": True}):
+            self.buttons = BUTTONS_VERSION
+            self._save()
+
+    def live(self, text: str):
+        """A message that will be changed later with edit(); its number, or None."""
+        sent = self._send("sendMessage", text=text)
+        return sent and sent["message_id"]
+
+    def edit(self, message: int, text: str) -> bool:
+        """False: the message is gone (deleted), so stop changing it. A slow network is no reason to stop."""
+        try:
+            self._call("editMessageText", chat_id=self.owner, message_id=message, text=text[:MAX_TEXT])
+        except PhoneError as e:
+            log.warning("phone: a live message was not updated: %s", e)
+            return not e.code or bool(e.wait)
+        return True
 
     def tell(self, text: str):
         """send, without holding up the caller."""
@@ -177,6 +241,9 @@ class Phone(threading.Thread):
         self._remember(sent, turn)
         return bool(sent)
 
+    def document(self, name: str, data: bytes) -> bool:
+        return bool(self._send("sendDocument", tries=2, files={"document": (name, data)}, http_timeout=60))
+
     def rate(self, turn: str, rating: int) -> bool:
         """The owner liked (1), disliked (-1) or took back (0) an answer."""
         if not self.on_feedback or not self.on_feedback(turn, rating=rating):
@@ -191,6 +258,8 @@ class Phone(threading.Thread):
     def run(self):
         if not self.owner:
             self.note(f"To connect your phone, open your bot in Telegram and send it this code: {self.code}")
+        elif self.buttons != BUTTONS_VERSION:  # connected before there were buttons
+            threading.Thread(target=self.show_buttons, args=("New: quick buttons under the chat. Tap one to try it.",), daemon=True).start()
         wait = 5
         while True:
             try:
@@ -234,10 +303,15 @@ class Phone(threading.Thread):
             value, _, qid = pressed.get("data", "").partition(":")
             if value in ("up", "down"):
                 said = "Saved. I'll learn from it." if self.rate(qid, 1 if value == "up" else -1) else "I don't have that answer any more."
+            elif value in ("go", "leave"):
+                said = "Okay." if self.on_go_ahead and self.on_go_ahead(qid, value == "go") else "That question is over. Write what you want."
             else:
                 said = "" if self.on_answer(value == "yes", qid) else "That question is over."
             self._call("answerCallbackQuery", callback_query_id=pressed["id"], text=said)
             return
+        if message.get("photo") or any(message.get(k) for k in FILES):
+            # on its own thread: "stop" must not wait for a big file
+            return threading.Thread(target=self._file, args=(message, self.now - message["date"] > FRESH_SECONDS), daemon=True).start()
         if self.now - message["date"] > FRESH_SECONDS:
             return self.send("I couldn't be reached when you sent this, so I left it: "
                              f"\"{message.get('text') or 'voice note'}\"\nSend it again if you still want it.")
@@ -249,15 +323,37 @@ class Phone(threading.Thread):
         else:
             text = message.get("text", "").strip()
             if not text:
-                self.send("I can read text and voice notes only.")
+                self.send("I can take text, voice notes and files only.")
         about = self.asked.get(str((message.get("reply_to_message") or {}).get("message_id")))
         if about and text:
             known = self.on_feedback(about, correction=text)
             self.send("Thanks, I'll remember that." if known else "I don't have that answer any more.")
         elif text in ("/start", "/help"):
-            self.send(HELP)
+            self.show_buttons(HELP)
         elif text:
             self.on_text(text, bool(voice))
+
+    def _file(self, message: dict, late: bool):
+        """Save a file from the owner. Its caption is a request about it, unless it is late or someone else's words."""
+        kind = next((k for k in FILES if message.get(k)), "photo")
+        file = message[kind] if kind != "photo" else message["photo"][-1]  # the largest
+        if file.get("file_size", 0) > MAX_FILE:
+            return self.send("That file is too big. Telegram lets me fetch 20 MB at most.")
+        try:
+            path = self._again(lambda: self._call("getFile", file_id=file["file_id"]))["file_path"]
+            data = self._again(lambda: self._download(path, 60))
+            name = file.get("file_name") or f"{kind} {time.strftime('%Y-%m-%d %H.%M.%S')}{os.path.splitext(path)[1]}"
+            saved = save_file(self.inbox, name, data)
+        except (PhoneError, OSError) as e:
+            log.warning("phone: file not saved: %s", type(e).__name__ if isinstance(e, OSError) else e)
+            return self.send("I couldn't save that file. Try sending it again.")
+        log.info("phone: a file was saved (%d KB)", len(data) // 1024)
+        caption = message.get("caption", "").strip()
+        left = caption and (late or message.get("forward_origin"))
+        self.send(f"Saved on your PC: {saved}" + ("\nI didn't act on the text with it, because it is " + (
+            "old." if late else "forwarded.") + " Tell me what to do with the file." if left else ""))
+        if caption and not left:
+            self.on_text(f"{caption}{FILE_NOTE}{saved})", False)
 
     def _pair(self, message: dict, sender: int):
         if not hmac.compare_digest(message.get("text", "").strip().encode(), self.code.encode()):
@@ -266,15 +362,15 @@ class Phone(threading.Thread):
         self.owner = sender
         self._save()
         self.note("Your phone is connected. Only this Telegram account can use it.")
-        self.send(f"Connected.\n\n{HELP}")
+        self.show_buttons(f"Connected.\n\n{HELP}")
 
-    def _download(self, path: str) -> bytes:
+    def _download(self, path: str, timeout: float = 20) -> bytes:
         try:
-            r = requests.get(f"{API}/file/bot{self.key}/{urllib.parse.quote(path)}", timeout=20, allow_redirects=False)
+            r = requests.get(f"{API}/file/bot{self.key}/{urllib.parse.quote(path)}", timeout=timeout, allow_redirects=False)
         except requests.RequestException as e:
             raise PhoneError(type(e).__name__) from None
         if r.status_code != 200:
-            raise PhoneError(f"voice note: {r.status_code}", r.status_code)
+            raise PhoneError(f"download: {r.status_code}", r.status_code)
         return r.content
 
     def _heard(self, voice: dict) -> str:
