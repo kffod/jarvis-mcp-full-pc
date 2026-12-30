@@ -1,5 +1,6 @@
 """What only a Mac does differently: app names, permissions, upper and lower case in paths."""
 import base64
+import importlib.util
 import signal
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from unittest import mock
 from support import engine, server
 import link
 import pdf
+
+APPLE = unittest.skipUnless(importlib.util.find_spec("Quartz"), "needs pyobjc, which the app's setup installs")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS")
@@ -221,6 +224,7 @@ class Screen(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS")
 class Windows(unittest.TestCase):
+    @APPLE
     def test_the_active_window(self):
         """Not a tool panel, and not another app's when the active one has no window."""
         ax = {"app1": {"AXFrontmost": True, "AXWindows": ["fonts", "letter"], "AXFocusedWindow": "letter"}, "app2": {"AXWindows": ["other"]}}
@@ -233,6 +237,7 @@ class Windows(unittest.TestCase):
             ax["app1"]["AXWindows"] = []
             self.assertEqual(active(), [("App1", "")])
 
+    @APPLE
     def test_a_floating_window_covers_what_is_under_it(self):
         box = {"X": 0, "Y": 0, "Width": 100, "Height": 100}
         infos = [{"kCGWindowLayer": n, "kCGWindowOwnerPID": pid, "kCGWindowBounds": box} for n, pid in ((1000, 5), (3, 99), (0, 7))]  # 1000: Jarvis's own overlay
@@ -266,6 +271,7 @@ class Trouble(unittest.TestCase):
         with mock.patch.object(server, "_out", reply), mock.patch.object(server, "_mac_load", lambda: load), mock.patch.object(server, "_mac_permissions", lambda part: list(wrong)):
             return server.check_up(about)
 
+    @APPLE
     def test_the_check_up_names_the_cause(self):
         big = 2 ** 33
         self.assertIn("Slack is the busiest", self.check({}, {"Slack": [240.0, 5, False], "Finder": [1.0, 1, True]}))

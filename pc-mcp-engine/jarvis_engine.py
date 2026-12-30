@@ -4338,9 +4338,10 @@ def selftest(quick=False):
             (tree / rel).write_bytes(b"x" * size)
         old = time.time() - 10 * 86400
         os.utime(tree / "b/mid.log", (old, old))
-        hogs = server.disk_hogs(str(tree), 3)
-        assert hogs.index("  a\n") < hogs.index("  b\n") < hogs.index("  node_modules") and "293.0 KB" in hogs, hogs
-        assert hogs.split("Biggest files:\n- ")[1].startswith("293.0 KB") and server.disk_hogs(str(tree / "top.txt")).startswith("Not a folder")
+        hogs, big = server.disk_hogs(str(tree), 3), server._size(server._on_disk((tree / "a/big.bin").stat()))  # a Mac counts whole disk blocks
+        assert hogs.index("  a\n") < hogs.index("  b\n") < hogs.index("  node_modules") and big in hogs, hogs
+        assert big == "293.0 KB" or sys.platform == "darwin", big
+        assert hogs.split("Biggest files:\n- ")[1].startswith(big) and server.disk_hogs(str(tree / "top.txt")).startswith("Not a folder")
         names = lambda out: sorted(Path(line.split("  ")[-1]).name for line in out.splitlines()[1:])
         assert names(server.find_files("BIG", str(tree))) == ["big.bin"], "plain words match anywhere, case ignored"
         assert names(server.find_files("*.bin", str(tree))) == ["big.bin"], "node_modules is skipped"

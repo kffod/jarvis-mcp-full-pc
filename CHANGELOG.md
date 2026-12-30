@@ -34,7 +34,14 @@ Telegram that answers even when Jarvis is off, updates from Settings, your compu
 - macOS: play, pause, next and previous reach whatever is playing, a browser too; "stop" no longer fails when nothing plays.
 - macOS: Wi-Fi is no longer reported as not connected, "what is using port 3000?" no longer fails, `recent_errors` tells crashes from harmless reports, and `disk_hogs` counts the space files really take.
 - macOS: the app shows its hotkey as Control+Option+V.
-- macOS: "open Chrome" or "open Word" finds the app without its full name.
+- macOS: "open Chrome" or "open Word" finds the app without its full name, and opens it at once, without a model.
+- macOS: "lower the volume by 20 percent" and "set the volume to 40" are exact. A small local model set a level it made up.
+- macOS: the local model no longer says it did something it didn't do: a promise without an action is sent back once, then Jarvis says it wasn't done.
+- macOS: an action that may have worked is checked before it is repeated, and a tool call the model wrote wrongly gets one more try.
+- macOS: text typed into a field is read back, as on Windows. Password fields are never read.
+- macOS: "hide this window" always minimizes it, and "stop" on its own never goes to a model.
+- macOS: a local model that can see looks at the screen before it answers a question about it, and models that think first answer at once.
+- macOS: Hindi and Marathi requests give a local model the right tools (typed; speech is still understood in English only).
 - macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
 - macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.
 - macOS: pictures given as `file:///` addresses show up in PDFs, and a finished PDF is no longer reported as failed when Chrome is just closing.
