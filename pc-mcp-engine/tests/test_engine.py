@@ -702,7 +702,7 @@ class EveryBrainCanDoEverything(unittest.TestCase):
                            ("मला सहा वाजता औषधाची आठवण कर", "reminder"), ("नया टैब खोलो", "shortcut"), ("आज हवामान कसे आहे", "weather"), ("स्क्रीनशॉट लो", "screenshot")):
             for system, got in (("darwin", True), ("win32", False)):  # as before there
                 with mock.patch.object(engine.sys, "platform", system):
-                    self.assertEqual(tool in names(text), got, (system, text))
+                    self.assertEqual(tool in names(text), got and tool in engine._TOOLS, (system, text))  # Linux has no shortcut tool
         self.assertTrue(engine.ABOUT_SCREEN.search("मेरी स्क्रीन पर क्या है") and engine.ABOUT_SCREEN.search("स्क्रीनशॉट लो"))
 
     def test_a_model_that_thinks_answers_at_once_on_a_mac(self):

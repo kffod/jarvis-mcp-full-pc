@@ -888,7 +888,7 @@ def open_command(text: str):
     said = words({"settings": "system settings", "vs code": "visual studio code", "vscode": "visual studio code"}.get(m["name"].lower(), m["name"]))
     apps = server._mac_apps(" ".join(said))
     found = [a for a in apps if words(a.stem) == said] or \
-        [a for a in apps if words(a.stem)[-len(said):] == said and not str(a).startswith("/System/")]  # "chrome" -> Google Chrome
+        [a for a in apps if words(a.stem)[-len(said):] == said and not a.as_posix().startswith("/System/")]  # "chrome" -> Google Chrome
     return ("open_item", {"target": str(found[0])}) if len(found) == 1 else None  # none or several: a brain can ask
 
 
