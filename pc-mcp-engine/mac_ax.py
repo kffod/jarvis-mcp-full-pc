@@ -206,6 +206,16 @@ def selected_text(pid: int) -> str:
     return str(text or "") if subrole != "AXSecureTextField" else ""
 
 
+def field_text(pid: int) -> str | None:
+    """What the field with the cursor holds; None when there is none, it can't be read, or it is a password."""
+    field = attr(_app(pid), "AXFocusedUIElement")
+    if field is None:
+        return None
+    role, subrole, value = _many(field, ("AXRole", "AXSubrole", "AXValue"))
+    known = role in ("AXTextField", "AXTextArea", "AXComboBox", "AXSearchField") and subrole != "AXSecureTextField"
+    return str(value) if known and isinstance(value, str) else None
+
+
 def _work_area(window):
     """The part of the window's screen that the menu bar and the Dock leave free, as (left, top, right, bottom)."""
     import Quartz

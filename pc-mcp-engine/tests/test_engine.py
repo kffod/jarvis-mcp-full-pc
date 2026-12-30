@@ -354,6 +354,27 @@ class Labels(unittest.TestCase):
             eng._direct(turn, eng.turn, "open_item", {"target": "/Applications/Google Chrome.app"})
         self.assertEqual(turn.replies, ["Opened Google Chrome, sir."])
 
+    def test_the_volume_by_a_number_is_worked_out_on_a_mac(self):
+        now, command = [(80, False)], engine.Engine.label_command
+        with mock.patch.object(engine.server, "_volume", lambda *a: now[0]), mock.patch.object(engine.server, "spoken_shortcut", return_value=""), \
+                mock.patch.object(engine.server, "_mac_apps", return_value=[]), mock.patch.object(engine.sys, "platform", "darwin"):
+            for text, level in (("Lower the volume by 20 percent.", 60), ("turn down the volume 15%", 65), ("volume up 10", 90), ("raise the volume by 50", 100),
+                                ("lower the volume to 30%", 30), ("set the volume to forty", 40), ("can you turn the volume down by ten please", 70)):
+                self.assertEqual(command(text), ("media", {"action": "volume", "level": level}), text)
+            for text in ("turn the volume down", "set volume by 20", "set the volume to 400", "lower the volume of the video by 20", "turn the brightness down 20"):
+                self.assertIsNone(command(text), text)
+            now[0] = "Error: could not read the volume."
+            self.assertIsNone(command("lower the volume by 20 percent"))
+            for system in ("win32", "linux"):  # as before there
+                with mock.patch.object(engine.sys, "platform", system):
+                    self.assertIsNone(command("set the volume to 40"))
+        eng = engine.Engine()
+        eng.speaker, eng.wake = types.SimpleNamespace(busy=False, say=lambda s: None, wait_idle=lambda: None), mock.Mock()
+        turn = engine.Turn(eng, "volume 60")
+        with mock.patch.object(engine.server, "media", return_value="Volume 60%."):
+            eng._direct(turn, eng.turn, "media", {"action": "volume", "level": 60})
+        self.assertEqual(turn.replies, ["Volume 60%, sir."])
+
     def test_the_result_is_spoken_and_logged(self):
         for result, said in (("Clicked button 'Save' in Notes.", ["Clicked, sir."]), ("NOT DONE: no yes", []),
                              ("Not found: there is no number 9 on screen.", ["There is no number 9 on screen, sir."])):
@@ -745,6 +766,21 @@ class EveryBrainCanDoEverything(unittest.TestCase):
         self.assertEqual(self.scripted("quit chrome", call("list"), {"content": "Chrome isn't open."})[1].replies, ["Chrome isn't open, sir."])
         for system in ("win32", "linux"):  # as before there
             self.assertEqual(self.scripted("open youtube", promise, system=system)[1].replies, ["I'll open YouTube for you, sir."])
+
+    def test_done_is_not_added_to_an_answer_on_a_mac(self):
+        paris, ask = {"content": "The capital is Paris, sir. Done, sir."}, "what is the capital of France"
+        self.assertEqual(self.scripted(ask, paris)[1].replies, ["The capital is Paris, sir."])
+        self.assertEqual(self.scripted(ask, {"content": "Done, sir."})[1].replies, ["Done, sir."])
+        self.assertEqual(self.scripted("open youtube", self.OPEN, {"content": "It's open. Done, sir."})[1].replies, ["It's open.", "Done, sir."])  # it did something
+        for system in ("win32", "linux"):  # as before there
+            self.assertEqual(self.scripted(ask, paris, system=system)[1].replies, ["The capital is Paris, sir.", "Done, sir."])
+
+    def test_pressing_enter_is_not_typing_on_a_mac(self):
+        call = lambda name, **args: {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+        sent, enter, typed = {"content": 'I\'ve sent "good morning".'}, call("press_keys", keys="{ENTER}"), call("type_text", text="good morning")
+        self.assertEqual(self.scripted("type good morning", enter, sent, typed, {"content": "Typed it."})[2], ["press_keys", "type_text"])
+        self.assertEqual(self.scripted("type good morning", enter, sent, sent)[1].replies, ["Sorry, I didn't do that, sir."])
+        self.assertEqual(self.scripted("press enter", enter, {"content": "Pressed it."})[1].replies, ["Pressed it, sir."])
 
     def test_what_counts_as_only_a_promise(self):
         for asked, said in (("open the chrome", "I'll open Chrome for you."), ("can you open youtube", "Opening YouTube, anything else?"), ("mute it", "Done, sir."),

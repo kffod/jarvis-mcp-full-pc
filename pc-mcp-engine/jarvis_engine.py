@@ -683,6 +683,10 @@ _HIDES = re.compile(rf"\b(?:minimi[sz]e|tuck|stow|{_TO_DOCK})\b", re.I)  # a win
 # "open Chrome", "please launch the Notes app": macOS only (open_command)
 OPEN_APP = re.compile(r"^\W*(?:(?:hey|okay|please|can you|could you|just|now)\W+)*(?:open|launch|start)\W+(?:up\W+)?(?:(?:the|my)\W+)?"
                       r"(?P<name>\w[\w .&+-]{0,39}?)(?:\W+(?:app|application|browser))?(?:\W+(?:for me|please|now))*\W*$", re.I)
+# "lower the volume by 20 percent", "turn the volume up 15", "set the volume to 40": macOS only (volume_command)
+_TURNS = r"(?P<how>lower|reduce|decrease|drop|raise|increase|boost|turn|bring|put|set|change|make)"
+VOLUME = re.compile(rf"^\W*(?:(?:hey|okay|please|can you|could you|just|now)\W+)*(?:{_TURNS}\W+)?(?:(?P<way>up|down)\W+)?(?:(?:the|my)\W+)?(?:volume|sound)"
+                    r"(?:\W+(?P<way2>up|down))?(?:\W+(?P<to>to|at|by))?\W+(?P<n>\d{1,3}|ten|fifteen|twenty|thirty|forty|fifty)(?:\s*%|\W+(?:percent|points?))?(?:\W+(?:please|now))*\W*$", re.I)
 LABELS_SHOW = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:show|display|put)\W+(?:me\W+)?(?:the\W+|up\W+)*(?:numbers|labels)"
                          r"(?:\W+(?:on screen|on the screen|please))*\W*$", re.I)
 LABELS_HIDE = re.compile(r"^\W*(?:hide|remove|clear)\W+(?:the\W+)?(?:numbers|labels)\W*$", re.I)
@@ -882,6 +886,24 @@ def open_command(text: str):
     found = [a for a in apps if words(a.stem) == said] or \
         [a for a in apps if words(a.stem)[-len(said):] == said and not str(a).startswith("/System/")]  # "chrome" -> Google Chrome
     return ("open_item", {"target": str(found[0])}) if len(found) == 1 else None  # none or several: a brain can ask
+
+
+def volume_command(text: str):
+    """(tool, arguments) for a volume change with a number in it, else None: asked for 20 less, a small local model set a level it
+    made up. "By 20 percent" is 20 of the 100 steps, as on the volume slider."""
+    if not (m := VOLUME.match(text)):
+        return None
+    n = _MINUTES[m["n"].lower()] if m["n"].lower() in _MINUTES else int(m["n"])
+    how, link = (m["how"] or "").lower(), (m["to"] or "").lower()
+    way = (m["way"] or m["way2"] or "").lower() or ("down" if how in ("lower", "reduce", "decrease", "drop") else "up" if how in ("raise", "increase", "boost") else "")
+    if n > 100 or (link == "by" and not way):
+        return None
+    if way and link not in ("to", "at"):
+        now = server._volume()
+        if isinstance(now, str):
+            return None  # it can't be read: a brain can say so
+        n = min(max(now[0] + (n if way == "up" else -n), 0), 100)
+    return "media", {"action": "volume", "level": n}
 
 
 CLICK_NUMBER = re.compile(rf"^\W*(?:(?:click|press|tap|select|open|choose)\W+)?(?:on\W+)?(?:number\W+)?(\d{{1,3}}|{'|'.join(_NUMBERS)})\W*$", re.I)
@@ -2253,9 +2275,13 @@ _LOOKS = ("screenshot", "look_at", "list_dir", "read_file", "find_files", "list_
 _CHANGES = re.compile(r"\b(?:close|quit|mute|unmute|click|press|type|delete|remove|move|rename|write|send|lower|raise|increase|decrease|reduce|minimi[sz]e|hide)\b", re.I)
 
 
+_TYPES = re.compile(r"\btype\b(?!\W+of\b)", re.I)
+
+
 def acted(asked: str, tools: list) -> bool:
-    """A tool ran that can have done it: listing the windows doesn't close one."""
-    looks = lambda t: t["name"] in _LOOKS or t["name"] == "window" and t["args"].get("action", "list") == "list"
+    """A tool ran that can have done it: listing the windows doesn't close one, and pressing Enter doesn't type a text."""
+    looks = lambda t: t["name"] in _LOOKS or t["name"] == "window" and t["args"].get("action", "list") == "list" or \
+        bool(_TYPES.search(asked)) and t["name"] in ("press_keys", "shortcut", "window", "open_item", "click_on")
     return any(not looks(t) for t in tools) if _CHANGES.search(asked) else bool(tools)
 
 
@@ -2357,8 +2383,10 @@ class ToolLoopBrain:
         self.history.append({"role": "user", "content": text})
         self.choose_tools(f"{text} {before}")
         picture = self.look_first(text)  # only the last one, only in this request: pictures take a lot of the context
-        stream, failed, reminded = SentenceStream(turn.say), False, False
         mac = sys.platform == "darwin"
+        extra = re.compile(rf"(?:^|(?<=[.!?])\s+)done(?:\W+{re.escape(str(CFG.get('address_as') or 'sir'))})?\W*$", re.I)  # "It's Paris. Done, sir."
+        added = lambda said: mac and self.small and not turn.tools and bool(turn.replies) and extra.match(said)
+        stream, failed, reminded = SentenceStream(lambda said, last=False: None if added(said) else turn.say(said, last)), False, False
         unsure, unread, told, nudge = False, False, False, []  # nudge: only for the next answer, so a false "done" isn't kept to be copied
         doing = mac and self.small and bool(self.tools and ASKS_TO_DO.match(phone.words(text)))
         system = " ".join(filter(None, (local_system_prompt(lessons), turn.screen)))
@@ -2394,6 +2422,8 @@ class ToolLoopBrain:
                 if held:
                     stream.feed(content)
                 stream.flush(last=not calls)
+                if mac and self.small and not turn.tools and not calls:
+                    content = extra.sub("", content) or content  # not kept to be copied either
                 self.history.append(self.assistant_message(content, calls))
                 if not calls:
                     break
@@ -3517,7 +3547,7 @@ class Engine:
 
     @staticmethod
     def label_command(text: str):
-        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, on macOS "hide this window" and "open Chrome", and a request that is only
+        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, on macOS "hide this window", "open Chrome" and "volume down 20", and a request that is only
         the name of a shortcut ("new tab", "copy this"): no brain needed."""
         if known := panel_command(text) or pc_command(text):
             return known
@@ -3534,7 +3564,7 @@ class Engine:
             return hide
         if name := server.spoken_shortcut(text):
             return "shortcut", {"action": name}
-        return open_command(text) if sys.platform == "darwin" else None
+        return volume_command(text) or open_command(text) if sys.platform == "darwin" else None
 
     def _direct(self, turn: Turn, gen: int, name: str, args: dict):
         """Run one tool the user named exactly. On its own thread: the tool may ask for a yes or no."""
@@ -3563,7 +3593,7 @@ class Engine:
             for line in [result] if turn.phone else result.splitlines():  # out loud: a sentence at a time, without the little pictures
                 turn.say(line if turn.phone else re.sub(r"[^\w\s.,:;%()'\"!?/&+-]", "", line.replace("°C", " degrees")).strip(" -"))
         else:
-            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
+            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up", "media") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
                      else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Minimized it." if name == "window" else f"Opened {Path(args['target']).stem}." if name == "open_item" else "Clicked.", last=True)
         self.finish(turn, turn.record("direct", "ok"))
         self.speaker.wait_idle()

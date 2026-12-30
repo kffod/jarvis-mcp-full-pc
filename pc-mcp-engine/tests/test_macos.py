@@ -54,6 +54,28 @@ class Mac(unittest.TestCase):
             self.assertTrue(server.private_file(other.resolve()))
             self.assertFalse(server.private_file(self.dir / "plan.txt"))
 
+    def test_typed_text_is_read_back(self):
+        def result(before, after, text="Good morning team"):
+            held = [before]
+            keys = types.SimpleNamespace(type=lambda t: held.__setitem__(0, after))
+            with mock.patch.object(server, "_unix_target", lambda title: ({"pid": 1}, "Notes")), mock.patch.object(server, "_controller", lambda kind: keys), \
+                    mock.patch.object(server.mac_ax, "field_text", lambda pid: held[0]), mock.patch.object(server, "_wait_for", lambda test, s: test()):
+                return server.type_text(text)
+        self.assertIn("and it is there", result("Hi. ", "Hi. Good morning team"))
+        self.assertIn("and it is there", result("", "\u201cIt\u2019s 5\u201d", '"it\'s 5"'))  # macOS made the quotes curly
+        self.assertIn("and it is there", result("", "->", "->"))
+        self.assertIn("did not change", result("Good morning team", "Good morning team"))  # it was there before
+        self.assertTrue(result("", "Goo").startswith("Not confirmed"))
+        self.assertIn("not checked", result(None, None))
+        self.assertEqual(result("", "", "hello\n"), "Typed 6 characters into Notes")  # Enter may have sent it
+
+    def test_a_password_field_is_never_read(self):
+        for about, want in ((("AXTextField", None, "Plans"), "Plans"), (("AXTextArea", None, ""), ""), (("AXTextField", "AXSecureTextField", "secret"), None),
+                            (("AXWebArea", None, "page"), None), (("AXTextField", None, 5), None)):
+            with mock.patch.object(server.mac_ax, "_app", lambda pid: "app"), mock.patch.object(server.mac_ax, "attr", lambda e, n: "field"), \
+                    mock.patch.object(server.mac_ax, "_many", lambda e, n: about):
+                self.assertEqual(server.mac_ax.field_text(1), want, about)
+
     def test_missing_permissions_are_named(self):
         sent = []
         chat = types.SimpleNamespace(send=sent.append)
