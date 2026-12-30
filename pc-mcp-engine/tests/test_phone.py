@@ -648,7 +648,7 @@ class ThroughTheEngine(Case):
         with mock.patch.object(server, "REMINDER_DIR", folder / "reminders"):
             server._write_json(folder / "reminders" / "abc123.json", {"text": "call mum", "due": time.time() + 3600})
             server._write_json(folder / "alerts" / "def456.json", {"kind": "closed", "target": "Photoshop", "amount": 0})
-            server._write_json(folder / "routines" / "aa11bb22.json", {"name": "work mode", "steps": ["open mail"], "at": "", "days": []})
+            server._write_json(folder / "routines" / "aa11bb22.json", {"name": "work mode", "steps": ["plan my day"], "at": "", "days": []})
             self.eng.pending = {"id": "q"}  # holds the queue
             self.eng.phone_queue.append(("find my report", False))
             self.tg.add(text="📋 Tasks")
@@ -667,7 +667,7 @@ class ThroughTheEngine(Case):
             self.assertEqual(len(server._routines()), 1)
             self.eng.pending = None
             self.tg.press(buttons[3])
-            self.assertTrue(until(lambda: self.brain.asked and "open mail" in str(self.brain.asked)))
+            self.assertTrue(until(lambda: self.brain.asked and "plan my day" in str(self.brain.asked)))
 
     def test_an_old_tap_does_not_run_a_routine(self):
         done = []
