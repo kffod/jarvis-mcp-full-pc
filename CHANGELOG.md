@@ -5,6 +5,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ## [Unreleased]
 
 ### Added
+- **Mac is back**: new versions have a Mac installer again (Apple Silicon, macOS 14 or later), and the one-command install gives a Mac the newest one.
 - **Telegram when Jarvis is off**: a small helper tells you that Jarvis is off, shows the PC's status and starts Jarvis when you tap Start, also after a crash or a reboot (once you are logged in). On for connected phones; turn it off in Settings > Voice & phone.
 - Telegram: **Tasks** lists the current work, waiting requests, reminders, alerts and routines, with buttons to stop, cancel or run them. **Restart yourself** restarts Jarvis, which says when it is back.
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.

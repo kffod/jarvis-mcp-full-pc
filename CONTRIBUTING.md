@@ -87,7 +87,7 @@ Get-Content "$env:TEMP\jarvis-test\self-install-test.log" -Tail 5   # ends with 
 JARVIS_USER_DATA=/tmp/jarvis-test JARVIS_TORCH_BUILD=cpu dist/linux-unpacked/jarvis --self-install-test
 ```
 
-The [Installers workflow](.github/workflows/installers.yml) does all of this on GitHub's Windows and Linux (x64 and arm64) runners (macOS is on hold) for every pull request that touches the app or the engine.
+The [Installers workflow](.github/workflows/installers.yml) does all of this on GitHub's Windows, macOS and Linux (x64 and arm64) runners for every pull request that touches the app or the engine.
 
 ## Where things live
 

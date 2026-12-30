@@ -1,10 +1,8 @@
 name: Installers
 
-# Builds the Windows and Linux installers with a bundled Python, installs everything from each one on a clean
+# Builds the Windows, macOS and Linux installers with a bundled Python, installs everything from each one on a clean
 # runner (the same steps a new user's PC goes through), and on a v* tag publishes them as a GitHub release whose
 # notes come from that version's section in CHANGELOG.md.
-# macOS is on hold (last build: 1.5.0). To resume: the matrix line below, the .dmg under Checksums and in the release
-# notes, MAC_TAG in install.sh, and artifacts() in full-pc-mcp-app/test/build.test.js.
 on:
   push:
     branches: [main]
@@ -37,7 +35,7 @@ jobs:
       matrix:
         include:
           - { name: windows-x64, runner: windows-2025, os: win, arch: x64, eb: '--win nsis --x64' }
-          # - { name: macos-arm64, runner: macos-15, os: mac, arch: arm64, eb: '--mac dmg --arm64' }
+          - { name: macos-arm64, runner: macos-15, os: mac, arch: arm64, eb: '--mac dmg --arm64' }
           - { name: linux-x64, runner: ubuntu-24.04, os: linux, arch: x64, eb: '--linux AppImage deb --x64', unpacked: linux-unpacked }
           - { name: linux-arm64, runner: ubuntu-24.04-arm, os: linux, arch: arm64, eb: '--linux AppImage deb --arm64', unpacked: linux-arm64-unpacked }
     defaults:
@@ -162,7 +160,7 @@ jobs:
         working-directory: out
         run: |
           ver="${GITHUB_REF_NAME#v}"
-          for f in "Full-PC-MCP-Setup-$ver.exe" "Full-PC-MCP-$ver-linux-x86_64.AppImage" \
+          for f in "Full-PC-MCP-Setup-$ver.exe" "Full-PC-MCP-$ver-mac-arm64.dmg" "Full-PC-MCP-$ver-linux-x86_64.AppImage" \
                    "Full-PC-MCP-$ver-linux-arm64.AppImage" "full-pc-mcp_${ver}_amd64.deb" "full-pc-mcp_${ver}_arm64.deb"; do
             test -f "$f" || { echo "::error::Missing installer $f"; ls -la; exit 1; }
           done
@@ -183,18 +181,19 @@ jobs:
           | Computer | Installer |
           |---|---|
           | Windows 10/11, 64-bit | [Full-PC-MCP-Setup-$ver.exe]($dl/Full-PC-MCP-Setup-$ver.exe) |
-          | Mac with Apple Silicon | On hold: the last Mac version is [1.5.0](https://github.com/$GITHUB_REPOSITORY/releases/tag/v1.5.0) |
+          | Mac with Apple Silicon (M1 or newer), macOS 14+ | [Full-PC-MCP-$ver-mac-arm64.dmg]($dl/Full-PC-MCP-$ver-mac-arm64.dmg) |
           | Linux x64 | [full-pc-mcp_${ver}_amd64.deb]($dl/full-pc-mcp_${ver}_amd64.deb) (Ubuntu, Debian) or [Full-PC-MCP-$ver-linux-x86_64.AppImage]($dl/Full-PC-MCP-$ver-linux-x86_64.AppImage) |
           | Linux arm64 (DGX Spark and others) | [full-pc-mcp_${ver}_arm64.deb]($dl/full-pc-mcp_${ver}_arm64.deb) or [Full-PC-MCP-$ver-linux-arm64.AppImage]($dl/Full-PC-MCP-$ver-linux-arm64.AppImage) |
 
           The app installs as **Jarvis**, its default name and wake word; you can rename it in Settings.
 
           The installers are not signed. Windows: on "Windows protected your PC" click **More info**, then **Run anyway**.
+          macOS: the one-command install below avoids the warning; with the .dmg see [First start](https://github.com/$GITHUB_REPOSITORY#first-start).
           Check a download against [SHA256SUMS.txt]($dl/SHA256SUMS.txt).
 
           ## One-command install
 
-          Linux, in a terminal:
+          macOS or Linux, in a terminal:
 
           \`\`\`bash
           curl -fsSL $raw/install.sh | bash
