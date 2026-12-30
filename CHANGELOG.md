@@ -4,6 +4,14 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+### Fixed
+- macOS, local model: a screenshot is taken first only when the question is about the screen, it is listed with the turn's tools, and "take a screenshot and mute the sound" does both.
+- macOS, local model: an action that worked is not asked for a second time when the request has the word "type" in it.
+- macOS, local model: a text you asked for ("write an out of office message") is read out instead of "Sorry, I didn't do that."
+- macOS, local model: there is an answer when the last try of a request goes wrong, and a tool call that can't be read no longer puts its text in the log.
+- macOS: "open my desktop" no longer opens GitHub Desktop.
+- macOS: text with a Tab in it, typed into two fields, is no longer reported as not confirmed.
+
 ## [1.9.0] - 2026-12-30
 
 Telegram that answers even when Jarvis is off, updates from Settings, your computers together, and Mac again.

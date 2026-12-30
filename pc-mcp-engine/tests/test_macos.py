@@ -71,6 +71,8 @@ class Mac(unittest.TestCase):
         self.assertTrue(result("", "Goo").startswith("Not confirmed"))
         self.assertIn("not checked", result(None, None))
         self.assertEqual(result("", "", "hello\n"), "Typed 6 characters into Notes")  # Enter may have sent it
+        self.assertEqual(result("", "Smith", "John\tSmith"), "Typed 10 characters into Notes")  # Tab went to the next field
+        self.assertIn("not checked", result(None, None, "John\tSmith"))
 
     def test_a_password_field_is_never_read(self):
         for about, want in ((("AXTextField", None, "Plans"), "Plans"), (("AXTextArea", None, ""), ""), (("AXTextField", "AXSecureTextField", "secret"), None),
