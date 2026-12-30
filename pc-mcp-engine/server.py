@@ -537,6 +537,8 @@ def _desktop_file(name: str):
 def _mac_apps(name: str, folders=("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "~/Applications")) -> list:
     """macOS: the installed apps with all these words in their name ("chrome" -> Google Chrome); open -a wants the full name."""
     said = " ".join(re.findall(r"\w+", name.lower().removesuffix(".app")))
+    if said == "desktop":  # the folder, or what is behind the windows: not GitHub Desktop
+        return []
     want = set({"vs code": "visual studio code", "vscode": "visual studio code"}.get(said, said).split())
     apps = [app for d in folders for app in sorted(Path(d).expanduser().glob("*.app"))]
     return [app for app in apps if want and want <= set(re.findall(r"\w+", app.stem.lower()))]
@@ -2123,7 +2125,7 @@ def _type_text_unix(text: str, window_title: str) -> str:
     before = mac_ax.field_text(row["pid"]) if IS_MAC else None
     _controller("keyboard").type(text.replace("\r\n", "\n"))  # Unicode-safe; \n presses Enter, \t Tab
     done = f"Typed {len(text)} characters into {name}{_WAYLAND_NOTE}"
-    if not IS_MAC or (before is not None and "\n" in text):  # Enter may have sent it and emptied the field
+    if not IS_MAC or (before is not None and re.search(r"[\n\t]", text)):  # Enter may have sent it and emptied the field, Tab goes to the next one
         return done
     if before is None:
         return done + " (not checked: this field can't be read back)"

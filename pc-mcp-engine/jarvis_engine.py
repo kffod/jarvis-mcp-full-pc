@@ -667,8 +667,23 @@ PC_STATUS = phone.PC_STATUS
 TASKS = re.compile(r"^\W*(?:(?:show|send|list|check|what|which|are|is|s|me|my|the|all|your|current|active|pending|please)\W+)*tasks?(?:\W+(?:now|please|list|status))*\W*$", re.I)
 WANTS_SCREEN = re.compile(r"\b(?:screen ?shots?|ss|(?:picture|photo|image|pic) of (?:my|the) (?:screen|pc|desktop))\b", re.I)  # ... after doing the rest
 # "take SS", "what's on my screen", "can you see the Chrome tab": looked at before a local model answers, on a Mac (LocalBrain.look_first)
-ABOUT_SCREEN = re.compile(r"स्क्रीन ?शॉट|स्क्रीन (?:पर|वर).*(?:क्या|काय)|\b(?:screen ?shots?|ss)\b|\b(?:what(?:'?s| is| are| do| does| can)?|see(?:ing)?|look(?:ing)?|describe|read|explain)\b.*\b(?:screen|window|tab|page)\b", re.I)
-KEEPS_IT = re.compile(r"\b(?:save|send|share|folder|file|desktop|clipboard|camera|tab name|windows? (?:are|is) open)\b", re.I)  # more than looking
+# Only when that is all the request says: anything else ("... and mute the sound", "the BBC home page") is the model's, with its tools
+_MY_SCREEN = r"(?:(?:my|the|this|your|current|whole|entire|full|mac|computer|laptop)\W+)*screen"
+_ON_SCREEN = rf"(?:{_MY_SCREEN}|(?:(?:my|the|this|that|current|active|open|front)\W+)+(?:window|tab|page))"
+_SHOWING = r"(?:(?:currently|now|open|showing|shown|visible|displayed|written|happening|there|running)\W+)*"
+_THING = r"(?:apps?|applications?|windows?|programs?|page|tab|website|site|errors?|messages?|text|pop-?up|dialog|picture|video)"
+_WHATS_ON = (rf"(?:what(?:['’]?s| is| are| do (?:you|i) see| can you see)(?:\W+(?:this|that|the)\W+{_THING})?\W+{_SHOWING}(?:on|in)\W+{_ON_SCREEN}|"
+             rf"(?:what|which)\W+{_THING}\W+(?:is|are)\W+{_SHOWING}(?:on|in)\W+{_ON_SCREEN})")
+ABOUT_SCREEN = re.compile(
+    rf"^\W*(?:(?:hey|okay|ok|please|now|just|so|and|can you|could you|tell me|show me|{re.escape(NAME)})\W+)*(?:"
+    rf"(?:(?:take|get|grab|capture|show)\W+(?:me\W+)?)?(?:(?:a|an|the|another|new|quick)\W+)*(?:screen ?shots?|ss)(?:\W+of\W+{_ON_SCREEN})?|"
+    rf"{_WHATS_ON}|(?:do\W+you\W+)?see\W+(?:{_ON_SCREEN}|(?:the|my)\W+(?:\w+\W+){{1,2}}(?:window|tab)|{_WHATS_ON})|"
+    rf"(?:look\W+at|describe|read|explain)\W+(?:(?:the|this|that)\W+{_THING}\W+(?:on|in)\W+{_ON_SCREEN}|{_MY_SCREEN}|(?:this|my)\W+(?:window|tab|page)|{_WHATS_ON})|"
+    rf"what\W+does\W+(?:(?:the|this|that)\W+{_THING}\W+(?:on|in)\W+{_ON_SCREEN}|{_MY_SCREEN}|this\W+(?:window|tab|page|error|message|pop-?up|dialog))\W+(?:say|mean|show)"
+    rf")(?:\W+and\W+(?:tell me|describe|explain|say)\W+(?:what(?:['’]?s| is)\W+(?:there|on it|in it)|what you (?:can )?see|{_WHATS_ON}|it))?"
+    rf"(?:\W+(?:right now|now|please|for me|sir|{re.escape(NAME)}))*\W*$|"
+    r"^[\s,.]*(?:(?:कृपया|अभी|आता|एक|मेरी|मेरे|माझ्या|इस|या)\s+)*(?:स्क्रीन\s?शॉट(?:\s+(?:लो|ले|लें|लीजिए|घ्या|घे|दिखाओ|दाखव|दाखवा))*|"
+    r"स्क्रीन\s*(?:पर|वर)\s+(?:क्या|काय)(?:\s+(?:क्या|काय|है|हैं|आहे|आहेत|दिख|दिसत|दिसतंय|चल|खुला|रहा|रही|बताओ|सांग|सांगा))*)[\s।?!.,]*$", re.I)
 WANTS_VOICE = re.compile(r"\b(?:(?:voice|audio) (?:message|msg|note|reply|answer)s?|(?:by|in|with) voice)\b", re.I)
 LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (?:longer|for (?:a|one) minute|a bit longer)|"
                            r"keep listening|give me (?:a minute|more time)|hold on)(?:\W+please)?\W*$", re.I)
@@ -2262,41 +2277,78 @@ ADMITS = re.compile(r"n['’]t\b|\b(?:not|cannot|unable|fail\w*|error|sorry|no|n
 _DO = (r"open|launch|start|close|quit|play|pause|resume|skip|stop|mute|unmute|click|press|type|turn|set|switch|bring|make|create|delete|remove|move|"
        r"rename|copy|paste|save|write|send|take|remind|add|lower|raise|increase|decrease|reduce|minimi[sz]e|maximi[sz]e|hide|scroll|lock|run|search|"
        r"look|find|check|go")
-ASKS_TO_DO = re.compile(rf"^\W*(?:(?:hey|okay|ok|please|can you|could you|will you|would you|just|now|and|then|yes|{re.escape(NAME)})\W+)*(?:{_DO})\b", re.I)
+_ASKS = rf"^\W*(?:(?:hey|okay|ok|please|can you|could you|will you|would you|just|now|and|then|yes|{re.escape(NAME)})\W+)*"
+ASKS_TO_DO = re.compile(rf"{_ASKS}(?:{_DO})\b", re.I)
 _DOING = (r"opening|launching|starting|closing|quitting|playing|pausing|resuming|skipping|stopping|muting|unmuting|clicking|pressing|typing|turning|setting|"
           r"switching|bringing|making|creating|deleting|removing|moving|renaming|copying|pasting|saving|writing|sending|taking|adding|lowering|raising|"
           r"increasing|decreasing|reducing|minimi[sz]ing|maximi[sz]ing|hiding|scrolling|locking|running|searching|looking|finding|checking|going")
 _DID = (r"opened|launched|started|closed|quit|played|paused|resumed|skipped|stopped|muted|unmuted|clicked|pressed|typed|turned|set|switched|brought|made|"
         r"created|deleted|removed|moved|renamed|copied|pasted|saved|written|sent|taken|added|lowered|raised|increased|decreased|reduced|minimi[sz]ed|"
         r"maximi[sz]ed|hidden|scrolled|locked|searched|checked")
-CLAIMS = re.compile(rf"\b(?:i['’]ll|i will|let me|i['’]?m going to|i am going to)\W+(?:\w+\W+){{0,2}}?(?:{_DO})\b|"
-                    rf"\b(?:i['’]?m|i am)\W+(?:now\W+)?(?:{_DOING})\b|(?:^|[.!,]\s+)(?:now\W+)?(?:{_DOING}|{_DID}|done|all set)\b|"
+_PROMISES = (rf"\b(?:i['’]ll|i will|let me|i['’]?m going to|i am going to)\W+(?:\w+\W+){{0,2}}?(?:{_DO})\b|"
+             rf"\b(?:i['’]?m|i am)\W+(?:now\W+)?(?:{_DOING})\b")
+CLAIMS = re.compile(rf"{_PROMISES}|(?:^|[.!,]\s+)(?:now\W+)?(?:{_DOING}|{_DID}|done|all set)\b|"
                     rf"\b(?:i|i['’]ve|i have)\W+(?:just\W+)?(?:{_DID})\b|\b(?:is|are|has been|have been)\W+(?:now\W+)?(?:open|{_DID})\b", re.I)
+PROMISES = re.compile(_PROMISES, re.I)
+ASKS_TO_FIND = re.compile(rf"{_ASKS}(?:look|find|check|search)\b", re.I)  # "The shop is closed." answers it
+# Requests that the reply itself fulfils: how Jarvis talks, and a text to write (unless it is to go somewhere)
+ABOUT_REPLIES = re.compile(rf"{_ASKS}(?:(?:make|reduce|increase|set|write)\W+(?:all\W+)?your\W+(?:\w+\W+)?(?:answers?|repl(?:y|ies)|responses?|sentences?|explanations?|tone)\b|"
+                           r"(?:start|stop)\W+(?:calling|saying|asking|talking|speaking|repeating|answering|replying|being|telling|ending)\b)", re.I)
+_TEXT = (r"(?:messages?|e-?mails?|mails?|letters?|notes?|repl(?:y|ies)|answers?|summar(?:y|ies)|sentences?|paragraphs?|poems?|haikus?|stor(?:y|ies)|jokes?|songs?|"
+         r"speech|captions?|posts?|tweets?|descriptions?|titles?|slogans?|lists?|bios?|essays?|quotes?|invitations?|riddles?|recipes?|plans?)")
+ASKS_FOR_TEXT = re.compile(rf"{_ASKS}(?:write|(?:make|create)\W+(?:me\W+)?(?:up\W+)?(?:an?|some|two|three)\b.*\b{_TEXT}\b)", re.I)
+_FILE = r"(?:file|folder|document|doc|notes|clipboard|desktop|word|pages|textedit|\w+\.[a-z]{2,4})"
+GOES_SOMEWHERE = re.compile(rf"\b(?:write|make|create)\W+(?:an?|the)\W+(?:(?:new|text|word)\W+)*(?:file|folder|document)\b|"
+                            rf"\b(?:in|into|on|onto|to|as)\W+(?:(?!of\b)\w+\W+){{0,3}}?{_FILE}\b|"
+                            r"\b(?:and|then)\W+(?:save|send|e-?mail|mail|paste|put|post|type|copy)\b", re.I)
+# "I'll write that message for you.", "I've written it.", "Done.": all of the reply, without the text itself
+ONLY_WROTE = re.compile(r"^\W*(?:(?:okay|ok|sure|alright|certainly|of course|yes|sir)\W+)*(?:done|all set|"
+                        r"(?:(?:i['’]ll|i will|let me|i['’]?m going to|i am going to|i['’]ve|i have|i['’]?m|i am|i)\W+(?:(?:now|just)\W+)?)?"
+                        r"(?:write|wrote|written|writing|draft(?:ed|ing)?|create|created|creating|make|made|making|prepar(?:e|ed|ing)|save|saved|saving)\W+"
+                        rf"(?:(?:it|that|this|one)\b|(?:\w+\W+){{0,6}}?{_TEXT}\b)[^.!?:\n\"“]*|"
+                        rf"(?:the|your)\W+(?:\w+\W+){{0,4}}?{_TEXT}\W+(?:is|are|has been|have been)\W+(?:now\W+)?(?:written|created|saved|sent|ready|done))"
+                        r"(?:\W+(?:one moment|just a (?:moment|second)|done|sir))*\W*$", re.I)
 _OWNS_UP = re.compile(r"n['’]t\b|\b(?:not|cannot|unable|fail\w*|sorry|already|nothing|(?:if|once|when|after) you)\b|\?", re.I)
 
 
 _LOOKS = ("screenshot", "look_at", "list_dir", "read_file", "find_files", "list_processes", "system_info", "get_clipboard", "show_labels")
-_CHANGES = re.compile(r"\b(?:close|quit|mute|unmute|click|press|type|delete|remove|move|rename|write|send|lower|raise|increase|decrease|reduce|minimi[sz]e|hide)\b", re.I)
-
-
-_TYPES = re.compile(r"\btype\b(?!\W+of\b)", re.I)
+_LOOKS_UP = ("web_fetch", "web_search", "web_inspect", "agenda", "daily_summary", "weather", "disk_hogs", "network_info", "net_check", "check_up", "recent_errors", "camera")
+# as what is asked for, not as a noun: "check the file type", "find the close button"
+_CHANGES = re.compile(rf"(?:{_ASKS}|\b(?:and|then|to|please)\W+|[,.;]\W*)(?:close|quit|mute|unmute|click|press|type|delete|remove|move|rename|write|send|lower|raise|"
+                      r"increase|decrease|reduce|minimi[sz]e|hide)\b", re.I)
+# "type good morning" is not done by pressing Enter, "type enter" is
+_TYPES = re.compile(rf"{_ASKS}type\W+(?!(?:(?:an?|the)\W+)?(?:enter|return|tab|space|escape|esc|backspace|delete)\b)", re.I)
+_ONLY_KEYS = re.compile(r"(?:[\^%+#]*(?:\{\w{2,}(?: \d+)?\}|~)\s*)+")
 
 
 def acted(asked: str, tools: list) -> bool:
     """A tool ran that can have done it: listing the windows doesn't close one, and pressing Enter doesn't type a text."""
+    asked = phone.words(asked)
     looks = lambda t: t["name"] in _LOOKS or t["name"] == "window" and t["args"].get("action", "list") == "list" or \
-        bool(_TYPES.search(asked)) and t["name"] in ("press_keys", "shortcut", "window", "open_item", "click_on")
+        t["name"] == "press_keys" and bool(_TYPES.search(asked) and _ONLY_KEYS.fullmatch(str(t["args"].get("keys", "")).strip()))
     return any(not looks(t) for t in tools) if _CHANGES.search(asked) else bool(tools)
+
+
+def changed(tools: list) -> bool:
+    """A tool that does more than look something up has worked."""
+    return any(not (t["name"] in _LOOKS or t["name"] in _LOOKS_UP or t["name"] == "window" and t["args"].get("action", "list") == "list" or
+                    TOOL_FAIL.match(t.get("result", ""))) for t in tools)
 
 
 def only_claims(asked: str, reply: str) -> bool:
     """Nothing was done (acted), yet the reply says the thing asked for is done or on its way. A long reply is an answer in itself."""
+    asked = phone.words(asked)
     reply = re.sub(r"(?:\b(?:is there )?any\s?thing else|\bwhat else|\bwhat(?:'s| is) next)\b[^.!?]*\?\W*$", "", reply.strip(), flags=re.I)
-    return bool(len(reply) < 300 and ASKS_TO_DO.match(phone.words(asked)) and CLAIMS.search(reply) and not _OWNS_UP.search(reply))
+    if len(reply) >= 300 or not ASKS_TO_DO.match(asked) or ABOUT_REPLIES.match(asked):
+        return False
+    if ASKS_FOR_TEXT.match(asked) and not GOES_SOMEWHERE.search(asked):
+        return bool(ONLY_WROTE.match(reply))
+    return bool((PROMISES if ASKS_TO_FIND.match(asked) else CLAIMS).search(reply) and not _OWNS_UP.search(reply))
 
 
 NOTHING_NOTE = "(The last tool needed was never called: it has not been done. Call the tool that does it now, or tell the user plainly that you can't.)"
 UNREAD_NOTE = "(The last tool call could not be read. Send it again, with its arguments as valid JSON.)"
+BAD_CALL = "a tool call that could not be read"  # all the log gets: the call may hold a password that was to be typed
 UNREAD_CALL = re.compile(r"token repeat|(?:error|failed) pars|invalid character|unexpected end of json|syntax error", re.I)  # Ollama's words for it
 UNSURE = re.compile(r"^(Not confirmed|Timed out)", re.I)
 UNSURE_NOTE = "\n(It may have happened. Look first, with window list, list_dir or read_file. Do it again only if you see that it didn't happen.)"
@@ -2338,7 +2390,7 @@ class ToolLoopBrain:
         except Exception as e:  # tell the model what went wrong instead of crashing the turn
             return f"Error: {e}"
 
-    def look_first(self, text: str) -> list:
+    def look_first(self, text: str, turn: Turn) -> list:
         """A file sent with the message is read before the model answers, so a small one can't miss that step: its words go into the
         last message, or the picture itself is returned if the model can see."""
         m = re.search(re.escape(phone.FILE_NOTE.strip()) + r"\s*(.+)\)$", text)
@@ -2386,10 +2438,11 @@ class ToolLoopBrain:
         before = next((m["content"] for m in reversed(self.history) if m["role"] == "user"), "")  # "yes, do it" is about this
         self.history.append({"role": "user", "content": text})
         self.choose_tools(f"{text} {before}")
-        picture = self.look_first(text)  # only the last one, only in this request: pictures take a lot of the context
+        picture = self.look_first(text, turn)  # only the last one, only in this request: pictures take a lot of the context
         mac = sys.platform == "darwin"
         extra = re.compile(rf"(?:^|(?<=[.!?])\s+)done(?:\W+{re.escape(str(CFG.get('address_as') or 'sir'))})?\W*$", re.I)  # "It's Paris. Done, sir."
-        added = lambda said: mac and self.small and not turn.tools and bool(turn.replies) and extra.match(said)
+        did = lambda: any(t["name"] != "screenshot" for t in turn.tools)  # looking at the screen isn't doing something
+        added = lambda said: mac and self.small and not did() and bool(turn.replies) and extra.match(said)
         stream, failed, reminded = SentenceStream(lambda said, last=False: None if added(said) else turn.say(said, last)), False, False
         unsure, unread, told, nudge = False, False, False, []  # nudge: only for the next answer, so a false "done" isn't kept to be copied
         doing = mac and self.small and bool(self.tools and ASKS_TO_DO.match(phone.words(text)))
@@ -2426,7 +2479,7 @@ class ToolLoopBrain:
                 if held:
                     stream.feed(content)
                 stream.flush(last=not calls)
-                if mac and self.small and not turn.tools and not calls:
+                if mac and self.small and not did() and not calls:
                     content = extra.sub("", content) or content  # not kept to be copied either
                 self.history.append(self.assistant_message(content, calls))
                 if not calls:
@@ -2447,6 +2500,12 @@ class ToolLoopBrain:
                         unsure = maybe and (unsure or not failed)
                         failed, result = True, result + (UNSURE_NOTE if maybe else FAILED_NOTE)
                     self.history.append(self.tool_message(call, result))
+            else:  # no round is left for another try
+                done = changed(turn.tools)  # the next brain would do that again; when nothing was said or done, it is asked
+                if mac and self.small and (nudge or turn.replies or done):
+                    content = "I ran out of steps, so please check whether that is finished." if done else "Sorry, I couldn't finish that."
+                    turn.say(content, last=True)
+                    self.history.append(self.assistant_message(content, []))
         except (BrainError, requests.RequestException, ValueError) as e:
             if self.cancelled:
                 return True
@@ -2510,17 +2569,18 @@ class LocalBrain(ToolLoopBrain):
         self.memory = max(3000, 3 * (ctx - 900 - len(json.dumps(self.tools)) // 3))
         self.room = min(24000, self.memory * 2 // 3)
 
-    def look_first(self, text):
-        if picture := super().look_first(text):
+    def look_first(self, text, turn):
+        if picture := super().look_first(text, turn):
             return picture
-        if sys.platform != "darwin" or not self.sees or not ABOUT_SCREEN.search(text) or KEEPS_IT.search(text):
+        if sys.platform != "darwin" or not self.sees or phone.FILE_NOTE in text or not ABOUT_SCREEN.search(text):
             return []
+        turn.tool("screenshot")
         result = self.run_tool("screenshot", {})  # a small model often answers without looking
+        turn.result("screenshot", "Done: the picture is in the last message." if isinstance(result, server.Image) else result)
         if not isinstance(result, server.Image):
             self.history[-1]["content"] += f"\n\n(No picture of the screen: {str(result)[:300]} Tell the user.)"
             return []
-        if not re.search(r"(?:^|\b(?:and|then|please|to|you)\W+)(?:click|press|open|close|type|scroll|select|choose)\b", text, re.I):
-            self.tools = []  # only a question about it: "what app is open" too
+        self.tools = []  # looking is all that was asked
         self.history[-1]["content"] += "\n\n(A screenshot was just taken: it is the picture in the next message. Say what you see, starting with the window in front.)"
         return [self.picture_message(base64.b64encode(result.data).decode())]
 
@@ -2561,7 +2621,7 @@ class LocalBrain(ToolLoopBrain):
                         try:
                             args = json.loads(args or "{}")
                         except ValueError as e:
-                            raise BadToolCall(f"arguments that are not JSON: {e}") if sys.platform == "darwin" else e
+                            raise BadToolCall(BAD_CALL) if sys.platform == "darwin" else e
                     calls.append({"id": c.get("id", ""), "name": fn.get("name", ""), "args": args, "arguments": args})
                 if d.get("done"):
                     break
@@ -2570,7 +2630,7 @@ class LocalBrain(ToolLoopBrain):
     @staticmethod
     def unread(error: str):
         if UNREAD_CALL.search(error):
-            raise BadToolCall(error[:400])
+            raise BadToolCall(BAD_CALL)
 
     def assistant_message(self, content, calls):
         return {"role": "assistant", "content": content,

@@ -791,6 +791,85 @@ class EveryBrainCanDoEverything(unittest.TestCase):
                             ("check the capital of France", "The capital is Paris."), ("write a story", "I opened the door. " * 20)):
             self.assertFalse(engine.only_claims(asked, said), said)
 
+    def test_only_questions_about_the_screen_take_a_screenshot(self):
+        for text in ("what's on my screen", "take SS", "take a screenshot", "describe my screen", "Hey, what's on my screen right now?", "can you see the Chrome tab",
+                     "what does the error on my screen mean", "take a screenshot and tell me what you see", "मेरी स्क्रीन पर क्या है", "माझ्या स्क्रीनवर काय आहे"):
+            self.assertTrue(engine.ABOUT_SCREEN.search(text), text)
+        for text in ("look up the Wikipedia page for Mumbai", "what does the BBC home page say", "read me page 3 of the book", "explain what a context window is",
+                     "what is the SS in SS Titanic", "read the page https://example.com/news", "open Chrome", "what's the time and put it on my screen", *self.MORE_THAN_LOOKING):
+            self.assertFalse(engine.ABOUT_SCREEN.search(text), text)
+
+    MORE_THAN_LOOKING = ("switch to Chrome and tell me what's on the page", "take a screenshot and mute the sound", "take a screenshot and email it to Bob",
+                         "स्क्रीनशॉट लो और फोल्डर में सेव करो")
+
+    def test_a_first_look_is_recorded_and_other_requests_keep_their_tools_on_a_mac(self):
+        def reply(path, body):
+            if path == "/api/show":
+                return 200, b'{"capabilities": ["completion", "tools", "vision"]}'
+            return 200, (json.dumps({"message": {"role": "assistant", "content": "Notepad is open, sir. Done, sir."}, "done": True}) + "\n").encode()
+        with mock.patch.object(engine.sys, "platform", "darwin"):
+            bodies, turn = self.ask(engine.LocalBrain, reply, "what's on my screen")
+            self.assertEqual([(t["name"], t["result"]) for t in turn.tools], [("screenshot", "Done: the picture is in the last message.")])
+            self.assertEqual((bodies[0]["tools"], turn.replies), ([], ["Notepad is open, sir."]))
+            for text in self.MORE_THAN_LOOKING:
+                bodies, turn = self.ask(engine.LocalBrain, reply, text)
+                self.assertTrue(bodies[0]["tools"], text)
+                self.assertEqual((turn.tools, "images" in bodies[0]["messages"][-1]), ([], False), text)
+
+    def test_what_was_done_is_not_asked_for_again_on_a_mac(self):
+        call = lambda name, /, **args: {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+        for asked, did, said in (("click on the file type button", call("click_on", name="File type"), "Clicked it."), ("click the Type menu", call("click_on", name="Type"), "Clicked it."),
+                                 ("open the type tester page", call("open_item", target="https://example.com"), "Opened it."), ("type hello", call("press_keys", keys="hello"), "Typed it."),
+                                 ("type enter", call("press_keys", keys="{ENTER}"), "Pressed it."), ("type hello in Notes", call("window", action="focus", title="Notes"), "Done."),
+                                 ("find the close button", call("find_files", name="close"), "I'm looking at it.")):
+            _, turn, ran = self.scripted(asked, did, {"content": said})  # one more request to the model would fail here
+            self.assertEqual((len(ran), turn.replies), (1, [engine.with_address(said)]), asked)
+
+    def test_an_answer_that_is_the_text_asked_for_is_spoken_on_a_mac(self):
+        read = {"content": "", "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "report.pdf"}}}]}
+        for asked, before, said in (("write a short out of office message", [], "I am out of the office until Monday. I will check my mail when I am back."),
+                                    ("make your answers shorter", [], "Okay, I'll make my answers shorter from now on."),
+                                    ("stop calling me sir", [], "Okay, I'll stop calling you that."), ("check if the shop is open", [], "The shop is closed on Sundays."),
+                                    ("write a one-sentence summary of report.pdf", [read], "The launch is set for May and costs have been reduced by 10 percent.")):
+            replies = " ".join(self.scripted(asked, *before, {"content": said})[1].replies)
+            self.assertEqual(replies, engine.with_address(said), asked)
+        for asked, said in (("open youtube", "I'll open YouTube"), ("write a message", "I'll write that message for you."), ("write a summary of report.pdf", "Done, sir."),
+                            ("write hello in notes.txt", "I've written hello."), ("write a poem and save it", "I've saved the poem."), ("make a note to buy milk", "I've made a note to buy milk.")):
+            self.assertTrue(engine.only_claims(asked, said), asked)
+
+    def test_there_is_an_answer_after_the_last_round_on_a_mac(self):
+        look = {"content": "", "tool_calls": [{"function": {"name": "window", "arguments": {"action": "list"}}}]}
+        broken = {"content": "", "tool_calls": [{"function": {"name": "open_item", "arguments": '{"target": '}}]}
+        for last in ({"content": "I've closed Chrome."}, broken):
+            bodies, turn, _ = self.scripted("quit chrome", *[look] * 5, last)
+            self.assertEqual((len(bodies), turn.replies), (6, ["Sorry, I couldn't finish that, sir."]))
+        click = {"content": "", "tool_calls": [{"function": {"name": "click_on", "arguments": {"name": "File type"}}}]}
+        _, turn, ran = self.scripted("click the file type button", *[look] * 4, broken, click)
+        self.assertEqual((ran.count("click_on"), turn.replies), (1, ["I ran out of steps, so please check whether that is finished, sir."]))  # not clicked again by the next brain
+        self.scripted("quit chrome", *[look] * 6, ok=False)  # nothing said or done: the next brain is asked, as before
+        for system in ("win32", "linux"):  # as before there
+            self.scripted("quit chrome", *[look] * 6, system=system, ok=False)
+
+    def test_a_tool_call_that_cannot_be_read_is_not_in_the_log(self):
+        broken = {"content": "", "tool_calls": [{"function": {"name": "type_text", "arguments": '{"text": "example-secret'}}]}
+        late, code = b'{"error": "error parsing tool call: raw=example-secret"}\n', (500, b'{"error": "syntax error: example-secret"}')
+        for bad in (broken, late, code):
+            with self.assertLogs(engine.log, "INFO") as logged:
+                self.scripted("type it", bad, bad, ok=False)
+            self.assertEqual(len(logged.output), 2)  # asked again, then given up
+            self.assertNotIn("example-secret", "".join(logged.output))
+
+    def test_the_desktop_is_not_an_app(self):
+        folder, find = Path(tempfile.mkdtemp()), server._mac_apps
+        for name in ("GitHub Desktop", "Google Chrome"):
+            (folder / f"{name}.app").mkdir()
+        with mock.patch.object(server, "_mac_apps", lambda name: find(name, (str(folder),))):
+            for text in ("open my desktop", "open the desktop", "open desktop"):
+                self.assertIsNone(engine.open_command(text), text)
+            self.assertEqual(server._mac_apps("Desktop"), [])  # what a model's open_item asks
+            for text, app in (("open GitHub Desktop", "GitHub Desktop"), ("open Chrome", "Google Chrome")):
+                self.assertEqual(engine.open_command(text), ("open_item", {"target": str(folder / f"{app}.app")}), text)
+
     def test_what_may_have_happened_is_not_simply_done_again_on_a_mac(self):
         maybe, done = "Not confirmed: the text was sent, but the field shows something else.", {"content": "It's open."}
         for system, note, said in (("darwin", "may have happened", "couldn't confirm"), ("win32", "NOT done", "didn't work"), ("linux", "NOT done", "didn't work")):
