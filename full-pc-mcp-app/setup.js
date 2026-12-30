@@ -630,6 +630,32 @@ async function save() {
   return true;
 }
 
+// ---------- updates ----------
+function showUpdate(text, button, action) {
+  $('updateText').textContent = text;
+  $('updateBtn').hidden = !button;
+  $('updateBtn').textContent = button || '';
+  $('updateBtn').className = action === installUpdate ? 'primary small' : 'ghost small';
+  $('updateBtn').onclick = action;
+}
+async function checkUpdate() {
+  showUpdate('Checking for updates…');
+  const u = await window.jarvis.invoke('check-update');
+  if (u.error) showUpdate(`Could not check: ${u.error}`, 'Try again', checkUpdate);
+  else if (!u.newer) showUpdate(`Version ${u.current} is the newest.`, 'Check again', checkUpdate);
+  else if (u.canInstall) showUpdate(`Version ${u.version} is out. You have ${u.current}.`, 'Update and restart', installUpdate);
+  else showUpdate(`Version ${u.version} is out. You have ${u.current}.`, 'Open download page', () => window.jarvis.openReleases());
+}
+async function installUpdate() {
+  showUpdating({ percent: 0 });
+  await window.jarvis.invoke('install-update'); // showUpdating gets what comes of it, also when this page was opened later
+}
+function showUpdating(u) {
+  if (u.error) showUpdate(`Not updated: ${u.error}`, 'Try again', installUpdate);
+  else showUpdate(u.percent < 100 ? `Downloading: ${u.percent}%` : 'Installing. Jarvis closes and opens again by itself.');
+}
+window.jarvis.on(ev => { if (ev.type === 'updating') showUpdating(ev); });
+
 // ---------- navigation ----------
 function render() {
   const last = step === STEPS.length - 1;
@@ -660,6 +686,9 @@ $('next').onclick = async () => {
 
 (async () => {
   info = await window.jarvis.invoke('get-setup');
+  if (info.updating) showUpdating(info.updating);
+  else if (info.update && !info.config?.local_only) checkUpdate(); // one is waiting: show it right away
+  else showUpdate(`Version ${info.version}`, 'Check for updates', checkUpdate);
   hasKeys = info.hasKeys || {};
   opts.startAtLogin = !!info.loginItem;
   opts.desktopShortcut = showShortcut();
