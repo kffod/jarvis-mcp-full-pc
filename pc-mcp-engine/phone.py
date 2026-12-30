@@ -27,13 +27,14 @@ SR = 16000
 MAX_FILE = 20 * 1024 * 1024  # what a bot may download
 FILES = ("document", "video", "audio", "animation", "video_note")  # and photo, which comes in several sizes
 FILE_NOTE = "\n(The file they sent with this is saved at: "
-BUTTONS = [["📸 Screenshot", "⬇️ Downloads"], ["💻 PC status", "🔒 Lock PC"], ["☀️ My day", "⏹ Stop"]]  # always under the chat; a tap sends the words
-BUTTONS_VERSION = 2  # raise it when BUTTONS changes: connected phones then get the new ones once
+BUTTONS = [["📸 Screenshot", "⬇️ Downloads"], ["💻 PC status", "📋 Tasks"], ["☀️ My day", "🔒 Lock PC"], ["⏹ Stop", "🔄 Restart yourself"]]  # always under the chat; a tap sends the words
+BUTTONS_VERSION = 3  # raise it when BUTTONS changes: connected phones then get the new ones once
+PC_STATUS = re.compile(r"^\W*(?:(?:show|send|check|what|how|is|s|me|my|the|please)\W+)*(?:pc|computer|laptop)\W+(?:status|health|doing)(?:\W+(?:now|please))*\W*$", re.I)
 KEPT = 200  # how many answers can still be rated by reacting to them
 GOOD = set("👍❤🔥👏🎉💯🏆😍🥰🤩👌🙏⚡😎🤝🫡")
 BAD = set("👎💩🤮😡🤬😢😭💔🖕🤨😐🥴🥱")
 HELP = ("Tell me what you want done on your PC, by text or voice note.\n\nTry:\n• Is my download finished?\n• Send a screenshot\n"
-        "• Tell me when my downloads finish\n• Every day at 8, send me my daily summary\n• Make a PDF about healthy breakfasts and send it to me\n• Stop\n\n"
+        "• Tell me when my downloads finish\n• Tasks (see and cancel them)\n• Every day at 8, send me my daily summary\n• Make a PDF about healthy breakfasts and send it to me\n• Stop\n\n"
         "Send me a photo or file with a question, or just to save it on the PC.\nI ask with Yes / No buttons before anything risky.\n👍 or 👎 an answer to teach me.")
 
 log = logging.getLogger("jarvis")
@@ -112,17 +113,23 @@ class Phone(threading.Thread):
     """on_feedback(turn, rating or correction) -> False if that turn is unknown.
     on_text(text, spoken): a request, written or from a voice note. on_answer(True / False / "all", question id) -> False if that question is over. note(text): shown in the app."""
 
-    def __init__(self, key: str, file, on_text, on_answer, transcribe, note, on_feedback=None, inbox=None, on_go_ahead=None):
+    def __init__(self, key: str, file, on_text, on_answer, transcribe, note, on_feedback=None, inbox=None, on_go_ahead=None, on_task=None):
         super().__init__(daemon=True)
         self.key, self.file = re.sub(r"[\s\u200b]", "", key), file  # copied out of a message or mail it can hold a space
         self.on_text, self.on_answer, self.transcribe, self.note = on_text, on_answer, transcribe, note
         self.on_feedback, self.saving = on_feedback, threading.Lock()
         self.on_go_ahead = on_go_ahead  # (turn, yes) -> False if that question is over
+        self.on_task = on_task  # (message, what, id) -> what to say: a button under the list of tasks
         self.inbox = inbox  # the folder for files from the phone
         self.recent = collections.deque(maxlen=10)  # (when, path) of those files: the next message may be about them
         self.bot = self.key.partition(":")[0]  # the bot's public number
+        self._load()
+        self.code = f"{secrets.randbelow(10 ** 8):08d}"
+        self.now = time.time()  # Telegram's clock, so a wrong PC clock doesn't make every message look old
+
+    def _load(self):
         try:
-            saved = json.loads(file.read_text(encoding="utf-8"))
+            saved = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
         if saved.get("bot") != self.bot:  # another bot: pair again
@@ -131,14 +138,14 @@ class Phone(threading.Thread):
         self.buttons = saved.get("buttons", 0)  # the version of BUTTONS this phone has
         self.answers = saved.get("answers", {})  # message -> the turn it answers, for reactions
         self.asked = saved.get("asked", {})  # "What should I have done?" message -> the turn it is about
-        self.code = f"{secrets.randbelow(10 ** 8):08d}"
-        self.now = time.time()  # Telegram's clock, so a wrong PC clock doesn't make every message look old
+        self.missed = saved.get("missed", [])  # reactions that came while Jarvis was off, kept by standby.py
+        self.away = saved.get("away", False)  # the user was told that Jarvis is off or restarting: tell them when it is back
 
     def _save(self):
         tmp = self.file.with_suffix(".tmp")
         with self.saving:  # answers are remembered from other threads
             tmp.write_text(json.dumps({"bot": self.bot, "owner": self.owner, "offset": self.offset,
-                                       "answers": self.answers, "asked": self.asked, "buttons": self.buttons}), encoding="utf-8")
+                                       "answers": self.answers, "asked": self.asked, "buttons": self.buttons, "away": self.away, "missed": self.missed}), encoding="utf-8")
             os.replace(tmp, self.file)
 
     def _remember(self, sent, turn: str, where: str = "answers"):
@@ -210,10 +217,10 @@ class Phone(threading.Thread):
         sent = self._send("sendMessage", text=text)
         return sent and sent["message_id"]
 
-    def edit(self, message: int, text: str) -> bool:
+    def edit(self, message: int, text: str, rows: list = ()) -> bool:
         """False: the message is gone (deleted), so stop changing it. A slow network is no reason to stop."""
         try:
-            self._call("editMessageText", chat_id=self.owner, message_id=message, text=text[:MAX_TEXT])
+            self._call("editMessageText", chat_id=self.owner, message_id=message, text=text[:MAX_TEXT], reply_markup={"inline_keyboard": list(rows)})
         except PhoneError as e:
             log.warning("phone: a live message was not updated: %s", e)
             return not e.code or bool(e.wait)
@@ -262,12 +269,28 @@ class Phone(threading.Thread):
                                       reply_markup={"force_reply": True, "input_field_placeholder": "What I should have done"}), turn, "asked")
         return True
 
+    def greet(self):
+        """Say that Jarvis is back, if the user knows it was off, and give the phone new buttons once."""
+        text = "🟢 I'm on. What do you need?" if self.away else ""
+        self.away = False
+        self._save()
+        if self.buttons != BUTTONS_VERSION:  # connected before there were these buttons
+            self.show_buttons(f"{text}\n\nNew quick buttons under the chat: Tasks and Restart.".strip())
+        elif text:
+            self.send(text)
+
     # -- messages in --
     def run(self):
         if not self.owner:
             self.note(f"To connect your phone, open your bot in Telegram and send it this code: {self.code}")
-        elif self.buttons != BUTTONS_VERSION:  # connected before there were buttons
-            threading.Thread(target=self.show_buttons, args=("New: quick buttons under the chat. Tap one to try it.",), daemon=True).start()
+        elif self.away or self.buttons != BUTTONS_VERSION:
+            threading.Thread(target=self.greet, daemon=True).start()
+        missed, self.missed = self.missed, []
+        for update in missed:
+            try:
+                self.handle(update)
+            except Exception:
+                log.exception("phone: a missed reaction failed")
         wait = 5
         while True:
             try:
@@ -313,6 +336,20 @@ class Phone(threading.Thread):
                 said = "Saved. I'll learn from it." if self.rate(qid, 1 if value == "up" else -1) else "I don't have that answer any more."
             elif value in ("go", "leave"):
                 said = "Okay." if self.on_go_ahead and self.on_go_ahead(qid, value == "go") else "That question is over. Write what you want."
+            elif value in ("start", "status"):  # from standby.py, sent while Jarvis was off
+                said = "I'm on."
+                if value == "status":
+                    self.on_text("PC status", False)
+            elif value in ("drop", "do") and self.on_task:
+                what, _, number = qid.partition(":")
+                if value == "do":  # it starts something: answered first, because Telegram refuses that for an old tap, made while the PC was off
+                    try:
+                        self._again(lambda: self._call("answerCallbackQuery", callback_query_id=pressed["id"], text="Okay."))
+                    except PhoneError as e:
+                        log.warning("phone: a tap was left alone: %s", e)
+                        return self.send("I got that tap too late, so I left it. Tap it again if you still want it.")
+                    return self.on_task(message.get("message_id"), what, number)
+                said = self.on_task(message.get("message_id"), what, number)
             else:
                 said = "" if self.on_answer("all" if value == "all" else value == "yes", qid) else "That question is over."
             self._call("answerCallbackQuery", callback_query_id=pressed["id"], text=said)

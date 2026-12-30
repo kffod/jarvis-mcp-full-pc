@@ -24,6 +24,7 @@ const RUNTIME = IS_WIN && !process.env.JARVIS_USER_DATA && process.env.LOCALAPPD
 const TOOLS = path.join(USER, 'tools'); // programs setup downloads (ffmpeg on Windows)
 const CONFIG = path.join(USER, 'config.json');
 const DATA = path.join(USER, 'data');
+const STANDBY_ID = path.join(DATA, 'standby.id'); // names the phone helper that may run; without it none does
 // API keys, encrypted with the OS keychain via safeStorage (DPAPI / Keychain / libsecret); never written to config.json
 const SECRETS = { anthropic: path.join(USER, 'anthropic.key'), api: path.join(USER, 'api.key'), search: path.join(USER, 'search.key'),
   telegram: path.join(USER, 'telegram.key'), calendar: path.join(USER, 'calendar.key'), mail: path.join(USER, 'mail.key') };
@@ -32,11 +33,16 @@ const ICON = path.join(__dirname, 'icon.png');
 const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'jarvis.desktop'); // Linux
 const MENU_ENTRY = path.join(os.homedir(), '.local', 'share', 'applications', 'jarvis.desktop'); // Linux
 
-let win = null, overlay = null, labels = null, tray = null, engine = null, quitting = false, recovered = false;
+let win = null, overlay = null, labels = null, tray = null, engine = null, engineReady = false, quitting = false, recovered = false;
 let lastReady = null, lastStatus = { state: 'loading', text: 'Starting...' }, brain = null, muted = false;
 
-if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => showWindow());
+const STANDBY_ONLY = process.argv.includes('--standby'); // at login: start only the phone helper, then end
+if (!STANDBY_ONLY && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', (_, argv) => {
+  if (!argv.includes('--from-phone')) return showWindow();
+  // the app was open, but its engine had stopped or failed to start
+  if (!(engine && engineReady) && !quitting && config() && !packagesStale()) openJarvis();
+});
 
 // ---------- environment ----------
 // Apps started from the Dock or a desktop launcher don't get the login shell's PATH, so claude / ollama / brew
@@ -78,6 +84,10 @@ function syncRuntime() {
   const bundled = path.join(process.resourcesPath, 'python');
   const want = readText(path.join(bundled, 'JARVIS_PYTHON_BUILD')) || 'unknown';
   if (readText(path.join(RUNTIME, 'JARVIS_PYTHON_BUILD')) === want && fs.existsSync(runtimePython())) return;
+  if (fs.existsSync(STANDBY_ID)) { // the phone helper runs from the old one: it ends within a second or two
+    stopStandby();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+  }
   const tmp = `${RUNTIME}.new`;
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.cpSync(bundled, tmp, { recursive: true, verbatimSymlinks: true }); // bin/python3 -> python3.12 stays relative
@@ -175,8 +185,9 @@ function startEngine() {
   // only the running engine gets these, never on a command line
   const keys = Object.fromEntries([['JARVIS_TELEGRAM_KEY', 'telegram'], ['PC_CALENDAR_URL', 'calendar'], ['PC_MAIL_PASSWORD', 'mail']]
     .map(([env, name]) => [env, secret(name)]).filter(([, value]) => value));
+  engineReady = false;
   const child = runPython([], ev => {
-    if (ev.type === 'ready') { lastReady = ev; brain = ev.brain; }
+    if (ev.type === 'ready') { lastReady = ev; brain = ev.brain; engineReady = true; }
     if (ev.type === 'brain') brain = ev.brain;
     if (ev.type === 'muted') muted = ev.value;
     if (ev.type === 'status') lastStatus = ev;
@@ -201,6 +212,26 @@ function startEngine() {
     broadcast({ type: 'engine_exit', code, log: LOG });
   });
   engine = child;
+  startStandby(true);
+}
+// The helper that answers the phone while Jarvis is off (standby.py). It outlives this app; a newer one ends the one before.
+const stopStandby = () => fs.rmSync(STANDBY_ID, { force: true });
+function startStandby(starting) {
+  const c = config() || {}, wanted = !c.local_only && c.standby !== false && fs.existsSync(SECRETS.telegram);
+  try { setStandbyLogin(wanted && !startsAtLogin()); } catch (err) { fs.appendFileSync(LOG, `phone helper at login: ${err.message}\n`); }
+  if (!wanted) return stopStandby();
+  const key = secret('telegram');
+  if (!key) return fs.appendFileSync(LOG, 'phone helper: the bot key could not be read (is the keychain locked?)\n');
+  const id = crypto.randomUUID();
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(STANDBY_ID, id);
+  // a venv's python.exe starts another one, which would open a window; pythonw.exe never does
+  const quiet = pythonPath().replace(/python\.exe$/i, 'pythonw.exe');
+  const child = spawn(fs.existsSync(quiet) ? quiet : pythonPath(), [path.join(ENGINE_DIR, 'standby.py'), '--data', DATA, '--id', id, '--name', c.name || 'Jarvis',
+    '--starting', starting ? '1' : '0', '--', ...launchCommand(), '--hidden', '--from-phone'],
+  { cwd: DATA, detached: true, stdio: 'ignore', windowsHide: true, env: { ...childEnv(), JARVIS_TELEGRAM_KEY: key } });
+  child.on('error', err => fs.appendFileSync(LOG, `phone helper: ${err.message}\n`));
+  child.unref();
 }
 function stopEngine() {
   if (!engine) return;
@@ -353,6 +384,11 @@ function setBrain(name) {
   const c = config();
   if (c) { c.brain = name; saveConfig(c); }
 }
+function openJarvis() {
+  win.loadFile('index.html');
+  startEngine();
+  createOverlay();
+}
 function openSetup() {
   stopEngine();
   if (overlay) { overlay.destroy(); overlay = null; }
@@ -382,6 +418,7 @@ const tmpFile = name => path.join(os.tmpdir(), `jarvis-${process.pid}-${name}`);
 const INSTALLS = {
   // Python packages: the PyTorch build the hardware report picked (CUDA 12.8 / 12.6 / CPU / macOS), then the rest
   python: async () => {
+    stopStandby(); // Windows can't replace packages that are in use; startEngine starts it again
     const hw = await detect();
     if (!hw || hw.error) throw new Error(hw ? hw.error : 'Python did not answer');
     const py = pythonPath(), t = hw.torch;
@@ -537,7 +574,34 @@ function desktopEntry(extraArgs = '') {
     `Exec=${launchCommand().map(q).join(' ')}${extraArgs}\nIcon=${icon}\nTerminal=false\nCategories=Utility;\nStartupWMClass=Jarvis\n`;
 }
 function loginItem() {
-  return IS_LINUX ? fs.existsSync(AUTOSTART) : app.getLoginItemSettings().openAtLogin;
+  if (IS_LINUX) return fs.existsSync(AUTOSTART);
+  const [exe, ...args] = launchCommand();
+  return app.getLoginItemSettings({ path: exe, args: [...args, '--hidden'] }).openAtLogin; // Windows compares the whole command
+}
+// ... and is not switched off in Task Manager (Windows)
+function startsAtLogin() {
+  if (!IS_WIN) return loginItem();
+  const [exe, ...args] = launchCommand();
+  return loginItem() && app.getLoginItemSettings({ path: exe, args }).launchItems.some(i => i.name !== STANDBY_LOGIN && i.enabled);
+}
+const STANDBY_LOGIN = 'Jarvis standby';
+// Without Jarvis itself starting at login, only the phone helper does.
+function setStandbyLogin(on) {
+  if (process.env.JARVIS_USER_DATA) return; // tests
+  const [exe, ...args] = [...launchCommand(), '--standby'];
+  if (IS_WIN) {
+    const off = app.getLoginItemSettings({ path: exe, args }).launchItems.some(i => i.name === STANDBY_LOGIN && !i.enabled);
+    if (on && off) return; // switched off in Task Manager: writing it again would switch it on
+    return app.setLoginItemSettings({ openAtLogin: on, path: exe, args, name: STANDBY_LOGIN });
+  }
+  const file = IS_LINUX ? path.join(path.dirname(AUTOSTART), 'jarvis-standby.desktop')
+    : path.join(os.homedir(), 'Library', 'LaunchAgents', 'io.github.kffod.jarvis.standby.plist');
+  if (!on) return fs.rmSync(file, { force: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const xml = s => `<string>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</string>`;
+  fs.writeFileSync(file, IS_LINUX ? desktopEntry(' --standby') : '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>' +
+    `<key>Label</key>${xml(path.basename(file, '.plist'))}<key>ProgramArguments</key><array>${[exe, ...args].map(xml).join('')}</array>` +
+    '<key>RunAtLoad</key><true/></dict></plist>\n');
 }
 function setLoginItem(on) {
   if (IS_LINUX) {
@@ -567,6 +631,7 @@ ipcMain.handle('get-setup', () => ({ config: config(), python: pythonPath(), log
 ipcMain.handle('save-setup', (_, { config: c, keys = {} }) => {
   saveConfig(c);
   try { for (const [name, value] of Object.entries(keys)) setSecret(name, value); } catch (err) { return { error: err.message }; }
+  if (!secret('telegram') || c.local_only || c.standby === false) startStandby(); // ends it now, not only at Finish
   return true;
 });
 // "Load" in setup: ask an OpenAI-compatible endpoint which models it serves (works for cloud APIs and vLLM/NIM/LM Studio)
@@ -606,9 +671,7 @@ ipcMain.on('finish-setup', (_, opts = {}) => {
     }
     if (opts.startAtLogin !== undefined) setLoginItem(!!opts.startAtLogin);
   } catch (err) { fs.appendFileSync(LOG, `shortcut / login item: ${err.message}\n`); } // never block finishing setup
-  win.loadFile('index.html');
-  startEngine();
-  createOverlay();
+  openJarvis();
 });
 ipcMain.on('open-setup', openSetup);
 ipcMain.on('open-path', (_, p) => shell.openPath(p));
@@ -643,6 +706,11 @@ async function selfInstallTest() {
 
 app.whenReady().then(() => {
   if (process.argv.includes('--self-install-test')) return selfInstallTest();
+  if (STANDBY_ONLY) {
+    if (IS_MAC) app.dock.hide();
+    startStandby(false);
+    return setTimeout(() => app.quit(), 1000);
+  }
   try { syncRuntime(); } catch (err) { fs.mkdirSync(USER, { recursive: true }); fs.appendFileSync(LOG, `runtime copy failed: ${err.stack}\n`); }
   const configured = !!config() && !packagesStale();
   createWindow(configured ? 'index.html' : 'setup.html');

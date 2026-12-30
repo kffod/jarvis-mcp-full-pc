@@ -10,6 +10,10 @@
 ; Remove it on a real uninstall, not when an update re-runs the uninstaller. Settings in %APPDATA%\Jarvis stay.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
+    ; the phone helper (standby.py) runs from that runtime: without its id file it ends within a second or two
+    Delete "$APPDATA\Jarvis\data\standby.id"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Jarvis standby"
+    Sleep 3000
     RMDir /r "$LOCALAPPDATA\Jarvis\runtime"
     RMDir "$LOCALAPPDATA\Jarvis"
   ${endIf}
