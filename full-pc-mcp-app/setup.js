@@ -438,7 +438,9 @@ const pages = [
         ${cfg.local_only ? '<p class="small muted" style="margin:0 0 10px">Off while Local only is on: Telegram is on the internet.</p>' : ''}
         ${keyBox('telegram', 'Bot key from @BotFather', 'Blank: no phone')}
         <p class="small err" id="phoneKeyMsg" role="status" style="margin:8px 0 0"></p>
-        <p class="small muted" style="margin:8px 0 0">Remove the key to disconnect your phone.</p></div>
+        <p class="small muted" style="margin:8px 0 10px">Remove the key to disconnect your phone.</p>
+        <label class="radio${cfg.standby !== false ? ' on' : ''}"><input type="checkbox" id="standby"${cfg.standby !== false ? ' checked' : ''}>
+          <span><b>Answer me when Jarvis is off</b><small>A small helper stays on after Jarvis closes and starts when you log in. It tells you on Telegram that Jarvis is off, and starts it when you ask. The PC must be on, awake and logged in.</small></span></label></div>
       <div class="card" style="display:flex;flex-direction:column;gap:10px"><div><b>Calendar and email</b> <span class="small muted">optional</span></div>
         <p class="small muted" style="margin:0">For “what's on tomorrow?”, “any new email?” and your daily summary. Kept encrypted on this computer. What Jarvis reads is given to the model that answers you${cfg.local_only ? '' : ', so to Claude or your API if you use those'}. For a work account, check your company's rules first.</p>
         ${keyBox('calendar', 'Calendar: secret address in iCal format', 'https://…  Blank: no calendar')}
@@ -586,6 +588,7 @@ const binders = [
     };
     $('addressAs').onchange = e => { cfg.address_as = e.target.value.trim(); };
     $('followUp').oninput = e => { cfg.follow_up_seconds = Number(e.target.value); $('fuVal').textContent = `${e.target.value} s`; };
+    $('standby').onchange = e => { cfg.standby = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.standby); };
     $('readMood').onchange = e => { cfg.read_mood = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.read_mood); };
   },
   () => {

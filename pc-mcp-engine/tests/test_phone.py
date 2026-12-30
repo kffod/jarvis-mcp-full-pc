@@ -287,7 +287,7 @@ class QuickButtons(Case):
 
     def test_every_button_is_understood_without_a_brain(self):
         names = [b for row in phone.BUTTONS for b in row]
-        for name, rule in zip(names, (engine.SCREEN, engine.DOWNLOADS, engine.PC_STATUS, engine.LOCK, engine.SUMMARY, engine.STOP_ONLY), strict=True):
+        for name, rule in zip(names, (engine.SCREEN, engine.DOWNLOADS, engine.PC_STATUS, engine.TASKS, engine.SUMMARY, engine.LOCK, engine.STOP_ONLY, engine.LEAVE), strict=True):
             self.assertTrue(rule.match(name), name)
         for text in ("open my downloads folder", "delete my downloads", "tell me when my downloads are done", "download the report", "clean my downloads"):
             self.assertFalse(engine.DOWNLOADS.match(text), text)
@@ -373,7 +373,8 @@ class ThroughTheEngine(Case):
         self.brain = Brain(eng)
         eng.brains, eng.brain = {"claude": self.brain}, "claude"
         eng.ready.set()
-        eng.phone = self.make(on_text=eng.phone_text, on_answer=eng.answer_confirm, on_feedback=eng.phone_feedback, on_go_ahead=eng.phone_go_ahead)
+        eng.phone = self.make(on_text=eng.phone_text, on_answer=eng.answer_confirm, on_feedback=eng.phone_feedback, on_go_ahead=eng.phone_go_ahead,
+                              on_task=eng.phone_task)
         eng.phone.start()
         threading.Thread(target=eng._phone_loop, daemon=True).start()
         emit = mock.patch.object(engine, "emit")
@@ -641,6 +642,57 @@ class ThroughTheEngine(Case):
         self.tg.add(text="shut yourself down")
         self.tg.press(self.question()[1]["callback_data"])
         self.assertTrue(until(lambda: "Okay, I left it." in self.tg.texts()))
+
+    def test_tasks_are_listed_and_cancelled_from_the_phone(self):
+        folder = TMP / f"tasks-{self.id()}"
+        with mock.patch.object(server, "REMINDER_DIR", folder / "reminders"):
+            server._write_json(folder / "reminders" / "abc123.json", {"text": "call mum", "due": time.time() + 3600})
+            server._write_json(folder / "alerts" / "def456.json", {"kind": "closed", "target": "Photoshop", "amount": 0})
+            server._write_json(folder / "routines" / "aa11bb22.json", {"name": "work mode", "steps": ["open mail"], "at": "", "days": []})
+            self.eng.pending = {"id": "q"}  # holds the queue
+            self.eng.phone_queue.append(("find my report", False))
+            self.tg.add(text="📋 Tasks")
+            self.assertTrue(until(lambda: any("call mum" in t for t in self.tg.texts())))
+            sent = self.tg.sent()[-1]
+            for words in ("Next: find my report", "Photoshop closes", "work mode"):
+                self.assertIn(words, sent["text"])
+            buttons = [row[0]["callback_data"] for row in sent["reply_markup"]["inline_keyboard"]]
+            self.assertTrue(all(len(b.encode()) <= 64 for b in buttons))
+            for b in buttons[:3]:
+                self.tg.press(b)
+            self.assertTrue(until(lambda: len(self.tg.sent("editMessageText")) == 3))
+            self.assertEqual((server._reminders(), server._alerts(), len(self.eng.phone_queue), len(server._routines())), ([], [], 0, 1))
+            self.assertNotIn("call mum", self.tg.sent("editMessageText")[-1]["text"])
+            self.assertEqual(self.eng.phone_task(1, "reminders", "../routines/aa11bb22"), "That one is already over.")
+            self.assertEqual(len(server._routines()), 1)
+            self.eng.pending = None
+            self.tg.press(buttons[3])
+            self.assertTrue(until(lambda: self.brain.asked and "open mail" in str(self.brain.asked)))
+
+    def test_an_old_tap_does_not_run_a_routine(self):
+        done = []
+        p = self.make(on_task=lambda *a: done.append(a) or "Okay.")
+        real, refuse = p._call, [True]
+
+        def call(method, **kw):
+            if method == "answerCallbackQuery" and refuse[0]:
+                raise phone.PhoneError("query is too old", 400)
+            return real(method, **kw)
+        press = {"callback_query": {"id": "1", "from": {"id": OWNER}, "data": "do:routines:aa11", "message": {"message_id": 4, "chat": {"id": OWNER, "type": "private"}}}}
+        with mock.patch.object(p, "_call", call):
+            p.handle(press)
+            self.assertEqual(done, [])
+            self.assertIn("too late", self.tg.texts()[-1])
+            refuse[0] = False
+            p.handle(press)
+        self.assertEqual(done, [(4, "routines", "aa11")])
+
+    def test_a_restart_from_the_phone_is_followed_by_a_word_when_it_is_back(self):
+        self.tg.add(text="🔄 Restart yourself")
+        self.assertTrue(until(lambda: json.loads(self.file.read_text(encoding="utf-8")).get("away")))
+        self.eng.phone.greet()
+        self.assertTrue(self.tg.texts()[-1].startswith("🟢"))
+        self.assertFalse(json.loads(self.file.read_text(encoding="utf-8"))["away"])
 
     def test_the_key_is_not_passed_on(self):
         self.assertNotIn("JARVIS_TELEGRAM_KEY", engine.os.environ)

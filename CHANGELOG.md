@@ -5,6 +5,8 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 ## [Unreleased]
 
 ### Added
+- **Telegram when Jarvis is off**: a small helper tells you that Jarvis is off, shows the PC's status and starts Jarvis when you tap Start, also after a crash or a reboot (once you are logged in). On for connected phones; turn it off in Settings > Voice & phone.
+- Telegram: **Tasks** lists the current work, waiting requests, reminders, alerts and routines, with buttons to stop, cancel or run them. **Restart yourself** restarts Jarvis, which says when it is back.
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.
 - macOS: click by name ("click Sign in"), numbers on everything clickable ("show numbers", "click 7") and shortcuts by name ("new tab", "snap left", "show desktop"), as on Windows. Any command in an app's menus works by its name too.
 - macOS: the local model knows the active window, the selected text and the other open windows, as on Windows. Private windows, Safari pages and password fields are left out.
@@ -15,6 +17,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - `training/make_data.py --real-os` takes conversations from another computer, leaves out requests that only make sense with what was said before, and keeps some of yours apart as a test.
 
 ### Fixed
+- Windows: Settings shows "Start Jarvis when I log in" as on when it is on. It showed off, and finishing setup then turned it off.
 - A neural voice whose download was interrupted is completed the next time setup runs, instead of being taken as ready.
 - Windows: "open my Downloads folder" works when a model gives the folder as `~/Downloads`.
 - Windows and macOS: "press enter" works with a small local model, which was given the click tools instead of the one for keys.
