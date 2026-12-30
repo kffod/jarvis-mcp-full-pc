@@ -63,6 +63,7 @@ _DEFAULT_PRESET = "apple" if sys.platform == "darwin" and os.uname().machine == 
 DEFAULTS = {
     "preset": _DEFAULT_PRESET, **PRESETS[_DEFAULT_PRESET][1],
     "brain": "claude", "claude_auth": "subscription", "claude_model": "sonnet", "local_enabled": True,
+    "standby": True,  # the app's: a small helper answers the phone while Jarvis is off, and can start it
     "local_only": False,  # never Claude; local and API brains only on this computer or the user's own network
     "backups": ["claude", "local", "api"],  # asked in this order when the default brain can't answer
     "ollama_host": "http://localhost:11434",  # or another machine, e.g. a DGX Spark: http://spark.local:11434
@@ -601,6 +602,7 @@ import threading
 import time
 import typing
 import uuid
+import zlib
 
 import numpy as np
 import psutil
@@ -623,6 +625,7 @@ if sys.platform == "win32":
 sys.path.insert(0, str(HERE))
 import link  # the user's other computers
 import phone  # the Telegram bot
+import standby  # answers it while this engine is off
 import server  # tools, mic, Whisper loader (with the CUDA DLL fix), status file
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", force=True)
@@ -660,7 +663,8 @@ SCREEN = re.compile(r"^\W*(?:(?:please|can|could|you|now)\W+)*(?:(?:show|send|sh
                     r"(?:\W+(?:of|my|the|pc|computer|current|active|this|full|whole|screen|window|desktop|now|please|to|me|here|on|phone))*\W*$", re.I)
 DOWNLOADS = re.compile(r"^\W*(?:(?:please|show|send|me|check|how|are|is|what|about|whats|s|the|my|all|live|status|progress|of)\W+)*downloads?"
                        r"(?:\W+(?:progress|status|going|doing|done|finished|complete|completed|yet|now|live|please|coming|along))*\W*$", re.I)  # from the phone: live progress
-PC_STATUS = re.compile(r"^\W*(?:(?:show|send|check|what|how|is|s|me|my|the|please)\W+)*(?:pc|computer|laptop)\W+(?:status|health|doing)(?:\W+(?:now|please))*\W*$", re.I)
+PC_STATUS = phone.PC_STATUS
+TASKS = re.compile(r"^\W*(?:(?:show|send|list|check|what|which|are|is|s|me|my|the|all|your|current|active|pending|please)\W+)*tasks?(?:\W+(?:now|please|list|status))*\W*$", re.I)
 WANTS_SCREEN = re.compile(r"\b(?:screen ?shots?|ss|(?:picture|photo|image|pic) of (?:my|the) (?:screen|pc|desktop))\b", re.I)  # ... after doing the rest
 WANTS_VOICE = re.compile(r"\b(?:(?:voice|audio) (?:message|msg|note|reply|answer)s?|(?:by|in|with) voice)\b", re.I)
 LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (?:longer|for (?:a|one) minute|a bit longer)|"
@@ -2958,12 +2962,15 @@ class Engine:
         if not TELEGRAM_KEY:
             file.unlink(missing_ok=True)  # the key was removed: forget the phone too
         elif not CFG["local_only"]:  # Telegram is on the internet
-            self.phone = phone.Phone(TELEGRAM_KEY, file, self.phone_text, self.answer_confirm,
-                                     lambda audio: transcribe(audio, f"{NAME}, screenshot"),
-                                     lambda text: emit("note", text=text), self.phone_feedback,
-                                     server.downloads_folder() / "From phone", self.phone_go_ahead)
-            self.phone.start()
-            threading.Thread(target=self._phone_loop, daemon=True).start()
+            def connect():
+                standby.hold(DATA_DIR)  # only now: a start that failed before this is still answered and reported by standby.py
+                self.phone = phone.Phone(TELEGRAM_KEY, file, self.phone_text, self.answer_confirm,
+                                         lambda audio: transcribe(audio, f"{NAME}, screenshot"),
+                                         lambda text: emit("note", text=text), self.phone_feedback,
+                                         server.downloads_folder() / "From phone", self.phone_go_ahead, self.phone_task)
+                self.phone.start()
+                self._phone_loop()
+            threading.Thread(target=connect, daemon=True).start()
 
     def phone_text(self, text: str, spoken: bool = False):
         """A message from the phone. Stop, a yes or no and a screenshot are for now; requests wait for their turn."""
@@ -2989,9 +2996,57 @@ class Engine:
             threading.Thread(target=self._phone_downloads, args=(self.progress,), daemon=True).start()
         elif PC_STATUS.match(text):
             threading.Thread(target=lambda: self.phone.send(server.pc_status()), daemon=True).start()
+        elif TASKS.match(text):
+            shown, rows = self._tasks()
+            self.phone._send("sendMessage", text=shown, reply_markup={"inline_keyboard": rows})
         else:
             self.phone.working()
             self.phone_queue.append((text, spoken))
+
+    def _tasks(self):
+        """What Jarvis is doing and will do, and the buttons that end each: (text, rows)."""
+        lines, rows = [], []
+
+        def add(line: str, button: str, data: str):
+            lines.append(line)
+            rows.append([{"text": button[:40], "callback_data": data}])
+        turn = self.current
+        if self.busy and turn:
+            add(f"▶️ Now: {phone.words(turn.prompt)[:80]}", "⏹ Stop this one", f"drop:now:{turn.id}")
+        for text, _ in list(self.phone_queue):
+            add(f"⏳ Next: {phone.words(text)[:80]}", f"❌ {phone.words(text)}", f"drop:next:{zlib.crc32(text.encode())}")
+        for r in server._reminders():
+            add(f"⏰ {server._clock(r['due'])}: {r['name'][:80]}", f"❌ {r['name']}", f"drop:reminders:{r['id']}")
+        for a in server._alerts():
+            add(f"🔔 Tell you when {a['name'][:80]}", f"❌ When {a['name']}", f"drop:alerts:{a['id']}")
+        for r in server._routines():
+            add(f"🔁 {server._routine_words(r)[:120]}", f"▶️ Do now: {r['name']}", f"do:routines:{r['id']}")
+        more = [f"… and {len(lines) - 25} more"] if len(lines) > 25 else []
+        return "\n".join(["📋 Tasks", *lines[:25], *more] if lines else ["📋 Nothing is running or planned."]), rows[:25]
+
+    def phone_task(self, message: int, what: str, number: str) -> str:
+        """A button under the list of tasks. An old list may be long out of date, so it only does what is still there."""
+        said = "That one is already over."
+        if what == "now":
+            if self.busy and self.current and self.current.id == number:
+                self.interrupt(from_phone=True)
+                said = "Stopped."
+        elif what == "next":
+            for asked in list(self.phone_queue):
+                if str(zlib.crc32(asked[0].encode())) == number:
+                    with contextlib.suppress(ValueError):  # it just started
+                        self.phone_queue.remove(asked)
+                        said = "Cancelled."
+                    break
+        elif what == "routines":
+            if r := next((r for r in server._routines() if r["id"] == number), None):
+                self.start_routine(r)
+                return "Okay."
+        elif what in ("reminders", "alerts") and any(i["id"] == number for i in (server._reminders if what == "reminders" else server._alerts)()):
+            (server._shared(what) / f"{number}.json").unlink(missing_ok=True)
+            said = "Cancelled."
+        self.phone.edit(message, *self._tasks())
+        return said
 
     def _phone_downloads(self, number: int):
         """One message about the downloads that updates itself until they are done, "stop", or a newer one."""
@@ -3360,7 +3415,7 @@ class Engine:
 
     def _leave(self, turn: Turn, gen: int, again: bool, certain: bool):
         """Close or restart Full PC MCP itself; the app does it."""
-        sure = certain and (again or not turn.phone)  # closed from the phone, it can't be opened from there again
+        sure = certain and (again or not turn.phone)  # from the phone it is asked: where standby is off, it can't be opened from there again
         ok = sure or self.confirm(f"{'restart' if again else 'close'} myself, not the PC")
         if ok and gen == self.turn:
             turn.say("Restarting. Give me a moment." if again else "Goodbye.", last=True)
@@ -3372,6 +3427,9 @@ class Engine:
         else:
             emit("reply_end", id=turn.id, outcome=rec["outcome"], flags=rec["flags"])
         if ok:
+            if turn.phone and self.phone:
+                self.phone.away = True  # it hears when Jarvis is back
+                self.phone._save()
             emit("leave", restart=again)
         elif gen == self.turn:
             self.speaker.wait_idle()
