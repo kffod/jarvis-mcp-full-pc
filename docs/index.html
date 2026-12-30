@@ -263,15 +263,15 @@ footer a{color:var(--soft)}
   ];
   const plats = [
     ["Windows 10 or 11", "Tested", "", "main", ["Full-PC-MCP-Setup-<version>.exe", "64-bit"]],
-    ["Mac with Apple Silicon", "Little tested", "untested", "ghost", ["1.5.0 for now; back in the next version", "M1 or newer, macOS 14 or later"], "tag/v1.5.0"],
+    ["Mac with Apple Silicon", "Little tested", "untested", "ghost", ["Full-PC-MCP-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
     ["Linux x64 and arm64", "Not tested yet", "untested", "ghost", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
   ];
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   document.getElementById("says").innerHTML = says.map(([a, b]) => `<div class="say"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
   document.getElementById("features-grid").innerHTML = features.map(([a, b]) => `<div class="feat"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
-  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, btn, items, rel]) =>
+  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, btn, items]) =>
     `<div class="plat"><span class="tag ${cls}">${esc(t)}</span><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
-    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/${rel || "latest"}">${rel ? "Get the last Mac version" : "Get it from the latest release"}</a></div>`).join("");
+    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
   // Respect reduced motion: show the still poster instead of the moving orb.
   const orbVideo = document.getElementById("orb-video");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { orbVideo.removeAttribute("autoplay"); orbVideo.pause(); }

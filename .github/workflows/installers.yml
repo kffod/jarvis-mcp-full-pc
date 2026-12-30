@@ -131,6 +131,12 @@ jobs:
             exit 1
           fi
 
+      - name: Update test (the installed app updates itself with the built installer)
+        timeout-minutes: 15
+        run: |
+          export JARVIS_USER_DATA="$RUNNER_TEMP/ud-update"
+          node full-pc-mcp-app/scripts/test-update.js
+
       - uses: actions/upload-artifact@v7
         with:
           name: jarvis-${{ matrix.name }}

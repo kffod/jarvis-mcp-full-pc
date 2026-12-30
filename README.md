@@ -30,7 +30,7 @@ Get the installer for your computer from the **[latest release](https://github.c
 | Computer | File | Tested by hand |
 |---|---|---|
 | Windows 10 or 11, 64-bit | `Full-PC-MCP-Setup-<version>.exe` | ✅ Yes |
-| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Full-PC-MCP-<version>-mac-arm64.dmg` (not in 1.6.0 to 1.8.0; until the next version, use [1.5.0](https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.5.0)) | ⚠️ Partly |
+| Mac with Apple Silicon (M1 or newer), macOS 14 or later | `Full-PC-MCP-<version>-mac-arm64.dmg` (1.6.0 to 1.8.0 have none) | ⚠️ Partly |
 | Linux x64: Ubuntu, Debian and others with apt | `full-pc-mcp_<version>_amd64.deb` | ⚠️ Not yet |
 | Linux x64: any distribution | `Full-PC-MCP-<version>-linux-x86_64.AppImage` | ⚠️ Not yet |
 | Linux arm64 (DGX Spark, other arm64 PCs): Ubuntu, Debian | `full-pc-mcp_<version>_arm64.deb` | ⚠️ Not yet |
@@ -40,6 +40,8 @@ Get the installer for your computer from the **[latest release](https://github.c
 
 Intel Macs are not supported: PyTorch, which the speech and voice models need, no longer makes builds for them.
 Each release also has `SHA256SUMS.txt` to check your download.
+
+**Updates:** open **Settings** and press **Check for updates**, then **Update and restart**. Full PC MCP also looks by itself every 6 hours (not while **Local only** is on) and puts a dot on the gear when a new version is out; it never installs one without you. The Linux `.deb` asks for your password. Run from source, it opens the download page instead.
 
 ### Or install with one command
 
