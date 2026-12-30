@@ -1,12 +1,13 @@
 // Full PC MCP desktop app: window, tray, overlay and global hotkey. The assistant itself is the Python engine
 // (jarvis_engine.py), started as a child process and spoken to with JSON lines over stdin/stdout.
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, net, screen, safeStorage, shell } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const readline = require('readline');
+const update = require('./update.js');
 
 const IS_WIN = process.platform === 'win32', IS_MAC = process.platform === 'darwin', IS_LINUX = process.platform === 'linux';
 if (process.env.JARVIS_USER_DATA) app.setPath('userData', process.env.JARVIS_USER_DATA); // tests: never touch real settings
@@ -30,6 +31,7 @@ const SECRETS = { anthropic: path.join(USER, 'anthropic.key'), api: path.join(US
   telegram: path.join(USER, 'telegram.key'), calendar: path.join(USER, 'calendar.key'), mail: path.join(USER, 'mail.key') };
 const LOG = path.join(USER, 'engine.log');
 const ICON = path.join(__dirname, 'icon.png');
+const UPDATES = path.join(USER, 'updates'); // a downloaded installer
 const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'jarvis.desktop'); // Linux
 const MENU_ENTRY = path.join(os.homedir(), '.local', 'share', 'applications', 'jarvis.desktop'); // Linux
 
@@ -37,7 +39,8 @@ let win = null, overlay = null, labels = null, tray = null, engine = null, engin
 let lastReady = null, lastStatus = { state: 'loading', text: 'Starting...' }, brain = null, muted = false;
 
 const STANDBY_ONLY = process.argv.includes('--standby'); // at login: start only the phone helper, then end
-if (!STANDBY_ONLY && !app.requestSingleInstanceLock()) app.quit();
+const SECOND = !STANDBY_ONLY && !app.requestSingleInstanceLock(); // Jarvis is already open
+if (SECOND) app.quit();
 app.on('second-instance', (_, argv) => {
   if (!argv.includes('--from-phone')) return showWindow();
   // the app was open, but its engine had stopped or failed to start
@@ -374,7 +377,7 @@ function updateTray() {
     { label: 'Microphone on', type: 'checkbox', checked: !muted, click: m => send({ cmd: 'mute', value: !m.checked }) },
     { type: 'separator' },
     { label: 'Link another PC...', click: () => { showWindow(); send({ cmd: 'text', text: 'link another PC' }); } },
-    { label: 'Settings / setup...', click: openSetup },
+    { label: newVersion ? `Update to ${newVersion}...` : 'Settings / setup...', click: openSetup },
     { label: 'Restart engine', click: startEngine },
     { label: 'Quit Jarvis', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -500,8 +503,12 @@ function runStep(step, out) {
     child.on('exit', code => resolve(code ?? -1));
   });
 }
-ipcMain.handle('install', (e, what) =>
-  install(what, d => { if (!e.sender.isDestroyed()) e.sender.send('install-output', String(d).replace(/\r\n?/g, '\n')); }));
+ipcMain.handle('install', async (e, what) => {
+  jobs++;
+  try {
+    return await install(what, d => { if (!e.sender.isDestroyed()) e.sender.send('install-output', String(d).replace(/\r\n?/g, '\n')); });
+  } finally { jobs--; }
+});
 async function install(what, out) {
   if (!INSTALLS[what]) return -1;
   try {
@@ -614,17 +621,65 @@ function setLoginItem(on) {
   app.setLoginItemSettings({ openAtLogin: on, path: exe, args: [...args, '--hidden'] });
 }
 
+// ---------- updates ----------
+let newVersion = '', updating = null; // the newer version that is out; { percent } while it is being installed
+let jobs = 0; // running steps of the setup page: an update must not cut one off
+const webGet = (url, o) => net.fetch(url, o); // knows the system's proxy, unlike Node's
+async function checkUpdate() {
+  const found = await update.check(app.getVersion(), webGet), before = newVersion;
+  newVersion = found.newer ? found.version : '';
+  if (newVersion !== before) {
+    updateTray();
+    if (newVersion) broadcast({ type: 'update', version: newVersion });
+  }
+  return found;
+}
+// Jarvis looks by itself too, a minute after it starts and then every 6 hours. Never with Local only on.
+function watchUpdates() {
+  try { fs.rmSync(UPDATES, { recursive: true, force: true }); } catch { } // the last installer; it may still be closing
+  const look = () => { if (PACKAGED && !(config() || {}).local_only) checkUpdate().catch(() => { }); };
+  setTimeout(look, 60 * 1000);
+  setInterval(look, 6 * 3600 * 1000);
+}
+ipcMain.handle('check-update', async () => {
+  try {
+    const found = await checkUpdate();
+    return { current: app.getVersion(), version: found.version, newer: found.newer, canInstall: PACKAGED && !!found.file };
+  } catch (err) { return { error: err.name === 'TimeoutError' || /^net::/.test(err.message) ? 'GitHub did not answer. Check the internet connection.' : err.message }; }
+});
+ipcMain.handle('install-update', async () => {
+  if (updating) return;
+  const show = u => { updating = u.error ? null : u; broadcast({ type: 'updating', ...u }); };
+  const idle = () => { if (jobs) throw new Error('wait until the installation below is done.'); };
+  show({ percent: 0 });
+  try {
+    idle();
+    const { file, newer } = await checkUpdate();
+    if (!PACKAGED || !newer || !file) throw new Error('there is nothing to install.');
+    let last = -1;
+    const installer = await update.download(file, UPDATES, p => { if (p !== last && p < 100) show({ percent: last = p }); }, webGet);
+    idle();
+    show({ percent: 100 });
+    await update.install(installer, file.sha256);
+    leave(false);
+  } catch (err) {
+    show({ error: err.message });
+    fs.appendFileSync(LOG, `update: ${err.message}\n`);
+  }
+});
+ipcMain.on('open-releases', () => shell.openExternal(update.PAGE));
+
 // ---------- IPC (renderer -> main) ----------
 ipcMain.on('cmd', (_, c) => {
   if (c && c.cmd === 'brain') return setBrain(c.value);
   if (c && c.cmd === 'restart') return startEngine();
   send(c);
 });
-ipcMain.handle('state', () => ({ ready: lastReady, status: lastStatus, brain, muted }));
+ipcMain.handle('state', () => ({ update: newVersion, ready: lastReady, status: lastStatus, brain, muted }));
 ipcMain.handle('detect', () => detect());
 // Claude Code records the signed-in account in ~/.claude.json (the token itself is in the keychain or ~/.claude)
 const claudeSignedIn = () => !!(readJSON(path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'), null) || {}).oauthAccount;
-ipcMain.handle('get-setup', () => ({ config: config(), python: pythonPath(), loginItem: loginItem(), platform: process.platform,
+ipcMain.handle('get-setup', () => ({ version: app.getVersion(), update: newVersion, updating, config: config(), python: pythonPath(), loginItem: loginItem(), platform: process.platform,
   packaged: PACKAGED, log: LOG, stale: packagesStale(), claudeSignedIn: claudeSignedIn(),
   hasKeys: { anthropic: !!secret('anthropic'), api: !!secret('api'), search: !!secret('search'), telegram: !!secret('telegram'),
     calendar: !!secret('calendar'), mail: !!secret('mail') } }));
@@ -654,7 +709,9 @@ ipcMain.handle('test-brain', (_, { kind, url, model, key }) => new Promise(resol
   child.on('exit', () => resolve(result || { ok: false, tools: null, text: `The test could not run. See ${LOG}` }));
 }));
 ipcMain.on('prepare', e => {
+  jobs++;
   const child = runPython(['--prepare'], ev => e.sender.send('prepare-event', ev));
+  child.once('close', () => { jobs--; }); // also when it could not start
   child.on('exit', code => e.sender.send('prepare-event', { type: 'exit', code }));
 });
 ipcMain.on('finish-setup', (_, opts = {}) => {
@@ -705,6 +762,7 @@ async function selfInstallTest() {
 }
 
 app.whenReady().then(() => {
+  if (SECOND) return; // quitting takes a moment: touch nothing of the one that runs
   if (process.argv.includes('--self-install-test')) return selfInstallTest();
   if (STANDBY_ONLY) {
     if (IS_MAC) app.dock.hide();
@@ -722,6 +780,7 @@ app.whenReady().then(() => {
   updateTray();
   globalShortcut.register('Control+Alt+V', () => send({ cmd: 'hotkey' })); // interrupt, or start listening
   if (configured) { startEngine(); createOverlay(); }
+  watchUpdates();
 });
 app.on('window-all-closed', () => { /* stay in the tray */ });
 app.on('activate', showWindow); // macOS: clicking the Dock icon

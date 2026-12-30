@@ -178,6 +178,26 @@ class TalkingOver(unittest.TestCase):
         self.assertTrue(eng.hear_answer("open my music instead", time.time()))
 
 
+class JustStop(unittest.TestCase):
+    def run_it(self, text, system="darwin", busy=False, **kw):
+        eng = engine.Engine()
+        eng.ready.set()
+        eng.memory, eng.speaker = mock.Mock(), mock.Mock()
+        with mock.patch.object(engine.Engine, "busy", busy), mock.patch.object(engine.sys, "platform", system), mock.patch.object(engine, "emit"), \
+                mock.patch.object(eng, "interrupt") as cut, mock.patch.object(eng, "go_idle") as idle, mock.patch.object(engine, "Turn", side_effect=KeyError):
+            try:
+                eng.run(text, **kw)
+            except KeyError:
+                return "asked"
+        return "cut" if cut.called else "idle" if idle.called else None
+
+    def test_it_is_never_a_request_on_a_mac(self):
+        for text in ("Stop.", "never mind", "cancel that", "Stop it, please"):
+            self.assertEqual((self.run_it(text), self.run_it(text, busy=True)), ("idle", "cut"), text)
+        self.assertEqual(self.run_it("stop the music in the kitchen"), "asked")
+        self.assertEqual((self.run_it("stop", system="win32"), self.run_it("stop", from_phone=True)), ("asked", "asked"))
+
+
 class EndOfTurn(unittest.TestCase):
     def capture(self, voice, finished, busy=False, talking=False):
         """Feed frames (1 = speech, 0 = silence) through the listener; [(frames, complete)] of what it passes on."""
@@ -313,6 +333,47 @@ class Labels(unittest.TestCase):
         with mock.patch.object(engine.server, "spoken_shortcut", side_effect=lambda t: "new tab" if t == "new tab" else ""):
             self.assertEqual(self.command("new tab"), ("shortcut", {"action": "new tab"}))
             self.assertIsNone(self.command("what is a new tab"))
+
+    def test_an_app_by_its_name_opens_without_a_brain_on_a_mac(self):
+        folders = {"chrome": ["/Applications/Google Chrome.app"], "notes": ["/System/Applications/Notes.app", "/Applications/Quick Notes.app"],
+                   "photo": ["/System/Applications/Photo Booth.app"], "book": ["/System/Applications/Font Book.app"], "app": ["/Applications/Windows App.app"],
+                   "teams": ["/Applications/Microsoft Teams.app", "/Applications/Old Teams.app"]}
+        with mock.patch.object(engine.server, "_mac_apps", lambda name: [Path(a) for a in folders.get(name, [])]), \
+                mock.patch.object(engine.server, "spoken_shortcut", return_value=""), mock.patch.object(engine.sys, "platform", "darwin"):
+            for text, app in (("Open the Chrome.", "chrome"), ("could you launch chrome for me", "chrome"), ("open the notes app", "notes")):
+                self.assertEqual(engine.Engine.label_command(text), ("open_item", {"target": str(Path(folders[app][0]))}), text)
+            for text in ("open the photo", "open the book", "open app", "open teams", "open Slack", "open it", "open chrome and search for cats", "is chrome open"):
+                self.assertIsNone(engine.Engine.label_command(text), text)
+            for system in ("win32", "linux"):  # as before there
+                with mock.patch.object(engine.sys, "platform", system):
+                    self.assertIsNone(engine.Engine.label_command("open chrome"))
+        eng = engine.Engine()
+        eng.speaker, eng.wake = types.SimpleNamespace(busy=False, say=lambda s: None, wait_idle=lambda: None), mock.Mock()
+        turn = engine.Turn(eng, "open chrome")
+        with mock.patch.object(engine.server, "open_item", return_value="Opened x"):
+            eng._direct(turn, eng.turn, "open_item", {"target": "/Applications/Google Chrome.app"})
+        self.assertEqual(turn.replies, ["Opened Google Chrome, sir."])
+
+    def test_the_volume_by_a_number_is_worked_out_on_a_mac(self):
+        now, command = [(80, False)], engine.Engine.label_command
+        with mock.patch.object(engine.server, "_volume", lambda *a: now[0]), mock.patch.object(engine.server, "spoken_shortcut", return_value=""), \
+                mock.patch.object(engine.server, "_mac_apps", return_value=[]), mock.patch.object(engine.sys, "platform", "darwin"):
+            for text, level in (("Lower the volume by 20 percent.", 60), ("turn down the volume 15%", 65), ("volume up 10", 90), ("raise the volume by 50", 100),
+                                ("lower the volume to 30%", 30), ("set the volume to forty", 40), ("can you turn the volume down by ten please", 70)):
+                self.assertEqual(command(text), ("media", {"action": "volume", "level": level}), text)
+            for text in ("turn the volume down", "set volume by 20", "set the volume to 400", "lower the volume of the video by 20", "turn the brightness down 20"):
+                self.assertIsNone(command(text), text)
+            now[0] = "Error: could not read the volume."
+            self.assertIsNone(command("lower the volume by 20 percent"))
+            for system in ("win32", "linux"):  # as before there
+                with mock.patch.object(engine.sys, "platform", system):
+                    self.assertIsNone(command("set the volume to 40"))
+        eng = engine.Engine()
+        eng.speaker, eng.wake = types.SimpleNamespace(busy=False, say=lambda s: None, wait_idle=lambda: None), mock.Mock()
+        turn = engine.Turn(eng, "volume 60")
+        with mock.patch.object(engine.server, "media", return_value="Volume 60%."):
+            eng._direct(turn, eng.turn, "media", {"action": "volume", "level": 60})
+        self.assertEqual(turn.replies, ["Volume 60%, sir."])
 
     def test_the_result_is_spoken_and_logged(self):
         for result, said in (("Clicked button 'Save' in Notes.", ["Clicked, sir."]), ("NOT DONE: no yes", []),
@@ -585,7 +646,7 @@ class EveryBrainCanDoEverything(unittest.TestCase):
                      "is my download done"):
             self.assertIsNone(engine.pc_command(text), text)
 
-    def ask(self, make, reply, prompt="what is on my screen"):
+    def ask(self, make, reply, prompt="what is on my screen", ok=True):
         """Ask a brain whose server answers reply(path, body) -> (code, bytes); the bodies it was sent."""
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         bodies = []
@@ -613,7 +674,7 @@ class EveryBrainCanDoEverything(unittest.TestCase):
         with mock.patch.object(engine, "OLLAMA", url), mock.patch.object(server, "screenshot", lambda scale=0.5: picture), \
                 mock.patch.dict(engine.CFG, {"api_base_url": url, "api_model": "fake", "local_only": False}):
             brain, turn = make(), engine.Turn(eng, prompt)
-            self.assertTrue(brain.ask(prompt, turn, []))
+            self.assertEqual(brain.ask(prompt, turn, []), ok)
         return bodies, turn
 
     def test_a_local_model_that_sees_gets_the_picture(self):
@@ -623,10 +684,35 @@ class EveryBrainCanDoEverything(unittest.TestCase):
             m = {"role": "assistant", "content": "Notepad is open."} if "images" in body["messages"][-1] else \
                 {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "screenshot", "arguments": {}}}]}
             return 200, (json.dumps({"message": m, "done": True}) + "\n").encode()
-        bodies, turn = self.ask(engine.LocalBrain, reply)
+        bodies, turn = self.ask(engine.LocalBrain, reply, "is Notepad in front")
         self.assertEqual(bodies[1]["messages"][-1]["images"], ["anBlZw=="])
         self.assertIn("Notepad", " ".join(turn.replies))
         self.assertNotIn("anBlZw==", json.dumps(turn.tools))  # not into the log or the training data
+        for system, sent, prompts in (("darwin", 1, ("what is on my screen", "TAKE SS", "can you see the Chrome tab", "what app is open on my screen")),
+                                      ("darwin", 2, ("save a screenshot to my desktop", "what time is it")), ("win32", 2, ("take a screenshot",))):
+            for prompt in prompts:  # on a Mac it is looked at first: a small model often answers without looking
+                with mock.patch.object(engine.sys, "platform", system):
+                    bodies = self.ask(engine.LocalBrain, reply, prompt)[0]
+                self.assertEqual((len(bodies), "images" in bodies[-1]["messages"][-1]), (sent, True), (system, prompt))
+                self.assertEqual(bool(bodies[0]["tools"]), sent == 2, prompt)  # only a question about it: nothing to do
+
+    def test_hindi_and_marathi_requests_get_their_tools_on_a_mac(self):
+        names = lambda text: [t["function"]["name"] for t in engine.tools_for(text, 8192, True)]
+        for text, tool in (("आवाज़ थोड़ी कम करो", "media"), ("आवाज थोडा कमी कर", "media"), ("मुझे शाम छह बजे दवाई की याद दिलाना", "reminder"),
+                           ("मला सहा वाजता औषधाची आठवण कर", "reminder"), ("नया टैब खोलो", "shortcut"), ("आज हवामान कसे आहे", "weather"), ("स्क्रीनशॉट लो", "screenshot")):
+            for system, got in (("darwin", True), ("win32", False)):  # as before there
+                with mock.patch.object(engine.sys, "platform", system):
+                    self.assertEqual(tool in names(text), got and tool in engine._TOOLS, (system, text))  # Linux has no shortcut tool
+        self.assertTrue(engine.ABOUT_SCREEN.search("मेरी स्क्रीन पर क्या है") and engine.ABOUT_SCREEN.search("स्क्रीनशॉट लो"))
+
+    def test_a_model_that_thinks_answers_at_once_on_a_mac(self):
+        def reply(path, body):
+            if path == "/api/show":
+                return 200, b'{"capabilities": ["completion", "tools", "thinking"]}'
+            return 200, (json.dumps({"message": {"role": "assistant", "content": "Hello."}, "done": True}) + "\n").encode()
+        for system, sent in (("darwin", False), ("win32", None), ("linux", None)):  # as before there
+            with mock.patch.object(engine.sys, "platform", system):
+                self.assertIs(self.ask(engine.LocalBrain, reply, "hello")[0][0].get("think"), sent, system)
 
     def failing(self, *answers):
         """A model that calls reminder without a time, then gives these answers; (bodies, what was said)."""
@@ -647,6 +733,86 @@ class EveryBrainCanDoEverything(unittest.TestCase):
         self.assertIn("didn't work", said)
         self.assertIn("When should I", self.failing({"content": "When should I remind you?"})[1])
         self.assertIn("didn't get a time", self.failing(done, {"content": "I didn't get a time."})[1])
+
+    def scripted(self, prompt, *answers, system="darwin", result="Opened it", ok=True):
+        """A local model that gives these answers (a dict: its message; bytes: the raw line; (code, bytes): an error); (bodies, turn, tools that ran)."""
+        left, ran = list(answers), []
+
+        def reply(path, body):
+            if path == "/api/show":
+                return 200, b"{}"
+            a = left.pop(0)
+            return a if isinstance(a, tuple) else (200, a if isinstance(a, bytes) else (json.dumps({"message": {"role": "assistant", **a}, "done": True}) + "\n").encode())
+        with mock.patch.object(engine.sys, "platform", system), \
+                mock.patch.object(engine.LocalBrain, "run_tool", lambda brain, name, args: ran.append(name) or result):
+            bodies, turn = self.ask(engine.LocalBrain, reply, prompt, ok)
+        self.assertEqual(left, [])
+        return bodies, turn, ran
+
+    OPEN = {"content": "", "tool_calls": [{"function": {"name": "open_item", "arguments": {"target": "youtube"}}}]}
+
+    def test_a_promise_without_a_tool_is_not_an_answer_on_a_mac(self):
+        promise, done = {"content": "I'll open YouTube for you."}, {"content": "YouTube is open."}
+        bodies, turn, ran = self.scripted("open youtube", promise, self.OPEN, done)
+        self.assertEqual((turn.replies, ran), (["YouTube is open, sir."], ["open_item"]))
+        self.assertIn("has not been done", bodies[1]["messages"][-1]["content"])
+        self.assertNotIn("I'll open", json.dumps(bodies[2]))  # not kept, so not copied
+        self.assertEqual(self.scripted("open youtube", promise, promise)[1].replies, ["Sorry, I didn't do that, sir."])
+        self.assertEqual(self.scripted("open youtube", promise, {"content": "I can't open that."})[1].replies, ["I can't open that, sir."])
+        self.assertEqual(self.scripted("open youtube", self.OPEN, {"content": "Opened it."})[1].replies, ["Opened it, sir."])  # true
+        call = lambda action: {"content": "", "tool_calls": [{"function": {"name": "window", "arguments": {"action": action, "title": "chrome"}}}]}
+        closed = {"content": "Chrome has been closed."}  # it only looked
+        self.assertEqual(self.scripted("quit chrome", call("list"), closed, call("close"), closed)[1].replies, ["Chrome has been closed, sir."])
+        self.assertEqual(self.scripted("quit chrome", call("list"), {"content": "Chrome isn't open."})[1].replies, ["Chrome isn't open, sir."])
+        for system in ("win32", "linux"):  # as before there
+            self.assertEqual(self.scripted("open youtube", promise, system=system)[1].replies, ["I'll open YouTube for you, sir."])
+
+    def test_done_is_not_added_to_an_answer_on_a_mac(self):
+        paris, ask = {"content": "The capital is Paris, sir. Done, sir."}, "what is the capital of France"
+        self.assertEqual(self.scripted(ask, paris)[1].replies, ["The capital is Paris, sir."])
+        self.assertEqual(self.scripted(ask, {"content": "Done, sir."})[1].replies, ["Done, sir."])
+        self.assertEqual(self.scripted("open youtube", self.OPEN, {"content": "It's open. Done, sir."})[1].replies, ["It's open.", "Done, sir."])  # it did something
+        for system in ("win32", "linux"):  # as before there
+            self.assertEqual(self.scripted(ask, paris, system=system)[1].replies, ["The capital is Paris, sir.", "Done, sir."])
+
+    def test_pressing_enter_is_not_typing_on_a_mac(self):
+        call = lambda name, **args: {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+        sent, enter, typed = {"content": 'I\'ve sent "good morning".'}, call("press_keys", keys="{ENTER}"), call("type_text", text="good morning")
+        self.assertEqual(self.scripted("type good morning", enter, sent, typed, {"content": "Typed it."})[2], ["press_keys", "type_text"])
+        self.assertEqual(self.scripted("type good morning", enter, sent, sent)[1].replies, ["Sorry, I didn't do that, sir."])
+        self.assertEqual(self.scripted("press enter", enter, {"content": "Pressed it."})[1].replies, ["Pressed it, sir."])
+
+    def test_what_counts_as_only_a_promise(self):
+        for asked, said in (("open the chrome", "I'll open Chrome for you."), ("can you open youtube", "Opening YouTube, anything else?"), ("mute it", "Done, sir."),
+                            ("Mute it.", "The sound is muted."), ("find my resume", "Let me look for your resume."), ("take ss", "I’ll take a screenshot now.")):
+            self.assertTrue(engine.only_claims(asked, said), said)
+        for asked, said in (("open it", "I can't open that."), ("open the file", "Which file should I open?"), ("open chrome", "Chrome is already open."),
+                            ("what is a firewall", "It is set up to block traffic."), ("set a timer", "I'll set it once you tell me how long."),
+                            ("check the capital of France", "The capital is Paris."), ("write a story", "I opened the door. " * 20)):
+            self.assertFalse(engine.only_claims(asked, said), said)
+
+    def test_what_may_have_happened_is_not_simply_done_again_on_a_mac(self):
+        maybe, done = "Not confirmed: the text was sent, but the field shows something else.", {"content": "It's open."}
+        for system, note, said in (("darwin", "may have happened", "couldn't confirm"), ("win32", "NOT done", "didn't work"), ("linux", "NOT done", "didn't work")):
+            bodies, turn, _ = self.scripted("open youtube", self.OPEN, done, done, system=system, result=maybe)
+            for body in bodies[1:]:
+                self.assertIn(note, body["messages"][-1]["content"], system)
+            self.assertIn(said, " ".join(turn.replies), system)
+        self.assertIn("NOT done", self.scripted("open youtube", self.OPEN, done, done, result="Error: no app")[0][1]["messages"][-1]["content"])
+
+    def test_a_tool_call_that_cannot_be_read_gets_one_more_try_on_a_mac(self):
+        done = {"content": "It's open."}
+        broken = {"content": "", "tool_calls": [{"function": {"name": "open_item", "arguments": '{"target": '}}]}
+        late, code = b'{"error": "error parsing tool call: unexpected end of JSON input"}\n', (500, b'{"error": "XML syntax error on line 3"}')
+        for bad in (broken, late, code):
+            bodies, turn, ran = self.scripted("open youtube", bad, self.OPEN, done)
+            self.assertIn("could not be read", bodies[1]["messages"][-1]["content"])
+            self.assertEqual((turn.replies, ran), (["It's open, sir."], ["open_item"]))
+            self.scripted("open youtube", bad, bad, ok=False)  # then the next brain is asked
+        self.scripted("open youtube", b'{"error": "out of memory"}\n', ok=False)  # another error: at once
+        for system in ("win32", "linux"):  # as before there
+            for bad in (broken, code):
+                self.scripted("open youtube", bad, system=system, ok=False)
 
     def test_an_api_model_without_eyes_is_told_so(self):
         def reply(path, body):

@@ -65,7 +65,7 @@ test('every app script parses', () => {
 // The files electron-builder makes, for a version, as named in package.json.
 function artifacts(ver) {
   const b = pkg.build, fill = (t, arch, ext) => t.replace('${version}', ver).replace('${arch}', arch).replace('${ext}', ext);
-  return [fill(b.nsis.artifactName, 'x64', 'exe'), // no .dmg: Mac builds are on hold
+  return [fill(b.nsis.artifactName, 'x64', 'exe'), fill(b.dmg.artifactName, 'arm64', 'dmg'),
     fill(b.appImage.artifactName, 'x86_64', 'AppImage'), fill(b.appImage.artifactName, 'arm64', 'AppImage'),
     fill(b.deb.artifactName, 'amd64', 'deb'), fill(b.deb.artifactName, 'arm64', 'deb')];
 }
@@ -86,6 +86,16 @@ test('the release workflow and install.sh look for the files the build makes', (
   }
   for (const name of ['Full-PC-MCP-$VER-mac-arm64.dmg', 'full-pc-mcp_${VER}_$1.deb', 'Full-PC-MCP-$VER-linux-$1.AppImage'])
     assert.ok(sh.includes(`"${name}"`), `install.sh asks for ${name}`);
+});
+
+test('install.sh gives a Mac the newest release that has a Mac installer', { skip: process.platform === 'win32' && 'runs on the Linux and macOS jobs' }, () => {
+  const sh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+  const fn = sh.match(/^mac_tag\(\) \{[\s\S]*?^\}/m)[0];
+  const pick = sums => execFileSync('bash', ['-c', `REPO=r; TMP=$(mktemp -d); fetch() { printf '%s' "$SUMS" > "$2"; [ -n "$SUMS" ]; }\n${fn}\nmac_tag v1.9.0; ls "$TMP"`],
+    { encoding: 'utf8', env: { ...process.env, SUMS: sums } });
+  assert.equal(pick('abc  Full-PC-MCP-1.9.0-mac-arm64.dmg\n').trim(), 'v1.9.0');
+  assert.equal(pick('abc  Full-PC-MCP-Setup-1.8.0.exe\n').trim(), 'v1.5.0');
+  assert.equal(pick('').trim(), 'v1.9.0'); // not reachable: the download itself then says what is wrong
 });
 
 test('install.sh picks the new name on new releases and the old one on old releases', { skip: process.platform === 'win32' && 'runs on the Linux and macOS jobs' }, () => {

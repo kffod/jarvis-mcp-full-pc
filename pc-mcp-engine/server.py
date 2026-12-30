@@ -2120,8 +2120,18 @@ def _type_text_unix(text: str, window_title: str) -> str:
     row, name = _unix_target(window_title)
     if not row:
         return name
+    before = mac_ax.field_text(row["pid"]) if IS_MAC else None
     _controller("keyboard").type(text.replace("\r\n", "\n"))  # Unicode-safe; \n presses Enter, \t Tab
-    return f"Typed {len(text)} characters into {name}{_WAYLAND_NOTE}"
+    done = f"Typed {len(text)} characters into {name}{_WAYLAND_NOTE}"
+    if not IS_MAC or (before is not None and "\n" in text):  # Enter may have sent it and emptied the field
+        return done
+    if before is None:
+        return done + " (not checked: this field can't be read back)"
+    # letters and digits only: macOS makes quotes curly, joins dashes and adds capitals while one types
+    plain = lambda s: re.sub(r"[\W_]", "", s).lower() if re.search(r"[^\W_]", text) else "".join(s.split())
+    if _wait_for(lambda: plain(mac_ax.field_text(row["pid"]) or "").count(plain(text)) > plain(before).count(plain(text)), 1.5):
+        return done + ", and it is there"
+    return _unsure(f"the text was sent to {name}, but the field {'did not change' if mac_ax.field_text(row['pid']) == before else 'shows something else'}")
 
 
 @tool

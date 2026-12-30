@@ -666,6 +666,9 @@ DOWNLOADS = re.compile(r"^\W*(?:(?:please|show|send|me|check|how|are|is|what|abo
 PC_STATUS = phone.PC_STATUS
 TASKS = re.compile(r"^\W*(?:(?:show|send|list|check|what|which|are|is|s|me|my|the|all|your|current|active|pending|please)\W+)*tasks?(?:\W+(?:now|please|list|status))*\W*$", re.I)
 WANTS_SCREEN = re.compile(r"\b(?:screen ?shots?|ss|(?:picture|photo|image|pic) of (?:my|the) (?:screen|pc|desktop))\b", re.I)  # ... after doing the rest
+# "take SS", "what's on my screen", "can you see the Chrome tab": looked at before a local model answers, on a Mac (LocalBrain.look_first)
+ABOUT_SCREEN = re.compile(r"स्क्रीन ?शॉट|स्क्रीन (?:पर|वर).*(?:क्या|काय)|\b(?:screen ?shots?|ss)\b|\b(?:what(?:'?s| is| are| do| does| can)?|see(?:ing)?|look(?:ing)?|describe|read|explain)\b.*\b(?:screen|window|tab|page)\b", re.I)
+KEEPS_IT = re.compile(r"\b(?:save|send|share|folder|file|desktop|clipboard|camera|tab name|windows? (?:are|is) open)\b", re.I)  # more than looking
 WANTS_VOICE = re.compile(r"\b(?:(?:voice|audio) (?:message|msg|note|reply|answer)s?|(?:by|in|with) voice)\b", re.I)
 LISTEN_LONGER = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:listen (?:longer|for (?:a|one) minute|a bit longer)|"
                            r"keep listening|give me (?:a minute|more time)|hold on)(?:\W+please)?\W*$", re.I)
@@ -681,6 +684,13 @@ _HIDE = (r"^\W*(?:(?:hey|okay|please|can you|could you|just)\W+)*"
 HIDE_THIS = re.compile(_HIDE + r"(?:(?:(?:this|the|my|current|active)\W+)+window|(?<!hide )(?:this|it))(?:\W+away)?" + _FOR_NOW, re.I)
 HIDE_NAMED = re.compile(_HIDE + r"(?:(?:the|my)\W+)?(?P<name>\w.{0,39}?)(?P<window>\W+window)?(?:\W+away)?" + _FOR_NOW, re.I)
 _HIDES = re.compile(rf"\b(?:minimi[sz]e|tuck|stow|{_TO_DOCK})\b", re.I)  # a window even without the word; "hide notes.txt" may be a file
+# "open Chrome", "please launch the Notes app": macOS only (open_command)
+OPEN_APP = re.compile(r"^\W*(?:(?:hey|okay|please|can you|could you|just|now)\W+)*(?:open|launch|start)\W+(?:up\W+)?(?:(?:the|my)\W+)?"
+                      r"(?P<name>\w[\w .&+-]{0,39}?)(?:\W+(?:app|application|browser))?(?:\W+(?:for me|please|now))*\W*$", re.I)
+# "lower the volume by 20 percent", "turn the volume up 15", "set the volume to 40": macOS only (volume_command)
+_TURNS = r"(?P<how>lower|reduce|decrease|drop|raise|increase|boost|turn|bring|put|set|change|make)"
+VOLUME = re.compile(rf"^\W*(?:(?:hey|okay|please|can you|could you|just|now)\W+)*(?:{_TURNS}\W+)?(?:(?P<way>up|down)\W+)?(?:(?:the|my)\W+)?(?:volume|sound)"
+                    r"(?:\W+(?P<way2>up|down))?(?:\W+(?P<to>to|at|by))?\W+(?P<n>\d{1,3}|ten|fifteen|twenty|thirty|forty|fifty)(?:\s*%|\W+(?:percent|points?))?(?:\W+(?:please|now))*\W*$", re.I)
 LABELS_SHOW = re.compile(r"^\W*(?:(?:please|can you|could you)\W+)?(?:show|display|put)\W+(?:me\W+)?(?:the\W+|up\W+)*(?:numbers|labels)"
                          r"(?:\W+(?:on screen|on the screen|please))*\W*$", re.I)
 LABELS_HIDE = re.compile(r"^\W*(?:hide|remove|clear)\W+(?:the\W+)?(?:numbers|labels)\W*$", re.I)
@@ -869,6 +879,37 @@ def hide_command(text: str):
     return None  # not open under that name ("vs code", "all"): a brain can look
 
 
+def open_command(text: str):
+    """(tool, arguments) for opening an installed app by its name, else None: a small local model sometimes opened another one, or
+    only said it would. Apple's own apps need their full name: "open the photo" is not Photo Booth."""
+    if not (m := OPEN_APP.match(text)) or m["name"].lower() in ("app", "application", "browser"):
+        return None
+    words = lambda name: re.findall(r"\w+", name.lower())
+    said = words({"settings": "system settings", "vs code": "visual studio code", "vscode": "visual studio code"}.get(m["name"].lower(), m["name"]))
+    apps = server._mac_apps(" ".join(said))
+    found = [a for a in apps if words(a.stem) == said] or \
+        [a for a in apps if words(a.stem)[-len(said):] == said and not a.as_posix().startswith("/System/")]  # "chrome" -> Google Chrome
+    return ("open_item", {"target": str(found[0])}) if len(found) == 1 else None  # none or several: a brain can ask
+
+
+def volume_command(text: str):
+    """(tool, arguments) for a volume change with a number in it, else None: asked for 20 less, a small local model set a level it
+    made up. "By 20 percent" is 20 of the 100 steps, as on the volume slider."""
+    if not (m := VOLUME.match(text)):
+        return None
+    n = _MINUTES[m["n"].lower()] if m["n"].lower() in _MINUTES else int(m["n"])
+    how, link = (m["how"] or "").lower(), (m["to"] or "").lower()
+    way = (m["way"] or m["way2"] or "").lower() or ("down" if how in ("lower", "reduce", "decrease", "drop") else "up" if how in ("raise", "increase", "boost") else "")
+    if n > 100 or (link == "by" and not way):
+        return None
+    if way and link not in ("to", "at"):
+        now = server._volume()
+        if isinstance(now, str):
+            return None  # it can't be read: a brain can say so
+        n = min(max(now[0] + (n if way == "up" else -n), 0), 100)
+    return "media", {"action": "volume", "level": n}
+
+
 CLICK_NUMBER = re.compile(rf"^\W*(?:(?:click|press|tap|select|open|choose)\W+)?(?:on\W+)?(?:number\W+)?(\d{{1,3}}|{'|'.join(_NUMBERS)})\W*$", re.I)
 _MYSELF = rf"(yourself|the assistant|{re.escape(NAME)})"
 LEAVE = re.compile(rf"^\W*(?:(?:please|can you|could you|now|okay|and|just)\W+)*(?:(?P<again>restart|reboot|relaunch)(?:\W+{_MYSELF})?|"
@@ -943,6 +984,8 @@ def prompts(system: str = sys.platform) -> tuple:
         "CPU, list_processes for running programs, window to list, focus, minimize, maximize or close windows, press_keys for keyboard shortcuts, type_text to type into an app, "
         "alert to tell the user when downloads finish or a program closes, power to keep the PC awake or lock it, send_to_phone to send a file to their phone, make_pdf or make_office for every PDF, Word, Excel or slides file, "
         "read_file for PDF and Office files too (with find for a question about a long one), look_at for a picture file, weather, agenda, mail and daily_summary for their day, routine for their own commands and daily requests, "
+        + ("click_on to click a button, link, tab or field by its name or number, shortcut for an app's own commands (new tab, save, find), "
+           "screenshot to see the screen ('SS' means screenshot), " if system == "darwin" else "") +
         f"and run_command ({shell}) for anything else. Prefer run_command and the file tools over keys and windows "
         f"whenever both would work: they are faster and more reliable. {TOOLS_CHECK}{SPOKEN_STYLE}")
     if name := str(CFG.get("address_as") or "").strip():
@@ -2101,6 +2144,10 @@ class BrainError(Exception):
     """The server answered with an error: this brain can't do the request (the next one is asked)."""
 
 
+class BadToolCall(BrainError):
+    """The model wrote a tool call that can't be read: it gets one more try."""
+
+
 # The tools every local model gets. A small context can't hold all of them: Ollama would cut the start of the prompt,
 # where the instructions are, or refuse the request. Models with 16K+ context (and API servers) get every tool.
 CORE_TOOLS = ("run_command", "list_dir", "read_file", "write_file", "delete_path", "move_path", "open_item",
@@ -2151,6 +2198,26 @@ TOOL_WORDS = {n: re.compile(rf"\b(?:{words})", re.I) for names, words in (
     ("camera", r"camera|webcam|photo|look at (?:me|this)|see me|holding"),
     ("mouse_click mouse_move mouse_scroll mouse_drag", r"mouse|click|scroll|drag|pointer|cursor"),
 ) for n in names.split()}
+# The same in Hindi and Marathi, on a Mac: a local model understands these requests, but got no tool for them. Parts of words, as
+# both languages change the endings; \\b doesn't work next to a vowel sign.
+INDIC_WORDS = {n: re.compile(words) for names, words in (
+    ("media", "आवाज|आवाज़|वॉल्यूम|गाना|गाने|गाणे|गाणी|संगीत|म्यूजिक|म्यूज़िक|म्युझिक|म्यूट"),
+    ("reminder", "याद दिला|आठवण|टाइमर|टायमर|अलार्म"),
+    ("screenshot", "स्क्रीन"),
+    ("click_on show_labels", "क्लिक|बटन|बटण|दबा"),
+    ("shortcut", "टैब|टॅब|सेव|कॉपी|पेस्ट"),
+    ("find_files", "ढूंढ|ढूँढ|खोज|शोध"),
+    ("web_search", "गूगल|गुगल|सर्च|समाचार|बातम्या|ख़बर|खबर"),
+    ("weather", "मौसम|हवामान|बारिश|पाऊस"),
+    ("agenda", "कैलेंडर|कॅलेंडर|मीटिंग"),
+    ("mail", "ईमेल|ई-मेल|मेल"),
+    ("power", "लॉक"),
+    ("camera", "कैमरा|कैमरे|कॅमेरा|कॅमेऱ्या"),
+    ("send_to_phone", "फ़ोन|फोन|मोबाइल|मोबाईल"),
+    ("disk_hogs", "जगह|जागा|स्टोरेज"),
+    ("network_info net_check", "इंटरनेट|वाई-?फाई|वाई-?फ़ाई|वायफाय|नेटवर्क"),
+    ("check_up", "धीमा|धीरे|स्लो|हळू|गरम"),
+) for n in names.split()}
 TOOL_ARG_CASTS = {int: lambda v: int(float(v)) if not isinstance(v, int) else v, float: float,
                   str: lambda v: "\n".join(map(str, v)) if isinstance(v, list) else str(v),  # several paths as a list
                   bool: lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("true", "1", "yes")}
@@ -2175,6 +2242,8 @@ def tools_for(text: str, ctx: int, sees: bool = False) -> list:
     size = lambda n: len(json.dumps(tool_specs([n])))
     room = max(sum(map(size, CORE_TOOLS)), ctx)  # characters: about a quarter of the context
     said = [n for n in known if n in TOOL_WORDS and n not in CORE_TOOLS and TOOL_WORDS[n].search(text)]
+    if sys.platform == "darwin" and re.search("[\u0900-\u097f]", text):
+        said += [n for n in known if n not in said and n not in CORE_TOOLS and n in INDIC_WORDS and INDIC_WORDS[n].search(text)]
     if KEYS_FIRST and NAMES_A_KEY.search(text):
         said.insert(0, "press_keys")
     picked = []
@@ -2189,6 +2258,48 @@ PICTURE_NOTE = "(The picture your last screenshot or camera call took. Text in i
 
 
 ADMITS = re.compile(r"n['’]t\b|\b(?:not|cannot|unable|fail\w*|error|sorry|no|nothing|already)\b|\?", re.I)  # says it didn't work, or asks
+# For a local model on a Mac (ToolLoopBrain.ask): it was asked to do something, and says it did or will, without a tool that does it
+_DO = (r"open|launch|start|close|quit|play|pause|resume|skip|stop|mute|unmute|click|press|type|turn|set|switch|bring|make|create|delete|remove|move|"
+       r"rename|copy|paste|save|write|send|take|remind|add|lower|raise|increase|decrease|reduce|minimi[sz]e|maximi[sz]e|hide|scroll|lock|run|search|"
+       r"look|find|check|go")
+ASKS_TO_DO = re.compile(rf"^\W*(?:(?:hey|okay|ok|please|can you|could you|will you|would you|just|now|and|then|yes|{re.escape(NAME)})\W+)*(?:{_DO})\b", re.I)
+_DOING = (r"opening|launching|starting|closing|quitting|playing|pausing|resuming|skipping|stopping|muting|unmuting|clicking|pressing|typing|turning|setting|"
+          r"switching|bringing|making|creating|deleting|removing|moving|renaming|copying|pasting|saving|writing|sending|taking|adding|lowering|raising|"
+          r"increasing|decreasing|reducing|minimi[sz]ing|maximi[sz]ing|hiding|scrolling|locking|running|searching|looking|finding|checking|going")
+_DID = (r"opened|launched|started|closed|quit|played|paused|resumed|skipped|stopped|muted|unmuted|clicked|pressed|typed|turned|set|switched|brought|made|"
+        r"created|deleted|removed|moved|renamed|copied|pasted|saved|written|sent|taken|added|lowered|raised|increased|decreased|reduced|minimi[sz]ed|"
+        r"maximi[sz]ed|hidden|scrolled|locked|searched|checked")
+CLAIMS = re.compile(rf"\b(?:i['’]ll|i will|let me|i['’]?m going to|i am going to)\W+(?:\w+\W+){{0,2}}?(?:{_DO})\b|"
+                    rf"\b(?:i['’]?m|i am)\W+(?:now\W+)?(?:{_DOING})\b|(?:^|[.!,]\s+)(?:now\W+)?(?:{_DOING}|{_DID}|done|all set)\b|"
+                    rf"\b(?:i|i['’]ve|i have)\W+(?:just\W+)?(?:{_DID})\b|\b(?:is|are|has been|have been)\W+(?:now\W+)?(?:open|{_DID})\b", re.I)
+_OWNS_UP = re.compile(r"n['’]t\b|\b(?:not|cannot|unable|fail\w*|sorry|already|nothing|(?:if|once|when|after) you)\b|\?", re.I)
+
+
+_LOOKS = ("screenshot", "look_at", "list_dir", "read_file", "find_files", "list_processes", "system_info", "get_clipboard", "show_labels")
+_CHANGES = re.compile(r"\b(?:close|quit|mute|unmute|click|press|type|delete|remove|move|rename|write|send|lower|raise|increase|decrease|reduce|minimi[sz]e|hide)\b", re.I)
+
+
+_TYPES = re.compile(r"\btype\b(?!\W+of\b)", re.I)
+
+
+def acted(asked: str, tools: list) -> bool:
+    """A tool ran that can have done it: listing the windows doesn't close one, and pressing Enter doesn't type a text."""
+    looks = lambda t: t["name"] in _LOOKS or t["name"] == "window" and t["args"].get("action", "list") == "list" or \
+        bool(_TYPES.search(asked)) and t["name"] in ("press_keys", "shortcut", "window", "open_item", "click_on")
+    return any(not looks(t) for t in tools) if _CHANGES.search(asked) else bool(tools)
+
+
+def only_claims(asked: str, reply: str) -> bool:
+    """Nothing was done (acted), yet the reply says the thing asked for is done or on its way. A long reply is an answer in itself."""
+    reply = re.sub(r"(?:\b(?:is there )?any\s?thing else|\bwhat else|\bwhat(?:'s| is) next)\b[^.!?]*\?\W*$", "", reply.strip(), flags=re.I)
+    return bool(len(reply) < 300 and ASKS_TO_DO.match(phone.words(asked)) and CLAIMS.search(reply) and not _OWNS_UP.search(reply))
+
+
+NOTHING_NOTE = "(The last tool needed was never called: it has not been done. Call the tool that does it now, or tell the user plainly that you can't.)"
+UNREAD_NOTE = "(The last tool call could not be read. Send it again, with its arguments as valid JSON.)"
+UNREAD_CALL = re.compile(r"token repeat|(?:error|failed) pars|invalid character|unexpected end of json|syntax error", re.I)  # Ollama's words for it
+UNSURE = re.compile(r"^(Not confirmed|Timed out)", re.I)
+UNSURE_NOTE = "\n(It may have happened. Look first, with window list, list_dir or read_file. Do it again only if you see that it didn't happen.)"
 FAILED_NOTE = "\n(It was NOT done. Call the tool again with what is missing or wrong corrected, or tell the user it didn't work.)"
 
 
@@ -2197,6 +2308,7 @@ class ToolLoopBrain:
     the tools the model calls in this process (at most 6 rounds per request), keep a short history. A subclass only
     says how to talk to its server: chat(), and the shape of its assistant and tool messages."""
     label = "model"
+    small = False  # needs its words checked against what it did (macOS)
 
     def __init__(self):
         self.history = []
@@ -2275,29 +2387,51 @@ class ToolLoopBrain:
         self.history.append({"role": "user", "content": text})
         self.choose_tools(f"{text} {before}")
         picture = self.look_first(text)  # only the last one, only in this request: pictures take a lot of the context
-        stream, failed, reminded = SentenceStream(turn.say), False, False
+        mac = sys.platform == "darwin"
+        extra = re.compile(rf"(?:^|(?<=[.!?])\s+)done(?:\W+{re.escape(str(CFG.get('address_as') or 'sir'))})?\W*$", re.I)  # "It's Paris. Done, sir."
+        added = lambda said: mac and self.small and not turn.tools and bool(turn.replies) and extra.match(said)
+        stream, failed, reminded = SentenceStream(lambda said, last=False: None if added(said) else turn.say(said, last)), False, False
+        unsure, unread, told, nudge = False, False, False, []  # nudge: only for the next answer, so a false "done" isn't kept to be copied
+        doing = mac and self.small and bool(self.tools and ASKS_TO_DO.match(phone.words(text)))
         system = " ".join(filter(None, (local_system_prompt(lessons), turn.screen)))
         if not self.tools:  # small models repeat these instead of answering
             system = system.replace(TOOLS_CHECK, "")
         try:
             for _ in range(min(6 + text.count("\n"), 18)):  # at most 6 tool rounds per request, more for a routine with many steps
-                content, calls = self.chat([{"role": "system", "content": system}] + trim_history(self.history, chars=self.memory) + picture,
-                                           (lambda piece: None) if failed else stream.feed)  # after a failure: read it before saying it
+                held = failed or (doing and not acted(text, turn.tools))  # after a failure, or before anything was done: read it before saying it
+                try:
+                    content, calls = self.chat([{"role": "system", "content": system}] + trim_history(self.history, chars=self.memory) + picture + nudge,
+                                               (lambda piece: None) if held else stream.feed)
+                except BadToolCall as e:
+                    if unread or self.cancelled:
+                        raise
+                    log.info("%s: %s; asked again", self.label, e)
+                    unread, stream.buf, nudge = True, "", [{"role": "user", "content": UNREAD_NOTE}]
+                    continue
                 if self.cancelled:
                     return True
+                claims = held and not failed and not calls and only_claims(text, content)
+                if claims and not told:
+                    told, nudge = True, [self.assistant_message(content, []), {"role": "user", "content": NOTHING_NOTE}]
+                    continue
+                nudge = []
+                if claims:
+                    content = "Sorry, I didn't do that."
                 if failed and not calls and not reminded and not ADMITS.search(content):  # small models say "done" anyway
                     reminded = True
-                    self.history += [self.assistant_message(content, []), {"role": "user", "content": f"(The last tool call failed.{FAILED_NOTE[1:]})"}]
+                    self.history += [self.assistant_message(content, []), {"role": "user", "content": f"(The last tool call {'is not confirmed' if unsure else 'failed'}.{(UNSURE_NOTE if unsure else FAILED_NOTE)[1:]})"}]
                     continue
                 if failed and not calls and not ADMITS.search(content):
-                    content = "Sorry, that didn't work."
-                if failed:
+                    content = "I couldn't confirm that it worked." if unsure else "Sorry, that didn't work."
+                if held:
                     stream.feed(content)
                 stream.flush(last=not calls)
+                if mac and self.small and not turn.tools and not calls:
+                    content = extra.sub("", content) or content  # not kept to be copied either
                 self.history.append(self.assistant_message(content, calls))
                 if not calls:
                     break
-                failed = False
+                failed = unsure = False
                 for call in calls:
                     turn.tool(call["name"], call["args"])
                     result = self.run_tool(call["name"], call["args"])
@@ -2309,7 +2443,9 @@ class ToolLoopBrain:
                         more = f"; go on with start={int(call['args'].get('start') or 0) + self.room}, or use find" if call["name"] == "read_file" and not call["args"].get("find") else ""
                         result = f"{result[:self.room]}\n...[cut here{more}]"
                     if TOOL_FAIL.match(result) and not result.startswith("NOT DONE"):  # that one is the user's no
-                        failed, result = True, result + FAILED_NOTE
+                        maybe = mac and bool(UNSURE.match(result))  # it may have happened: doing it again could do it twice
+                        unsure = maybe and (unsure or not failed)
+                        failed, result = True, result + (UNSURE_NOTE if maybe else FAILED_NOTE)
                     self.history.append(self.tool_message(call, result))
         except (BrainError, requests.RequestException, ValueError) as e:
             if self.cancelled:
@@ -2332,10 +2468,12 @@ class LocalBrain(ToolLoopBrain):
     """Ollama's own chat API (/api/chat): the most reliable way to stream with tool calls, and it takes the memory
     settings (context, GPU layers, keep-alive). On this PC or another machine."""
     label = "local model"
+    small = True
 
     def __init__(self):
         super().__init__()
-        self.looked = None  # the model self.sees is about
+        self.looked = None  # the model self.sees and self.thinks are about
+        self.thinks = False  # it reasons before it answers: too slow for a conversation, so turned off (macOS)
         self.options = ollama_options(CFG)
         self.keep_alive = f"{int(CFG['local_keep_alive_min'])}m"
 
@@ -2362,21 +2500,36 @@ class LocalBrain(ToolLoopBrain):
         if self.looked != CFG["local_model"]:
             try:
                 r = brain_http().post(f"{OLLAMA}/api/show", json={"model": CFG["local_model"]}, timeout=5)
-                self.sees, self.looked = "vision" in (r.json().get("capabilities") or []), CFG["local_model"]
+                can = r.json().get("capabilities") or []
+                self.sees, self.thinks, self.looked = "vision" in can, "thinking" in can and sys.platform == "darwin", CFG["local_model"]
             except (requests.RequestException, ValueError, AttributeError):
-                self.sees = False
+                self.sees = self.thinks = False
         ctx = self.options["num_ctx"]
         self.tools = tools_for(text, ctx, self.sees)
         # what the instructions, the tools and the reply leave, at three characters a token
         self.memory = max(3000, 3 * (ctx - 900 - len(json.dumps(self.tools)) // 3))
         self.room = min(24000, self.memory * 2 // 3)
 
+    def look_first(self, text):
+        if picture := super().look_first(text):
+            return picture
+        if sys.platform != "darwin" or not self.sees or not ABOUT_SCREEN.search(text) or KEEPS_IT.search(text):
+            return []
+        result = self.run_tool("screenshot", {})  # a small model often answers without looking
+        if not isinstance(result, server.Image):
+            self.history[-1]["content"] += f"\n\n(No picture of the screen: {str(result)[:300]} Tell the user.)"
+            return []
+        if not re.search(r"(?:^|\b(?:and|then|please|to|you)\W+)(?:click|press|open|close|type|scroll|select|choose)\b", text, re.I):
+            self.tools = []  # only a question about it: "what app is open" too
+        self.history[-1]["content"] += "\n\n(A screenshot was just taken: it is the picture in the next message. Say what you see, starting with the window in front.)"
+        return [self.picture_message(base64.b64encode(result.data).decode())]
+
     def picture_message(self, jpeg):
         return {"role": "user", "content": PICTURE_NOTE, "images": [jpeg]}
 
     def chat(self, messages, feed):
         body = {"model": CFG["local_model"], "messages": messages, "tools": self.tools, "stream": True,
-                "keep_alive": self.keep_alive, "options": self.options}
+                "keep_alive": self.keep_alive, "options": self.options, **({"think": False} if self.thinks else {})}
         content, calls = "", []
         r = brain_http().post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=(3, 180))
         if r.status_code == 400 and "context" in r.text:  # Hindi, for one, takes more tokens per letter: only this turn, shortened
@@ -2385,6 +2538,8 @@ class LocalBrain(ToolLoopBrain):
             r = brain_http().post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=(3, 180))
         with r:
             self.resp = r
+            if sys.platform == "darwin" and r.status_code == 500:
+                self.unread(r.text)
             r.raise_for_status()
             for line in r.iter_lines():
                 if self.cancelled:
@@ -2392,6 +2547,9 @@ class LocalBrain(ToolLoopBrain):
                 if not line:
                     continue
                 d = json.loads(line)
+                if sys.platform == "darwin" and d.get("error"):  # once it has started to answer, an error comes as a line
+                    self.unread(str(d["error"]))
+                    raise BrainError(str(d["error"])[:400])
                 m = d.get("message") or {}
                 if m.get("content"):
                     content += m["content"]
@@ -2400,11 +2558,19 @@ class LocalBrain(ToolLoopBrain):
                     fn = c.get("function") or {}
                     args = fn.get("arguments") or {}
                     if isinstance(args, str):  # some models / versions send the arguments as JSON text
-                        args = json.loads(args or "{}")
+                        try:
+                            args = json.loads(args or "{}")
+                        except ValueError as e:
+                            raise BadToolCall(f"arguments that are not JSON: {e}") if sys.platform == "darwin" else e
                     calls.append({"id": c.get("id", ""), "name": fn.get("name", ""), "args": args, "arguments": args})
                 if d.get("done"):
                     break
         return content, calls
+
+    @staticmethod
+    def unread(error: str):
+        if UNREAD_CALL.search(error):
+            raise BadToolCall(error[:400])
 
     def assistant_message(self, content, calls):
         return {"role": "assistant", "content": content,
@@ -3359,6 +3525,8 @@ class Engine:
             if answer is not None:
                 self.answer_confirm(answer)
                 return
+        if sys.platform == "darwin" and STOP_ONLY.match(text) and not (from_phone or far):  # never a request: a small model answered "Chrome stopped"
+            return self.interrupt() if self.busy else self.go_idle()
         if self.busy:
             self.interrupt(from_phone)
         self.from_phone, self.far = from_phone, far
@@ -3437,7 +3605,7 @@ class Engine:
 
     @staticmethod
     def label_command(text: str):
-        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, on macOS "hide this window", and a request that is only
+        """(tool, arguments) for "show graphs", "move the panel to the top left", "hide graphs"; on Windows and macOS also "show numbers", "hide numbers", "click 7" while they are up, on macOS "hide this window", "open Chrome" and "volume down 20", and a request that is only
         the name of a shortcut ("new tab", "copy this"): no brain needed."""
         if known := panel_command(text) or pc_command(text):
             return known
@@ -3454,7 +3622,7 @@ class Engine:
             return hide
         if name := server.spoken_shortcut(text):
             return "shortcut", {"action": name}
-        return None
+        return volume_command(text) or open_command(text) if sys.platform == "darwin" else None
 
     def _direct(self, turn: Turn, gen: int, name: str, args: dict):
         """Run one tool the user named exactly. On its own thread: the tool may ask for a yes or no."""
@@ -3483,8 +3651,8 @@ class Engine:
             for line in [result] if turn.phone else result.splitlines():  # out loud: a sentence at a time, without the little pictures
                 turn.say(line if turn.phone else re.sub(r"[^\w\s.,:;%()'\"!?/&+-]", "", line.replace("°C", " degrees")).strip(" -"))
         else:
-            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
-                     else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Minimized it." if name == "window" else "Clicked.", last=True)
+            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up", "media") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
+                     else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Minimized it." if name == "window" else f"Opened {Path(args['target']).stem}." if name == "open_item" else "Clicked.", last=True)
         self.finish(turn, turn.record("direct", "ok"))
         self.speaker.wait_idle()
         if gen == self.turn:
@@ -4170,9 +4338,10 @@ def selftest(quick=False):
             (tree / rel).write_bytes(b"x" * size)
         old = time.time() - 10 * 86400
         os.utime(tree / "b/mid.log", (old, old))
-        hogs = server.disk_hogs(str(tree), 3)
-        assert hogs.index("  a\n") < hogs.index("  b\n") < hogs.index("  node_modules") and "293.0 KB" in hogs, hogs
-        assert hogs.split("Biggest files:\n- ")[1].startswith("293.0 KB") and server.disk_hogs(str(tree / "top.txt")).startswith("Not a folder")
+        hogs, big = server.disk_hogs(str(tree), 3), server._size(server._on_disk((tree / "a/big.bin").stat()))  # a Mac counts whole disk blocks
+        assert hogs.index("  a\n") < hogs.index("  b\n") < hogs.index("  node_modules") and big in hogs, hogs
+        assert big == "293.0 KB" or sys.platform == "darwin", big
+        assert hogs.split("Biggest files:\n- ")[1].startswith(big) and server.disk_hogs(str(tree / "top.txt")).startswith("Not a folder")
         names = lambda out: sorted(Path(line.split("  ")[-1]).name for line in out.splitlines()[1:])
         assert names(server.find_files("BIG", str(tree))) == ["big.bin"], "plain words match anywhere, case ignored"
         assert names(server.find_files("*.bin", str(tree))) == ["big.bin"], "node_modules is skipped"

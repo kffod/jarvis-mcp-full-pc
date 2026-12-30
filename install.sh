@@ -11,7 +11,6 @@
 set -euo pipefail
 
 REPO=kffod/jarvis-mcp-full-pc
-MAC_TAG=v1.5.0  # Mac builds are on hold: later releases have no .dmg
 TMP=""
 MOUNT=""
 
@@ -181,6 +180,14 @@ install_linux() {
   fi
 }
 
+# mac_tag TAG: that release, or v1.5.0 if it has no Mac installer (1.6.0 to 1.8.0 have none)
+mac_tag() {
+  local sums="$TMP/latest-sums.txt" tag=$1
+  if fetch "https://github.com/$REPO/releases/download/$tag/SHA256SUMS.txt" "$sums" 2>/dev/null && ! grep -q 'mac-arm64\.dmg' "$sums"; then tag=v1.5.0; fi
+  rm -f "$sums"
+  printf '%s' "$tag"
+}
+
 main() {
   local launch=1
   TAG=""
@@ -197,11 +204,10 @@ main() {
 
   TMP=$(mktemp -d)
   trap cleanup EXIT
-  if [ -z "$TAG" ] && [ "$(uname -s)" = Darwin ]; then
-    TAG=$MAC_TAG
-    echo "Mac builds are on hold, so this installs the last one ($MAC_TAG)."
+  if [ -z "$TAG" ]; then
+    TAG=$(latest_tag)
+    if [ "$(uname -s)" = Darwin ]; then TAG=$(mac_tag "$TAG"); fi
   fi
-  if [ -z "$TAG" ]; then TAG=$(latest_tag); fi
   case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
   VER=${TAG#v}
   BASE="https://github.com/$REPO/releases/download/$TAG"

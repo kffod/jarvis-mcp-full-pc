@@ -4,7 +4,13 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-30
+
+Telegram that answers even when Jarvis is off, updates from Settings, your computers together, and Mac again.
+
 ### Added
+- **Update from the app**: Settings has a **Check for updates** button. When a new version is out, a dot appears on the gear; **Update and restart** downloads, checks and installs it. Your settings, keys and history stay. Versions up to 1.8.0 don't have the button, so install the next one by hand.
+- **Mac is back**: new versions have a Mac installer again (Apple Silicon, macOS 14 or later), and the one-command install gives a Mac the newest one.
 - **Telegram when Jarvis is off**: a small helper tells you that Jarvis is off, shows the PC's status and starts Jarvis when you tap Start, also after a crash or a reboot (once you are logged in). On for connected phones; turn it off in Settings > Voice & phone.
 - Telegram: **Tasks** lists the current work, waiting requests, reminders, alerts and routines, with buttons to stop, cancel or run them. **Restart yourself** restarts Jarvis, which says when it is back.
 - **Your computers together**: say "link another PC" on one, type the code it shows on the other, done. Then "ask the office PC to ...", "on Laptop, how much space is left?", "get the report from the laptop" or "send this file to the office PC". The other computer answers with its own files, programs, screen and model; a yes or no is asked where you are. Windows, Linux and macOS, on your own network, encrypted, without a server in between.
@@ -28,7 +34,14 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - macOS: play, pause, next and previous reach whatever is playing, a browser too; "stop" no longer fails when nothing plays.
 - macOS: Wi-Fi is no longer reported as not connected, "what is using port 3000?" no longer fails, `recent_errors` tells crashes from harmless reports, and `disk_hogs` counts the space files really take.
 - macOS: the app shows its hotkey as Control+Option+V.
-- macOS: "open Chrome" or "open Word" finds the app without its full name.
+- macOS: "open Chrome" or "open Word" finds the app without its full name, and opens it at once, without a model.
+- macOS: "lower the volume by 20 percent" and "set the volume to 40" are exact. A small local model set a level it made up.
+- macOS: the local model no longer says it did something it didn't do: a promise without an action is sent back once, then Jarvis says it wasn't done.
+- macOS: an action that may have worked is checked before it is repeated, and a tool call the model wrote wrongly gets one more try.
+- macOS: text typed into a field is read back, as on Windows. Password fields are never read.
+- macOS: "hide this window" always minimizes it, and "stop" on its own never goes to a model.
+- macOS: a local model that can see looks at the screen before it answers a question about it, and models that think first answer at once.
+- macOS: Hindi and Marathi requests give a local model the right tools (typed; speech is still understood in English only).
 - macOS: when Local Network, Screen Recording or Downloads is not allowed, Jarvis says which setting to turn on.
 - macOS: a linked computer is also asked about before it gets Jarvis's own files when their path is typed in other upper and lower case.
 - macOS: pictures given as `file:///` addresses show up in PDFs, and a finished PDF is no longer reported as failed when Chrome is just closing.
@@ -271,6 +284,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.9.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.0
 [1.8.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.8.0
 [1.7.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.7.0
 [1.6.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.6.0

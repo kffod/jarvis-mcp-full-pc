@@ -130,3 +130,7 @@ pre.log { max-height: 140px; overflow: auto; background: #06090e; border-radius:
 .footer { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 12px 24px 16px; border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* updates: the line at the top of Settings, and the dot on the gear when one is waiting */
+.update { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 30px; margin-bottom: 8px; color: var(--muted); }
+#setupBtn.has-update::after { content: ''; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); }

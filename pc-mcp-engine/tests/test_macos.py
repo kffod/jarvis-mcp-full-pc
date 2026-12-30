@@ -1,5 +1,6 @@
 """What only a Mac does differently: app names, permissions, upper and lower case in paths."""
 import base64
+import importlib.util
 import signal
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from unittest import mock
 from support import engine, server
 import link
 import pdf
+
+APPLE = unittest.skipUnless(importlib.util.find_spec("Quartz"), "needs pyobjc, which the app's setup installs")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS")
@@ -53,6 +56,28 @@ class Mac(unittest.TestCase):
         with mock.patch.object(server, "REMINDER_DIR", own / "reminders"):
             self.assertTrue(server.private_file(other.resolve()))
             self.assertFalse(server.private_file(self.dir / "plan.txt"))
+
+    def test_typed_text_is_read_back(self):
+        def result(before, after, text="Good morning team"):
+            held = [before]
+            keys = types.SimpleNamespace(type=lambda t: held.__setitem__(0, after))
+            with mock.patch.object(server, "_unix_target", lambda title: ({"pid": 1}, "Notes")), mock.patch.object(server, "_controller", lambda kind: keys), \
+                    mock.patch.object(server.mac_ax, "field_text", lambda pid: held[0]), mock.patch.object(server, "_wait_for", lambda test, s: test()):
+                return server.type_text(text)
+        self.assertIn("and it is there", result("Hi. ", "Hi. Good morning team"))
+        self.assertIn("and it is there", result("", "\u201cIt\u2019s 5\u201d", '"it\'s 5"'))  # macOS made the quotes curly
+        self.assertIn("and it is there", result("", "->", "->"))
+        self.assertIn("did not change", result("Good morning team", "Good morning team"))  # it was there before
+        self.assertTrue(result("", "Goo").startswith("Not confirmed"))
+        self.assertIn("not checked", result(None, None))
+        self.assertEqual(result("", "", "hello\n"), "Typed 6 characters into Notes")  # Enter may have sent it
+
+    def test_a_password_field_is_never_read(self):
+        for about, want in ((("AXTextField", None, "Plans"), "Plans"), (("AXTextArea", None, ""), ""), (("AXTextField", "AXSecureTextField", "secret"), None),
+                            (("AXWebArea", None, "page"), None), (("AXTextField", None, 5), None)):
+            with mock.patch.object(server.mac_ax, "_app", lambda pid: "app"), mock.patch.object(server.mac_ax, "attr", lambda e, n: "field"), \
+                    mock.patch.object(server.mac_ax, "_many", lambda e, n: about):
+                self.assertEqual(server.mac_ax.field_text(1), want, about)
 
     def test_missing_permissions_are_named(self):
         sent = []
@@ -199,6 +224,7 @@ class Screen(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS")
 class Windows(unittest.TestCase):
+    @APPLE
     def test_the_active_window(self):
         """Not a tool panel, and not another app's when the active one has no window."""
         ax = {"app1": {"AXFrontmost": True, "AXWindows": ["fonts", "letter"], "AXFocusedWindow": "letter"}, "app2": {"AXWindows": ["other"]}}
@@ -211,6 +237,7 @@ class Windows(unittest.TestCase):
             ax["app1"]["AXWindows"] = []
             self.assertEqual(active(), [("App1", "")])
 
+    @APPLE
     def test_a_floating_window_covers_what_is_under_it(self):
         box = {"X": 0, "Y": 0, "Width": 100, "Height": 100}
         infos = [{"kCGWindowLayer": n, "kCGWindowOwnerPID": pid, "kCGWindowBounds": box} for n, pid in ((1000, 5), (3, 99), (0, 7))]  # 1000: Jarvis's own overlay
@@ -244,6 +271,7 @@ class Trouble(unittest.TestCase):
         with mock.patch.object(server, "_out", reply), mock.patch.object(server, "_mac_load", lambda: load), mock.patch.object(server, "_mac_permissions", lambda part: list(wrong)):
             return server.check_up(about)
 
+    @APPLE
     def test_the_check_up_names_the_cause(self):
         big = 2 ** 33
         self.assertIn("Slack is the busiest", self.check({}, {"Slack": [240.0, 5, False], "Finder": [1.0, 1, True]}))
