@@ -144,6 +144,9 @@ confirm_hook = None  # set by the engine for tools it runs in-process (local and
 CONFIRM_DIR = os.environ.pop("JARVIS_CONFIRM_DIR", None)  # set by the engine when Claude runs this server as its own process; taken out, so an app opened from here doesn't get it
 
 
+FOR_HELPER = bool(os.environ.pop("JARVIS_HELPER", ""))  # a background helper's tools: whatever needs a yes is refused, its question would come out of nowhere
+
+
 def parse_yes_no(text: str):
     """True for a clear yes, False for a clear no (a no word wins), None if neither was said."""
     words = set(re.findall(r"[a-z']+", text.lower()))
@@ -170,6 +173,8 @@ def yes_no_all(text: str):
 
 def _voice_confirm(action: str) -> bool:
     """Ask the user and return True only on a clear yes. Silence or anything unclear counts as no."""
+    if FOR_HELPER:
+        return False
     if confirm_hook:
         return bool(confirm_hook(action))
     if CONFIRM_DIR:
@@ -4934,7 +4939,7 @@ def _ask_app(what: dict, seconds: float) -> str:
 # from here gets them). Claude's own copy of this server has neither and asks the engine.
 CALENDAR_URL = os.environ.pop("PC_CALENDAR_URL", "")
 MAIL_ADDRESS, MAIL_PASSWORD = os.environ.get("PC_MAIL_ADDRESS", ""), os.environ.pop("PC_MAIL_PASSWORD", "")
-IN_ENGINE = ("agenda", "mail", "daily_summary", "other_pc")  # what the engine does for that copy
+IN_ENGINE = ("agenda", "mail", "daily_summary", "other_pc", "helper")  # what the engine does for that copy
 
 
 link_hook = None  # set by the engine: it holds the connections to the user's other computers
@@ -4954,11 +4959,29 @@ def other_pc(action: str = "ask", pc: str = "", text: str = "", path: str = "") 
     return "Error: this works only inside Full PC MCP."
 
 
+helper_hook = None  # set by the engine: it runs the helpers
+
+
+@tool
+def helper(action: str = "start", task: str = "", name: str = "") -> str:
+    """Helpers (subagents): assistants that work in the background while the user goes on with something else. action 'start': gives one
+    helper one task that takes a while and needs no screen, mouse or keyboard: research, reading or comparing many files, writing a
+    document. For several independent parts, start one each (three at most at once). Write everything it needs into task, with full
+    paths: it knows nothing of this conversation and can't ask. It can't delete or do anything else that needs the user's yes. Its report
+    comes by itself, so don't wait for it and don't do its task too. name: two or three words that say what it does. 'list': how they
+    are doing, and their reports. 'stop': ends the one called name, or all of them when name is empty."""
+    if helper_hook:
+        return helper_hook(action, task, name)
+    if CONFIRM_DIR:
+        return _in_engine("helper", action=action, task=task, name=name)
+    return "Error: this works only inside Full PC MCP."
+
+
 def _where(names: str) -> str:
     return "Settings, Voice and phone" if ENGINE_FIRES else f"this server's {names}"
 
 
-def _in_engine(name: str, **args) -> str:
+def _in_engine(name: str, /, **args) -> str:
     return _ask_app({"do": name, "args": args}, 240) or _unsure("Full PC MCP did not answer")
 
 

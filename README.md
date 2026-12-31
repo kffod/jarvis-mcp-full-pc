@@ -226,6 +226,17 @@ Say or write "only focus on VS Code", or pick the app under **Work in** in Jarvi
 Once a day, when it starts, Jarvis asks whether to work in one app or help with everything. Turn that off in **Settings > Voice & phone**.
 Commands (`run_command`) and files stay available, because work in an app often needs them; there the model is told to keep to the app, but nothing blocks it.
 
+### Helpers in the background
+
+"Use a helper to compare these three reports, and meanwhile open my mail." A helper (subagent) is a second assistant with one task. You go on talking to Jarvis; when it is done, Jarvis says so, and its report is in the window and on your phone.
+
+- Up to three at once, each for at most half an hour. A model on this computer does them one after the other.
+- They read and write files, run commands, look things up and make documents. They can't touch your screen, mouse, keyboard, sound, mail or calendar.
+- Nobody could answer their questions, so whatever needs your yes (deleting, for one) is refused to them and ends up in the report.
+- "How are the helpers doing?" lists them, "stop the helpers" ends them. Closing Jarvis ends them too.
+
+Each helper uses the same model as Jarvis and counts towards the same plan or bill, so Jarvis starts one only when you ask for it.
+
 ### Work notes
 
 Jarvis remembers what you worked on, without dragging whole conversations along:
