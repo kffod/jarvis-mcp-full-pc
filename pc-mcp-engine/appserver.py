@@ -20,6 +20,8 @@ from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
+_console = Path(sys.executable).with_name("python.exe")
+PYTHON = str(_console) if Path(sys.executable).name.lower() == "pythonw.exe" and _console.exists() else sys.executable  # the installed app runs on pythonw, which prints nothing
 MAX_TOOLS, START_SECONDS, CALL_SECONDS = 15, 30, 60
 EXAM_VERSION, PASS_DAYS, RETRY_DAYS = 1, 90, 7  # a changed exam is taken again
 
@@ -108,7 +110,7 @@ def talk(file: Path, calls: list = ()) -> tuple:
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD|JARVIS|PC_", k, re.I)}
         env["PYTHONUTF8"] = "1"
         with open(os.devnull, "w") as quiet:
-            async with stdio_client(StdioServerParameters(command=sys.executable, args=[str(file)], cwd=str(file.parent), env=env), errlog=quiet) as (r, w), ClientSession(r, w) as s:
+            async with stdio_client(StdioServerParameters(command=PYTHON, args=[str(file)], cwd=str(file.parent), env=env), errlog=quiet) as (r, w), ClientSession(r, w) as s:
                 await asyncio.wait_for(s.initialize(), START_SECONDS)
                 tools = [{"name": t.name, "description": (t.description or "").strip(), "schema": t.input_schema, "reads": bool(t.annotations and t.annotations.read_only_hint)}
                          for t in (await asyncio.wait_for(s.list_tools(), START_SECONDS)).tools]

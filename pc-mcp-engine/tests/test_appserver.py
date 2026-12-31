@@ -1,6 +1,8 @@
 """App servers: who may write one (the exam), what a finished one must pass, and that nothing runs or changes without a yes.
 Run from the repo root:  python -m unittest discover -s pc-mcp-engine/tests -v"""
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -121,6 +123,15 @@ class Rules(unittest.TestCase):
             self.assertEqual((wrong, len(tools)), ([], 3))
             file.write_text(GOOD.replace("mcp.run()", "raise SystemExit(3)"), encoding="utf-8")
             self.assertIn("doesn't start", appserver.check(file)[0][0])
+
+
+    @unittest.skipUnless(sys.platform == "win32" and Path(sys.executable).with_name("pythonw.exe").exists(), "Windows' windowless Python")
+    def test_in_the_installed_app(self):
+        """It runs on pythonw.exe, whose output a command can't see."""
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import appserver; open(sys.argv[2], 'w').write(appserver.PYTHON)"
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([str(Path(sys.executable).with_name("pythonw.exe")), "-c", code, str(Path(appserver.__file__).parent), f"{d}/out"], timeout=60, check=True)
+            self.assertEqual(Path(d, "out").read_text().lower()[-10:], "python.exe")
 
 
 class Use(unittest.TestCase):
