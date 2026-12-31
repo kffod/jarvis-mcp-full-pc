@@ -9,6 +9,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - **Work notes**: when a piece of work is over, Jarvis writes a note of up to three lines on this computer, and a new conversation picks up from there. "We're done with this" writes it at once; "what do you remember?", "forget that" and "forget everything" do what they say, and the Learning panel lists the notes. The full history and the training data are never deleted or shortened. A cloud model only gets notes on conversations it had itself.
 
 ### Fixed
+- Programs opened by Jarvis (VS Code, a browser, anything) no longer close by themselves when it starts a fresh conversation after ten quiet minutes, or when you interrupt it.
 - Programs opened by Jarvis no longer inherit two of its internal settings, which made another copy of its tools started from them wait for answers that never came.
 
 ## [1.9.1] - 2026-12-31

@@ -232,13 +232,17 @@ def _kill_tree(p: subprocess.Popen):
             pass
 
 
+COMMAND_MARK = "JARVIS_COMMAND"  # on what run_command starts: it ends with the request, a program opened for the user doesn't
+os.environ.pop(COMMAND_MARK, None)
+
+
 def _run(argv: list, cwd: str, timeout: int) -> str:
     # no stdin: sudo and other prompts fail at once instead of hanging; own session (Unix): a timeout kills the tree
     # output goes to a file and we wait for the shell itself: an app started with "&" keeps running and the call
     # returns as soon as the shell exits (pipes would stay open as long as any child runs, and the timeout would hang)
     with tempfile.TemporaryFile() as out:
         p = subprocess.Popen(argv, cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=subprocess.STDOUT, start_new_session=not IS_WIN)
+                             stderr=subprocess.STDOUT, start_new_session=not IS_WIN, env={**os.environ, COMMAND_MARK: "1"})
         try:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:

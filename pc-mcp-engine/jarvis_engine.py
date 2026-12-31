@@ -2171,6 +2171,21 @@ def make_voice(on_play) -> _Voice:
 
 # ---------------- brains ----------------
 
+def own_children(pid: int, tools: bool = False) -> list:
+    """What ends together with this Claude: its tool server and the commands running there. Not the programs that were opened for the user:
+    to the system they are the tool server's children too."""
+    found = []
+    try:
+        for child in psutil.Process(pid).children():
+            with contextlib.suppress(psutil.Error, OSError):  # not readable: not started by a command here
+                server_too = str(HERE / "server.py") in child.cmdline()
+                if not tools or server_too or server.COMMAND_MARK in child.environ():
+                    found += [child, *(child.children(recursive=True) if tools and not server_too else own_children(child.pid, server_too))]
+    except psutil.Error:
+        pass
+    return found
+
+
 class ClaudeBrain:
     """One long-running `claude` process fed turn by turn: no 2 s CLI + MCP server start-up per request."""
 
@@ -2201,11 +2216,9 @@ class ClaudeBrain:
         with self.lock:
             proc, self.proc = self.proc, None
         if proc and proc.poll() is None:
-            try:
-                for child in psutil.Process(proc.pid).children(recursive=True):
+            for child in own_children(proc.pid):
+                with contextlib.suppress(psutil.Error):
                     child.kill()
-            except psutil.Error:
-                pass
             proc.kill()
 
     def ask(self, text: str, turn: Turn, lessons: list) -> bool:

@@ -544,6 +544,34 @@ class SystemVoices(unittest.TestCase):
         self.assertIsNone(engine.tts_command("Hi", "", "linux", which=lambda t: False))
 
 
+class EndingClaude(unittest.TestCase):
+    def test_programs_opened_for_the_user_stay_open(self):
+        """A stand-in for claude > server.py > (a program opened for the user, a command with a child of its own)."""
+        wait = "import time; time.sleep(60)"
+        command = f"import subprocess, sys; print('child', subprocess.Popen([sys.executable, '-c', {wait!r}]).pid, flush=True); {wait}"
+        tools = (f"import os, subprocess, sys; print('opened', subprocess.Popen([sys.executable, '-c', {wait!r}]).pid, flush=True); "
+                 f"print('command', subprocess.Popen([sys.executable, '-c', {command!r}], env={{**os.environ, {server.COMMAND_MARK!r}: '1'}}).pid, flush=True); {wait}")
+        claude = f"import subprocess, sys; print('server', subprocess.Popen([sys.executable, '-c', {tools!r}, {str(engine.HERE / 'server.py')!r}]).pid, flush=True); {wait}"
+        brain = engine.ClaudeBrain()
+        brain.proc = engine.subprocess.Popen([sys.executable, "-c", claude], stdout=engine.subprocess.PIPE, text=True)
+        out = brain.proc.stdout
+        self.addCleanup(out.close)
+        pids = {}
+        while len(pids) < 4:
+            name, pid = out.readline().split()
+            pids[name] = engine.psutil.Process(int(pid))
+        opened = pids.pop("opened")
+        self.addCleanup(opened.kill)
+        brain._kill()
+        gone, alive = engine.psutil.wait_procs(pids.values(), timeout=10)
+        self.assertEqual((len(gone), alive), (3, []))
+        self.assertTrue(opened.is_running() and opened.status() != engine.psutil.STATUS_ZOMBIE)
+
+    def test_commands_are_marked(self):
+        self.assertNotIn(server.COMMAND_MARK, os.environ)
+        self.assertIn("mark=1", server.run_command(f"echo mark=$env:{server.COMMAND_MARK}" if sys.platform == "win32" else f"echo mark=${server.COMMAND_MARK}"))
+
+
 class BrainHelpers(unittest.TestCase):
     def test_fallback_order(self):
         self.assertEqual(engine.fallback_order("local", ["api", "claude", "api", "bogus", "local"]),
