@@ -4,6 +4,10 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-31
+
+Mac is back: fixes for macOS. Windows and Linux work as in 1.9.0.
+
 ### Fixed
 - macOS, local model: a screenshot is taken first only when the question is about the screen, it is listed with the turn's tools, and "take a screenshot and mute the sound" does both.
 - macOS, local model: an action that worked is not asked for a second time when the request has the word "type" in it.
@@ -292,6 +296,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.9.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.1
 [1.9.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.0
 [1.8.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.8.0
 [1.7.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.7.0

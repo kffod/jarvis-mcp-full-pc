@@ -180,7 +180,7 @@ install_linux() {
   fi
 }
 
-# mac_tag TAG: that release, or v1.5.0 if it has no Mac installer (1.6.0 to 1.8.0 have none)
+# mac_tag TAG: that release, or v1.5.0 if it has no Mac installer (1.6.0 to 1.9.0 have none)
 mac_tag() {
   local sums="$TMP/latest-sums.txt" tag=$1
   if fetch "https://github.com/$REPO/releases/download/$tag/SHA256SUMS.txt" "$sums" 2>/dev/null && ! grep -q 'mac-arm64\.dmg' "$sums"; then tag=v1.5.0; fi
