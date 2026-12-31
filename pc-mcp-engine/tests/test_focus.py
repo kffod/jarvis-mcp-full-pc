@@ -114,6 +114,8 @@ class Kept(Case):
         seen = []
         eng = mock.MagicMock(brain="claude", turn=1, links=None)
         eng.memory.lessons_for.return_value = []
+        eng.memory.notes.context.return_value = ""
+        eng.brains["claude"].last_used = 0
         eng.brains["claude"].ask.side_effect = lambda text, turn, lessons: seen.append(" ".join(lessons)) or True
         turn = mock.MagicMock(prompt="format it", mood="", far=None, phone=False)
         for focus in (CODE, {}):

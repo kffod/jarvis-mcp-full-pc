@@ -226,6 +226,16 @@ Say or write "only focus on VS Code", or pick the app under **Work in** in Jarvi
 Once a day, when it starts, Jarvis asks whether to work in one app or help with everything. Turn that off in **Settings > Voice & phone**.
 Commands (`run_command`) and files stay available, because work in an app often needs them; there the model is told to keep to the app, but nothing blocks it.
 
+### Work notes
+
+Jarvis remembers what you worked on, without dragging whole conversations along:
+
+- When a piece of work is over (ten quiet minutes, or you say "we're done with this"), it writes a note of up to three lines: what you wanted, what was done, what is still open.
+- A new conversation gets the newest notes and those about the same thing, so "carry on with the sales report" works the next day. What isn't in a note yet stops being used after 24 hours.
+- "What do you remember?" reads the latest ones. "Forget that" drops the current conversation from them, "forget everything" all of them, after a yes. The **Learning** panel lists them under **Earlier work**, each with a **Remove** button.
+
+The notes are one small file on this computer (`notes.json`). The full history and the training data are never deleted or shortened. The model that answered writes the note, in one short extra call. A cloud model only gets notes on conversations it had itself; what a local model did stays with local models. Passwords, keys and codes are taken out, as far as they can be recognized, and requests that read your mail or calendar are left out.
+
 ### From your phone
 
 Text your PC or send it voice notes from anywhere, through your own Telegram bot:
@@ -377,6 +387,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 Everything stays on your computer, in the `data` folder next to the settings (see [How it works](#how-it-works)):
 
 - `interactions.jsonl`: every request with the brain used, tool calls, results, reply, outcome and flags.
+- `notes.json`: the [work notes](#work-notes), the newest 50 in full and 100 older ones as one line.
 - `lessons.json`: things you taught it ("remember that ...", 👎 corrections, or added in the Learning panel). The relevant ones are added to each prompt, for every brain.
 - **Export training data** (Learning panel) writes `training/`:
   - `sft.jsonl`: good answers as chat transcripts **with tool calls**, in the `messages` format used by Ollama, TRL and Unsloth.

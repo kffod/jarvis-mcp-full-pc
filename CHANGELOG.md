@@ -6,6 +6,7 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ### Added
 - **Focus on one app**: say or write "only focus on VS Code" (or pick it under **Work in** in Jarvis's window) and Jarvis works only there. It can still look up how that app works; clicks, typing, shortcuts and opening things elsewhere are refused, and it turns down requests that have nothing to do with it. "Stop focusing" ends it. Once a day, at start, Jarvis asks whether to work in one app or help with everything; turn that off in Settings > Voice & phone.
+- **Work notes**: when a piece of work is over, Jarvis writes a note of up to three lines on this computer, and a new conversation picks up from there. "We're done with this" writes it at once; "what do you remember?", "forget that" and "forget everything" do what they say, and the Learning panel lists the notes. The full history and the training data are never deleted or shortened. A cloud model only gets notes on conversations it had itself.
 
 ### Fixed
 - Programs opened by Jarvis no longer inherit two of its internal settings, which made another copy of its tools started from them wait for answers that never came.

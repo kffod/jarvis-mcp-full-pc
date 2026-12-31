@@ -170,6 +170,16 @@ function renderLearning(ev) {
     if (l.prompt) item.append(el('span', 'small dim', `From: “${l.prompt}”`));
     return item;
   }) : [el('p', 'small dim', 'Nothing yet. Say “Jarvis, remember that …”, add one above, or 👎 a reply.')]));
+  $('notes').replaceChildren(...((ev.notes || []).length ? ev.notes.map(n => {
+    const item = el('div', 'item');
+    const row = el('div', 'row');
+    const del = el('button', 'ghost small', 'Remove');
+    del.type = 'button';
+    del.onclick = () => window.jarvis.send({ cmd: 'delete_note', id: n.id });
+    row.append(el('span', null, n.text), del);
+    item.append(row);
+    return item;
+  }) : [el('p', 'small dim', 'Nothing yet. A note comes ten minutes after your last request, or when you say “we\'re done with this”.')]));
   const p = ev.profile || { heard: 0, moods: {} };
   const moods = Object.entries(p.moods).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} ${n}`).join(' · ');
   const info = el('div', 'item');
