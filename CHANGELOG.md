@@ -4,6 +4,13 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-31
+
+Jarvis makes its own servers for the apps you use.
+
+### Added
+- **Servers for one app**: "make a server for Excel that ..." has a small MCP server written and tested in the background, for any app that can be controlled from outside. It stays off until you say yes to what it can do, and every change it makes is asked first. Only models that pass an exam may write servers or use the parts that change something; the others can use the reading parts.
+
 ## [1.10.0] - 2026-12-31
 
 Jarvis keeps to one app when you ask, remembers earlier work, and hands long tasks to helpers.
@@ -309,6 +316,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.11.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.11.0
 [1.10.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.10.0
 [1.9.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.1
 [1.9.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.0

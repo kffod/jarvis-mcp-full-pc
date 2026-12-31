@@ -237,6 +237,23 @@ Commands (`run_command`) and files stay available, because work in an app often 
 
 Each helper uses the same model as Jarvis and counts towards the same plan or bill, so Jarvis starts one only when you ask for it.
 
+### Servers for one app
+
+"Make a server for Excel that reads and fills in my sheets." Jarvis then writes a small [MCP](https://modelcontextprotocol.io) server for that app, so it can work in it directly instead of clicking through its windows. "Switch on the Excel server" shows what it can do and asks for your yes; "remove the Excel server" deletes it.
+
+Not every model may do this, because a badly written server is worse than none:
+
+| | Make a server | Use reading tools | Use tools that change something |
+|---|---|---|---|
+| Model that passed the exam | ✅ (a local one also needs a context of 32K) | ✅ | ✅ after your yes, each time |
+| Model that did not pass | ❌ | ✅ | ❌ |
+
+- **The exam**: the model writes a small practice server, and a program tests it with right, wrong and damaged input. Every point has to be right. The name of the model doesn't matter, and Claude takes it too. A pass counts for 90 days; after a fail, it may try again in a week.
+- **The finished server** has to follow fixed rules, start, and pass a test call. After three failed tries nothing is installed.
+- **It stays off until you say yes**, and goes off by itself when its file is changed.
+
+These checks are for quality; they are not a sandbox. A server runs with your rights, like any program, so say yes only to what you asked for. The servers are in the data folder under `servers`, and other MCP clients can use them too.
+
 ### Work notes
 
 Jarvis remembers what you worked on, without dragging whole conversations along:
