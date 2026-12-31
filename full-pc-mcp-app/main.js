@@ -36,7 +36,7 @@ const AUTOSTART = path.join(os.homedir(), '.config', 'autostart', 'jarvis.deskto
 const MENU_ENTRY = path.join(os.homedir(), '.local', 'share', 'applications', 'jarvis.desktop'); // Linux
 
 let win = null, overlay = null, labels = null, tray = null, engine = null, engineReady = false, quitting = false, recovered = false;
-let lastReady = null, lastStatus = { state: 'loading', text: 'Starting...' }, brain = null, muted = false;
+let lastFocus = null, lastReady = null, lastStatus = { state: 'loading', text: 'Starting...' }, brain = null, muted = false;
 
 const STANDBY_ONLY = process.argv.includes('--standby'); // at login: start only the phone helper, then end
 const SECOND = !STANDBY_ONLY && !app.requestSingleInstanceLock(); // Jarvis is already open
@@ -189,10 +189,11 @@ function startEngine() {
   const keys = Object.fromEntries([['JARVIS_TELEGRAM_KEY', 'telegram'], ['PC_CALENDAR_URL', 'calendar'], ['PC_MAIL_PASSWORD', 'mail']]
     .map(([env, name]) => [env, secret(name)]).filter(([, value]) => value));
   engineReady = false;
-  const child = runPython([], ev => {
+  const child = runPython(process.argv.includes('--from-phone') ? ['--from-phone'] : [], ev => {
     if (ev.type === 'ready') { lastReady = ev; brain = ev.brain; engineReady = true; }
     if (ev.type === 'brain') brain = ev.brain;
     if (ev.type === 'muted') muted = ev.value;
+    if (ev.type === 'focus') lastFocus = ev;
     if (ev.type === 'status') lastStatus = ev;
     if (ev.type !== 'level' && ev.type !== 'panels') updateTray();
     if (ev.type === 'leave') return leave(ev.restart);
@@ -675,7 +676,7 @@ ipcMain.on('cmd', (_, c) => {
   if (c && c.cmd === 'restart') return startEngine();
   send(c);
 });
-ipcMain.handle('state', () => ({ update: newVersion, ready: lastReady, status: lastStatus, brain, muted }));
+ipcMain.handle('state', () => ({ update: newVersion, ready: lastReady, status: lastStatus, focus: lastFocus, brain, muted }));
 ipcMain.handle('detect', () => detect());
 // Claude Code records the signed-in account in ~/.claude.json (the token itself is in the keychain or ~/.claude)
 const claudeSignedIn = () => !!(readJSON(path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'), null) || {}).oauthAccount;

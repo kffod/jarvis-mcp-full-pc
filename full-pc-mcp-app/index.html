@@ -26,6 +26,10 @@
     </button>
   </div>
 
+  <label class="focus" id="focusRow" hidden>Work in
+    <select id="focusSel" aria-label="The app Jarvis works in"></select>
+  </label>
+
   <section class="stage" id="stage" data-state="loading">
     <div class="orb-wrap" id="orbWrap" role="button" tabindex="0" title="Click (or Ctrl+Alt+V) to talk or interrupt" aria-label="Talk or interrupt">
       <canvas class="orb-net" id="orb" aria-hidden="true"></canvas>
@@ -57,6 +61,11 @@
         <form class="inline" id="lessonForm"><input id="lessonInput" placeholder="e.g. My projects are in D:\Work"><button type="submit">Add</button></form>
       </section>
       <section><h3>Lessons in use</h3><div class="list" id="lessons"></div></section>
+      <section>
+        <h3>Earlier work</h3>
+        <p class="small muted" style="margin:0 0 8px">Short notes Jarvis writes when a piece of work is over, so it can pick up where you left off. Removing one here doesn't touch the history.</p>
+        <div class="list" id="notes"></div>
+      </section>
       <section>
         <h3>How you sound</h3>
         <p class="small muted" style="margin:0 0 8px">Jarvis learns your normal voice and fits its replies to the moment: calmer when you sound tense, shorter when you're in a hurry. It stays on this computer; brains only get the reply style.</p>

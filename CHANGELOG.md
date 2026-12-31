@@ -4,6 +4,19 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-31
+
+Jarvis keeps to one app when you ask, remembers earlier work, and hands long tasks to helpers.
+
+### Added
+- **Focus on one app**: say or write "only focus on VS Code" (or pick it under **Work in** in Jarvis's window) and Jarvis works only there. It can still look up how that app works; clicks, typing, shortcuts and opening things elsewhere are refused, and it turns down requests that have nothing to do with it. "Stop focusing" ends it. Once a day, at start, Jarvis asks whether to work in one app or help with everything; turn that off in Settings > Voice & phone.
+- **Helpers in the background**: "use a helper to ..." starts a second assistant (a subagent) for one long task while you go on; up to three at once, with every model. They have no access to the screen, mouse or keyboard, and what needs your yes is refused to them. "Stop the helpers" ends them.
+- **Work notes**: when a piece of work is over, Jarvis writes a note of up to three lines on this computer, and a new conversation picks up from there. "We're done with this" writes it at once; "what do you remember?", "forget that" and "forget everything" do what they say, and the Learning panel lists the notes. The full history and the training data are never deleted or shortened. A cloud model only gets notes on conversations it had itself.
+
+### Fixed
+- Programs opened by Jarvis (VS Code, a browser, anything) no longer close by themselves when it starts a fresh conversation after ten quiet minutes, or when you interrupt it.
+- Programs opened by Jarvis no longer inherit two of its internal settings, which made another copy of its tools started from them wait for answers that never came.
+
 ## [1.9.1] - 2026-12-31
 
 Mac is back: fixes for macOS. Windows and Linux work as in 1.9.0.
@@ -296,6 +309,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.10.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.10.0
 [1.9.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.1
 [1.9.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.0
 [1.8.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.8.0

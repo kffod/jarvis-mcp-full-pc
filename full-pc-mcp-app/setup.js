@@ -432,6 +432,8 @@ const pages = [
         <p class="small muted" style="margin:-6px 0 0">Say “listen longer” to get a full minute, until it goes quiet again.</p>
         <label class="radio${cfg.read_mood !== false ? ' on' : ''}"><input type="checkbox" id="readMood"${cfg.read_mood !== false ? ' checked' : ''}>
           <span><b>Fit replies to how I sound</b><small>Jarvis learns your normal voice and notices when you sound rushed, tense or worried, then answers to suit. It stays on this computer; brains only get the reply style, never how you sound.</small></span></label>
+        <label class="radio${cfg.ask_focus !== false ? ' on' : ''}"><input type="checkbox" id="askFocus"${cfg.ask_focus !== false ? ' checked' : ''}>
+          <span><b>Ask where to work when Jarvis starts</b><small>One app or everything, once a day. You can always say “only focus on VS Code” and “stop focusing”, or pick the app in Jarvis's window.</small></span></label>
       </div>
       <div class="card"><b>Phone (Telegram)</b> <span class="small muted">optional</span>
         <p class="small muted" style="margin:4px 0 10px">Text or send voice notes to Jarvis from anywhere. In Telegram, message @BotFather, send /newbot, and put the key it gives you here. Jarvis then shows a code; send it to your new bot. Only your account is obeyed. Messages and screenshots pass through Telegram's servers.</p>
@@ -589,6 +591,7 @@ const binders = [
     $('addressAs').onchange = e => { cfg.address_as = e.target.value.trim(); };
     $('followUp').oninput = e => { cfg.follow_up_seconds = Number(e.target.value); $('fuVal').textContent = `${e.target.value} s`; };
     $('standby').onchange = e => { cfg.standby = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.standby); };
+    $('askFocus').onchange = e => { cfg.ask_focus = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.ask_focus); };
     $('readMood').onchange = e => { cfg.read_mood = e.target.checked; e.target.closest('label').classList.toggle('on', cfg.read_mood); };
   },
   () => {

@@ -215,6 +215,38 @@ npm start
 | Type in the window | Same as speaking |
 | Tray / menu bar icon | Switch brain, mute the mic, open settings, restart, quit |
 
+### Focus on one app
+
+Say or write "only focus on VS Code", or pick the app under **Work in** in Jarvis's window. Until you say "stop focusing", Jarvis works only there:
+
+- Requests that don't say where mean that app, and it can look up on the web how the app works.
+- Clicks, typing, shortcuts and opening other apps are refused by the tools themselves, whatever the model tries. "Focus on this app" takes the one in front.
+- It turns down requests that have nothing to do with the app. Only you can end the focus; the model can't.
+
+Once a day, when it starts, Jarvis asks whether to work in one app or help with everything. Turn that off in **Settings > Voice & phone**.
+Commands (`run_command`) and files stay available, because work in an app often needs them; there the model is told to keep to the app, but nothing blocks it.
+
+### Helpers in the background
+
+"Use a helper to compare these three reports, and meanwhile open my mail." A helper (subagent) is a second assistant with one task. You go on talking to Jarvis; when it is done, Jarvis says so, and its report is in the window and on your phone.
+
+- Up to three at once, each for at most half an hour. A model on this computer does them one after the other.
+- They read and write files, run commands, look things up and make documents. They can't touch your screen, mouse, keyboard, sound, mail or calendar.
+- Nobody could answer their questions, so whatever needs your yes (deleting, for one) is refused to them and ends up in the report.
+- "How are the helpers doing?" lists them, "stop the helpers" ends them. Closing Jarvis ends them too.
+
+Each helper uses the same model as Jarvis and counts towards the same plan or bill, so Jarvis starts one only when you ask for it.
+
+### Work notes
+
+Jarvis remembers what you worked on, without dragging whole conversations along:
+
+- When a piece of work is over (ten quiet minutes, or you say "we're done with this"), it writes a note of up to three lines: what you wanted, what was done, what is still open.
+- A new conversation gets the newest notes and those about the same thing, so "carry on with the sales report" works the next day. What isn't in a note yet stops being used after 24 hours.
+- "What do you remember?" reads the latest ones. "Forget that" drops the current conversation from them, "forget everything" all of them, after a yes. The **Learning** panel lists them under **Earlier work**, each with a **Remove** button.
+
+The notes are one small file on this computer (`notes.json`). The full history and the training data are never deleted or shortened. The model that answered writes the note, in one short extra call. A cloud model only gets notes on conversations it had itself; what a local model did stays with local models. Passwords, keys and codes are taken out, as far as they can be recognized, and requests that read your mail or calendar are left out.
+
 ### From your phone
 
 Text your PC or send it voice notes from anywhere, through your own Telegram bot:
@@ -366,6 +398,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 Everything stays on your computer, in the `data` folder next to the settings (see [How it works](#how-it-works)):
 
 - `interactions.jsonl`: every request with the brain used, tool calls, results, reply, outcome and flags.
+- `notes.json`: the [work notes](#work-notes), the newest 50 in full and 100 older ones as one line.
 - `lessons.json`: things you taught it ("remember that ...", 👎 corrections, or added in the Learning panel). The relevant ones are added to each prompt, for every brain.
 - **Export training data** (Learning panel) writes `training/`:
   - `sft.jsonl`: good answers as chat transcripts **with tool calls**, in the `messages` format used by Ollama, TRL and Unsloth.
