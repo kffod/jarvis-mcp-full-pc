@@ -71,6 +71,7 @@ DEFAULTS = {
     "voice": "Damien Black", "mic": "", "follow_up_seconds": 18,  # "listen longer" makes it a minute, until it goes quiet
     "name": "Jarvis",  # the assistant's name: its wake word, and what it calls itself
     "address_as": "sir",  # Full PC MCP ends its replies with this ("Done, sir."); "" for nothing  # mic "": first microphone found
+    "ask_focus": True,  # at start: ask whether to work in one app or everywhere (Engine.ask_focus)
     "read_mood": True,  # learn how the user normally sounds and fit the reply style to the moment (profile.json)
     "screen_context_cloud": False,  # tell Claude and cloud models the active window, selected text and open windows too
     "natural_talk": True,  # wait while the user is mid-sentence, and let them talk over a reply; false: 0.8 s pause, "stop" only
@@ -925,6 +926,20 @@ def volume_command(text: str):
     return "media", {"action": "volume", "level": n}
 
 
+# "Only focus on VS Code", "work only in this window": from then on nothing outside it is used (server.focus_now)
+_LEAD = rf"^\W*(?:(?:hey|okay|ok|please|now|just|so|and|can you|could you|i want you to|i need you to|you should|let's|from now on|always|{re.escape(NAME)})\W+)*"
+FOCUS_ON = re.compile(_LEAD + r"(?:only\W+)?(?P<verb>focus|concentrate|stick|stay|work|operate)\W+(?:(?:only|just)\W+)?(?:on|in|with|to|inside|within)\W+"
+                      r"(?P<what>.{1,60}?)(?:\W+only)?(?:\W+(?:please|now|for now|from now on|today))*\W*$", re.I)
+_ALL = r"(?:everything|anything|general(?:ly)?|all(?: (?:of it|apps|windows|my apps))?|the whole (?:pc|computer|mac)|every app)"
+FOCUS_OFF = re.compile(_LEAD + rf"(?:unfocus|focus off|(?:stop|end|leave|exit|cancel|clear|remove|quit|turn off|switch off)\W+(?:the\W+|your\W+)?focus(?:ing|sing|ed)?(?:\W+mode|\W+(?:on|in)\W+.{{1,60}})?|"
+                       rf"(?:(?:go|switch|change|back)\W+)*(?:back\W+)?(?:to\W+)?(?:general|normal)\W+mode|(?:focus|work|help)\W+(?:me\W+)?(?:on|in|with)\W+{_ALL})(?:\W+(?:please|now|again))*\W*$", re.I)
+FOCUS_WHAT = re.compile(_LEAD + r"(?:what|which app|which window|where)\W+are you\W+(?:(?:focus(?:ed|ing|sed|sing)|working|only)\W*)+(?:on|in)?\W*$|^\W*are you focus(?:ed|sed|ing|sing)\W*$", re.I)
+FOCUS_ALL = re.compile(rf"^\W*(?:(?:just|help with|with|in|on|no|nah)\W+)*(?:{_ALL}|no|none|nothing(?: special)?)(?:\W+(?:please|is fine|mode))*\W*$", re.I)  # the answer at start
+FOCUS_HINT = ("The user wants you to work only in {0} until they say otherwise. A request that doesn't say where means {0}. You may look up on the web how {0} works, its "
+              "features, settings, shortcuts and errors, and read or change the files and run the commands that the work open in it needs. Don't open, switch to or use any "
+              "other app, and don't answer or do anything that has nothing to do with {0} or the work in it: say in one short sentence that you're focused on {0} and that they "
+              "can say 'stop focusing' for everything else. You can't change this yourself.")
+
 CLICK_NUMBER = re.compile(rf"^\W*(?:(?:click|press|tap|select|open|choose)\W+)?(?:on\W+)?(?:number\W+)?(\d{{1,3}}|{'|'.join(_NUMBERS)})\W*$", re.I)
 _MYSELF = rf"(yourself|the assistant|{re.escape(NAME)})"
 LEAVE = re.compile(rf"^\W*(?:(?:please|can you|could you|now|okay|and|just)\W+)*(?:(?P<again>restart|reboot|relaunch)(?:\W+{_MYSELF})?|"
@@ -991,6 +1006,7 @@ def prompts(system: str = sys.platform) -> tuple:
         "asks to see them, one call per panel (change_panel moves, resizes or switches one, only when the user asks). make_office makes Word, Excel and PowerPoint files; read_file also reads "
         "PDFs and Office files (with find for a question about a long one); look_at looks at a picture file. weather, agenda (their calendar), mail and daily_summary tell them about their day; routine saves "
         "their own commands and requests to do at a set time; other_pc uses their other linked computers. If a request is unclear, ask one short question. "
+        "You can't limit yourself to one app: for that the user says 'focus on' and its name. "
         f"{TOOLS_CHECK}Follow any notes the user taught you earlier.")
     local = (
         f"You are {NAME}, a helpful voice assistant on the user's {pc}. You can control the {it} with the tools. "
@@ -2376,6 +2392,8 @@ class ToolLoopBrain:
         """The tool's text, or the picture it took (server.Image)."""
         if name not in _TOOLS or (name in EYES and not self.sees):
             return f"Unknown tool: {name}"
+        if refused := server.outside_focus(name):
+            return refused
         try:
             fn = getattr(server, name)
             # the model's arguments as the types the tool declares, as MCP does for Claude: some tools put
@@ -2788,6 +2806,7 @@ class Engine:
         self.worker = None
         self.current = None  # the latest Turn, for the panel's "Jarvis is working on"
         self.last_turn_id = None
+        self.focus_asked = False  # just asked where to work: the next words may be only an app's name
         self.correction_for = None  # after "that's wrong", the next sentence is taken as the correction
         self.available = {}
         self.pending = None  # the yes/no question a risky tool is waiting on: {id, asked_at, answer, event}
@@ -2859,6 +2878,7 @@ class Engine:
             if not self.available[self.brain] and any(self.available.values()):
                 self.brain = next(n for n, ok in self.available.items() if ok)
             emit("ready", brain=self.brain, available=self.available, name=NAME)
+            self.show_focus()
             if brain_allowed(self.brain):
                 threading.Thread(target=self.brains[self.brain].warm, daemon=True).start()
             threading.Thread(target=self._watch, daemon=True).start()
@@ -2866,11 +2886,53 @@ class Engine:
             self._start_phone()
             self._start_links()
             self.speaker.say(with_address(GREETING))
-            self.go_idle()
+            self.ask_focus()
             self._hear_loop()
         except Exception as e:
             log.exception("boot failed")
             self.status("error", f"Jarvis failed to start: {e}")
+
+    # -- focus: one app to work in --
+    def show_focus(self):
+        emit("focus", name=server.focus_now().get("name", ""), apps=[a["name"] for a in server.open_apps()][:20])
+
+    def ask_focus(self):
+        """At start: one app, or everything? Not again on the same day, nor when it was started from the phone or the mic is off."""
+        if focus := server.focus_now():
+            self.speaker.say(f"I'm still focused on {focus['name']}.")
+        elif CFG["ask_focus"] and not self.muted and server.focus_age() > 12 * 3600 and "--from-phone" not in sys.argv:
+            self.speaker.say("Should I work in one app, or help with everything?")
+            self.speaker.wait_idle()
+            self.focus_asked = True
+            return self.wake('Say an app\'s name, or "everything"')
+        self.go_idle()
+
+    def set_focus(self, focus: dict) -> str:
+        """Work only in this app ({} = everywhere); what to say about it."""
+        was = server.focus_now()
+        server.set_focus(focus)
+        server.hide_labels()  # they may be on another app
+        self.show_focus()
+        if focus:
+            return f"Okay, I'll work only in {focus['name']}. Say stop focusing when you want everything again"
+        return f"Okay, I'm no longer focused on {was['name']}" if was else "Okay, I'll help with everything"
+
+    def focus_command(self, text: str) -> str:
+        """What to answer to "only focus on VS Code", "stop focusing", "what are you focused on?" and the question at start; "" when the text is something else."""
+        asked, self.focus_asked = self.focus_asked, False
+        if FOCUS_OFF.match(text) or (asked and FOCUS_ALL.match(text)):
+            return self.set_focus({})
+        if FOCUS_WHAT.match(text):
+            focus = server.focus_now()
+            return f"I'm focused on {focus['name']}" if focus else "I'm not focused on one app. I can use everything"
+        m = FOCUS_ON.match(text)
+        said = m["what"] if m else text if asked and len(text.split()) <= 5 else ""
+        only = m and re.search(r"\b(?:only|just)\b", text, re.I)
+        if not said or (m and m["verb"].lower() in ("work", "operate", "stay") and not only):  # "work on my report" is a request
+            return ""
+        if focus := server.find_app(re.sub(r"^\W*(?:only|just|in|on|with)\W+", "", said, flags=re.I)):
+            return self.set_focus(focus)
+        return f"I don't see {said} open. Open it, then tell me again" if only else ""  # "focus on the second paragraph": a brain's
 
     def _neural_voice(self, on_play):
         """Load the neural voice while the system voice already answers, then switch between two replies."""
@@ -3615,6 +3677,10 @@ class Engine:
             self.speak(with_address("Got it, I'll remember that."))
             emit("learning", **self.memory.summary())
             return self.wake("Anything else?")
+        if answer := self.focus_command(text):
+            emit("transcript", id=uuid.uuid4().hex[:12], text=text)
+            self.speak(with_address(f"{answer}."))
+            return self.wake("Anything else?")
         if r := server.spoken_routine(text):
             text = server.routine_request(r)
         leave = self.leave_command(text)
@@ -3746,6 +3812,8 @@ class Engine:
         lessons = self.memory.lessons_for(turn.prompt)
         if turn.mood in STYLE_HINTS:
             lessons = [*lessons, STYLE_HINTS[turn.mood]]
+        if focus := server.focus_now():
+            lessons = [*lessons, FOCUS_HINT.format(focus["name"])]
         if turn.far:
             lessons = [*lessons, LINK_HINT.format(turn.far.name)]
         elif (links := getattr(self, "links", None)) and links.partners:
@@ -3857,6 +3925,14 @@ def read_commands(engine: Engine):
                 engine.answer_confirm("all" if c.get("value") == "all" else bool(c.get("value")), c.get("id"))
             elif cmd == "brain":
                 engine.set_brain(c.get("value"))
+            elif cmd == "focus":  # the menu in the app: a name, "" for everything, nothing to only see what is open
+                if c.get("value") is None:
+                    engine.show_focus()
+                elif not c["value"] or (found := server.find_app(str(c["value"]))):
+                    emit("note", text=f"{engine.set_focus(found if c['value'] else {})}.")
+                else:
+                    engine.show_focus()
+                    emit("note", text=f"{c['value']} isn't open any more.")
             elif cmd == "mute":
                 engine.set_mute(bool(c.get("value")))
             elif cmd == "feedback":

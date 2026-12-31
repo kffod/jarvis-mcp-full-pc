@@ -215,6 +215,17 @@ npm start
 | Type in the window | Same as speaking |
 | Tray / menu bar icon | Switch brain, mute the mic, open settings, restart, quit |
 
+### Focus on one app
+
+Say or write "only focus on VS Code", or pick the app under **Work in** in Jarvis's window. Until you say "stop focusing", Jarvis works only there:
+
+- Requests that don't say where mean that app, and it can look up on the web how the app works.
+- Clicks, typing, shortcuts and opening other apps are refused by the tools themselves, whatever the model tries. "Focus on this app" takes the one in front.
+- It turns down requests that have nothing to do with the app. Only you can end the focus; the model can't.
+
+Once a day, when it starts, Jarvis asks whether to work in one app or help with everything. Turn that off in **Settings > Voice & phone**.
+Commands (`run_command`) and files stay available, because work in an app often needs them; there the model is told to keep to the app, but nothing blocks it.
+
 ### From your phone
 
 Text your PC or send it voice notes from anywhere, through your own Telegram bot:

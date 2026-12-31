@@ -244,6 +244,7 @@ window.jarvis.on(ev => {
     case 'ready': setBrain(ev.brain, ev.available); banner(''); showName(ev.name); break;
     case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
     case 'muted': setMuted(ev.value); break;
+    case 'focus': showFocus(ev); break;
     case 'update': showUpdate(ev.version, true); break;
     case 'updating': if (ev.error || ev.percent === 100) add(el('div', 'msg note', ev.error ? `Not updated: ${ev.error}` : 'Installing the update. Jarvis closes and opens again by itself.')); break;
     case 'note': add(el('div', 'msg note', ev.text)); break;
@@ -272,6 +273,16 @@ function showName(name) {
   document.getElementById('wakeName').textContent = name;
   document.getElementById('brandName').textContent = name.toUpperCase();
 }
+// the one app Jarvis works in, or everything
+function showFocus({ name, apps }) {
+  const option = (value, text) => Object.assign(el('option', null, text), { value });
+  $('focusSel').replaceChildren(option('', 'Everything'), ...[...new Set([...(name ? [name] : []), ...apps])].map(a => option(a, `Only ${a}`)));
+  $('focusSel').value = name;
+  $('focusRow').classList.toggle('on', !!name);
+  $('focusRow').hidden = false;
+}
+$('focusSel').onchange = e => window.jarvis.send({ cmd: 'focus', value: e.target.value });
+$('focusSel').onpointerenter = () => { if (document.activeElement !== $('focusSel')) window.jarvis.send({ cmd: 'focus' }); }; // what is open now, before it is clicked
 function showUpdate(version, tell) {
   $('setupBtn').classList.add('has-update');
   $('setupBtn').title = `Settings: version ${version} is out`;
@@ -281,6 +292,7 @@ function showUpdate(version, tell) {
 window.jarvis.invoke('state').then(s => {
   if (s.update) showUpdate(s.update);
   if (s.ready) { setBrain(s.brain, s.ready.available); showName(s.ready.name); }
+  if (s.focus) showFocus(s.focus);
   if (s.status) setStatus(s.status.state, s.status.text);
   setMuted(!!s.muted);
 });

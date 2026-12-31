@@ -89,7 +89,7 @@ def tool(fn):
     def run(*args, **kwargs):
         with _one_tool_at_a_time:
             try:
-                return safe(*args, **kwargs)
+                return outside_focus(fn.__name__) or safe(*args, **kwargs)
             except ToolError:
                 raise
             except Exception as e:
@@ -141,7 +141,7 @@ _RISKY = _RISKY_WIN if IS_WIN else _RISKY_UNIX
 # Who asks "Should I ...?": when the Full PC MCP engine runs these tools it asks itself, with its own voice and always-on
 # ears plus Yes/No buttons in the app (one microphone, no second speech model to load). Otherwise this process asks.
 confirm_hook = None  # set by the engine for tools it runs in-process (local and API brains): callable(action) -> bool
-CONFIRM_DIR = os.environ.get("JARVIS_CONFIRM_DIR")  # set by the engine when Claude runs this server as its own process
+CONFIRM_DIR = os.environ.pop("JARVIS_CONFIRM_DIR", None)  # set by the engine when Claude runs this server as its own process; taken out, so an app opened from here doesn't get it
 
 
 def parse_yes_no(text: str):
@@ -587,6 +587,8 @@ def _open_unix(target: str) -> str:
     mac="Open a file, folder, URL or app (e.g. 'Safari', '~/Documents/x.pdf', 'https://...') with its default handler.",
     linux="Open a file, folder, URL or app (e.g. 'firefox', '~/x.pdf', 'https://...') with its default handler."))
 def open_item(target: str) -> str:
+    if err := _outside_open(target):
+        return err
     if not IS_WIN:
         return _open_unix(target)
     if re.match(r"~(?:[\\/]|$)", target.strip()):  # Windows doesn't know ~ as the home folder: "~/Downloads" was an error
@@ -1033,15 +1035,157 @@ def _is_jarvis(h) -> bool:
     return win32gui.GetWindowText(h).strip().lower() in _JARVIS_TITLES and _proc_name(h).lower() in ("electron.exe", "jarvis.exe")
 
 
+# ---------------- focus: the one app or window to work in ----------------
+# Only the user sets or ends it (the engine's focus_command and the app's menu); no tool can. It is a file because Claude's tools run in
+# another process than the engine.
+_APP_NAMES = {"code": "VS Code", "visual studio code": "VS Code", "msedge": "Microsoft Edge", "chrome": "Google Chrome"}
+_BROWSER = r"chrom|edge|firefox|brave|safari|opera|vivaldi"
+# Tools that have nothing to do with an app's window, unless the app is about just that
+_OUTSIDE = {"media": rf"spotify|music|vlc|player|video|{_BROWSER}", "mail": r"outlook|thunderbird|mail", "agenda": r"outlook|calendar|thunderbird",
+            **dict.fromkeys(("weather", "daily_summary", "camera", "lan_scan", "disk_hogs", "startup_apps", "apps_update", "other_pc"), "")}
+
+
+def focus_now() -> dict:
+    """{app, name, id} while there is a focus (id: only that window, on Windows), else {}."""
+    try:
+        focus = json.loads(_shared("focus.json").read_text(encoding="utf-8"))
+        return focus if isinstance(focus, dict) and focus.get("app") and focus.get("name") else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _refused(focus: dict, what: str) -> str:
+    return (f"Error: {what} is outside {focus['name']}, the only app to work in now. Nothing was done. Tell the user; they can say "
+            "'stop focusing' to use everything again.")
+
+
+def outside_focus(tool_name: str) -> str:
+    """Why a model can't use this tool now, or ""."""
+    if tool_name not in _OUTSIDE or not (focus := focus_now()):
+        return ""
+    about = _OUTSIDE[tool_name]
+    return "" if about and re.search(about, f"{focus['app']} {focus['name']}", re.I) else _refused(focus, tool_name.replace("_", " "))
+
+
+def _inside(focus: dict, h) -> bool:
+    """Windows: h belongs to the focus. A dialog or menu belongs to the window that opened it."""
+    import win32gui
+    if focus.get("id"):
+        return focus["id"] in (h, win32gui.GetAncestor(h, 3))  # 3 = GA_ROOTOWNER
+    return _proc_name(h).lower() == focus["app"].lower()
+
+
+def _app_label(h) -> str:
+    """Windows: an app's name as people say it, from its .exe ("Google Chrome", not chrome.exe)."""
+    import win32api
+    import win32process
+    stem = _proc_name(h).rsplit(".", 1)[0]
+    try:
+        exe = psutil.Process(win32process.GetWindowThreadProcessId(h)[1]).exe()
+        lang, page = win32api.GetFileVersionInfo(exe, r"\VarFileInfo\Translation")[0]
+        name = str(win32api.GetFileVersionInfo(exe, rf"\StringFileInfo\{lang:04x}{page:04x}\FileDescription") or "").strip()
+    except Exception:  # no such details in the file, or an app of the administrator
+        name = ""
+    return _APP_NAMES.get(name.lower()) or _APP_NAMES.get(stem.lower()) or name[:60] or stem
+
+
+def open_apps() -> list:
+    """The apps with an open window, front to back, each once, as a focus: {app, name, id}. Never Jarvis itself."""
+    found = {}
+    if IS_WIN:
+        import win32gui
+        for h in _windows():
+            if _is_jarvis(h):
+                continue
+            app = _proc_name(h)
+            if app.lower() == "applicationframehost.exe":  # every Store app is this one program: the window says which
+                title = win32gui.GetWindowText(h).strip()[:60]
+                found.setdefault(title.lower(), {"app": app, "name": title, "id": h})
+            elif app != "?" and app.lower() not in found:
+                found[app.lower()] = {"app": app, "name": _app_label(h), "id": 0}
+    else:
+        try:
+            rows = _unix_windows()
+        except _Unavailable:
+            return []
+        for r in rows:
+            if r["app"] != "?" and not _row_is_jarvis(r):
+                found.setdefault(r["app"].lower(), {"app": r["app"], "name": _APP_NAMES.get(r["app"].lower(), r["app"]), "id": 0})
+    return list(found.values())
+
+
+def find_app(said: str) -> dict:
+    """The open app the user named ("vs code", "Chrome", "this window"), as a focus, else {}."""
+    said = re.sub(r"^(?:the|my)\s+|\s+(?:app|application|software|program|window|browser|editor)$", "", " ".join(said.lower().split()).strip(" .,!?'\""))
+    apps = open_apps()
+    if said in ("this", "it", "that", "current", "this one", "the current", "active", "this app", "this window"):
+        return apps[0] if apps else {}
+    words = lambda s: re.findall(r"\w+", s.lower())
+    said = {"vscode": "vs code", "visual studio code": "vs code", "edge": "microsoft edge", "file explorer": "windows explorer"}.get(said, said)
+    want = set(words(said))
+    named = lambda a: set(words(a["name"])) | set(words(re.sub(r"\.(?:exe|bin)$", "", a["app"], flags=re.I)))
+    fits = [a for a in apps if want and want <= named(a)]
+    return next((a for a in fits if words(a["name"]) == words(said)), fits[0] if fits else {})
+
+
+def focus_age() -> float:
+    """Seconds since the user last chose where to work."""
+    try:
+        return time.time() - float(json.loads(_shared("focus.json").read_text(encoding="utf-8"))["since"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return float("inf")
+
+
+def set_focus(focus: dict):
+    """{} = work everywhere; kept too, so that the user isn't asked again on the same day."""
+    _write_json(_shared("focus.json"), {**focus, "since": time.time()})
+
+
+def _outside_point(x: int, y: int) -> str:
+    """Why the mouse can't be used at this place on the screen now, or ""."""
+    if not (focus := focus_now()):
+        return ""
+    if IS_WIN:
+        import win32gui
+        h = win32gui.WindowFromPoint((x, y))
+        return "" if h and _inside(focus, win32gui.GetAncestor(h, 2)) else _refused(focus, "that place on the screen")  # 2 = GA_ROOT
+    # shortcut: only the window in front is checked, not what lies under the pointer; compare window positions if a click ever lands beside it
+    front = next((r for r in _unix_windows() if r["front"]), None)
+    return "" if front and front["app"].lower() == focus["app"].lower() else _refused(focus, "the window in front")
+
+
+def _outside_open(target: str) -> str:
+    """Why this can't be opened now, or "": only the app itself, a web page in a browser and a folder in the file manager."""
+    if not (focus := focus_now()):
+        return ""
+    who, said = f"{focus['app']} {focus['name']}".lower(), target.strip().strip('"')
+    if re.match(r"https?://", said, re.I):
+        fits = re.search(_BROWSER, who)
+    elif Path(os.path.expanduser(said)).is_dir() and not said.lower().endswith(".app"):
+        fits = re.search(r"explorer|finder|nautilus|dolphin|nemo|thunar|files", who)
+    else:
+        words = lambda s: set(re.findall(r"\w+", re.sub(r"\.(?:exe|app|lnk)$", "", re.split(r"[\\/]", s)[-1].lower())))
+        fits = words(said) and words(said) <= words(focus["app"]) | words(focus["name"]) | ({"visual", "studio"} if "vs code" in who else set())
+    return "" if fits else _refused(focus, f"'{target[:80]}'")
+
+
 def _find_window(title: str):
     """Window whose title or app name contains `title`. Empty: the window the user is working in, skipping Jarvis's own
-    window (people often type to Jarvis and then mean the app behind it)."""
+    window (people often type to Jarvis and then mean the app behind it). With a focus only its windows (and Jarvis's) are found."""
     import win32gui
-    wins = _windows()
-    if title.strip():
-        t = title.strip().lower()
-        return next((h for h in wins if t in win32gui.GetWindowText(h).lower()), None) or \
-            next((h for h in wins if t in _proc_name(h).lower()), None)
+    wins, focus, t = _windows(), focus_now(), title.strip().lower()
+    named = lambda some: next((h for h in some if t in win32gui.GetWindowText(h).lower()), None) or \
+        next((h for h in some if t in _proc_name(h).lower()), None)
+    if focus:
+        inside = [h for h in wins if _inside(focus, h)]
+        if not t or t == focus["name"].lower():
+            fg = win32gui.GetForegroundWindow()
+            return fg if fg in inside else next(iter(inside), None)
+        if (h := named(inside) or named(wins)) and h not in inside and not _is_jarvis(h):
+            raise _Unavailable(_refused(focus, f"'{title}'"))
+        return h
+    if t:
+        return named(wins)
     fg = win32gui.GetForegroundWindow()
     if fg and fg in wins and not _is_jarvis(fg):
         return fg
@@ -1084,7 +1228,7 @@ def _target(window_title: str):
     import win32gui
     h = _find_window(window_title)
     if not h:
-        return None, f"Not found: no open window matches '{window_title}'. Use window('list') to see them."
+        return None, _not_found(window_title)
     name = win32gui.GetWindowText(h) or _proc_name(h)
     _focus(h)
     if not _in_front(h):
@@ -1307,10 +1451,17 @@ def _row_is_jarvis(row: dict) -> bool:
 def _pick_window(rows: list, title: str, wayland: bool = False):
     """Same rule as _find_window on Windows: title or app name contains `title`; empty = the active window, skipping
     Jarvis's own. On Wayland an empty title needs an active Xwayland window: the next one may not be what the user sees."""
-    t = title.strip().lower()
+    t, focus = title.strip().lower(), focus_now()
+    named = lambda some: next((r for r in some if t in r["title"].lower()), None) or next((r for r in some if t in r["app"].lower()), None)
+    if focus:
+        inside = [r for r in rows if r["app"].lower() == focus["app"].lower()]
+        if not t or t == focus["name"].lower():
+            return next((r for r in inside if r["front"]), None) or next(iter(inside), None)
+        if (row := named(inside) or named(rows)) and row not in inside and not _row_is_jarvis(row):
+            raise _Unavailable(_refused(focus, f"'{title}'"))
+        return row
     if t:
-        return next((r for r in rows if t in r["title"].lower()), None) or \
-            next((r for r in rows if t in r["app"].lower()), None)
+        return named(rows)
     active = next((r for r in rows if r["front"] and not _row_is_jarvis(r)), None)
     return active or (None if wayland else next((r for r in rows if not _row_is_jarvis(r)), None))
 
@@ -1332,6 +1483,8 @@ def window_named(name: str) -> bool:
 
 
 def _not_found(title: str) -> str:
+    if (focus := focus_now()) and not title.strip():
+        return f"Not found: {focus['name']}, the only app to work in now, has no open window."
     if WAYLAND:
         return (f"Not found: no X11 (Xwayland) window matches '{title}'. On Wayland only X11 apps can be controlled; "
                 "native Wayland windows (most GNOME apps) cannot. Use window('list') to see the X11 ones.")
@@ -1393,7 +1546,7 @@ def window(action: str = "list", title: str = "") -> str:
         return f"Unknown action '{action}'. Use list, focus, minimize, maximize, restore or close."
     h = _find_window(title)
     if not h:
-        return f"Not found: no open window matches '{title}'. Use window('list') to see them."
+        return _not_found(title)
     name = win32gui.GetWindowText(h) or _proc_name(h)
     if action == "close":
         win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
@@ -1631,7 +1784,7 @@ def _mac_screen_context() -> str:
         if row["app"] not in _NO_TITLES and (picked := short(mac_ax.selected_text(row["pid"]), 500)):
             lines.append(f"Selected text: {picked}")
     others = list(dict.fromkeys(short(title(r), 60) for r in rows if r is not row and not r["small"] and not private(r) and not _row_is_jarvis(r)))[:6]
-    if others:
+    if others and not focus_now():
         lines.append("Also open: " + "; ".join(others))
     return "\n".join(lines)
 
@@ -1705,7 +1858,7 @@ def screen_context() -> str:
     short = lambda s, n=100: " ".join(s.split())[:n]
     h = _find_window("")
     others = [short(win32gui.GetWindowText(w), 60) for w in _windows() if w != h and not _is_jarvis(w)]
-    others = [t for t in others if not _PRIVATE.search(t)][:6]
+    others = [t for t in others if not _PRIVATE.search(t)][:6] if not focus_now() else []
     lines = []
     if h and not _PRIVATE.search(win32gui.GetWindowText(h) + _proc_name(h)):
         lines.append(f"Active window: {short(win32gui.GetWindowText(h))} ({_proc_name(h)})")
@@ -2277,6 +2430,8 @@ def mouse_click(x: int, y: int, scale: float = 0.5, button: str = "left", double
         return err
     button = button.lower()
     sx, sy = _screen_point(x, y, scale)
+    if err := _outside_point(sx, sy):
+        return err
     _pointer_to(sx, sy)
     if not IS_WIN:
         _click_unix(button, 2 if double else 1)
@@ -2301,6 +2456,8 @@ def mouse_scroll(direction: str = "down", amount: int = 3, x: int = -1, y: int =
     where = "where the pointer is"
     if x >= 0 and y >= 0:
         sx, sy = _screen_point(x, y, scale)
+        if err := _outside_point(sx, sy):
+            return err
         _pointer_to(sx, sy)
         where = f"at screen ({sx}, {sy})"
     for _ in range(amount):
@@ -2317,6 +2474,8 @@ def mouse_drag(x1: int, y1: int, x2: int, y2: int, scale: float = 0.5, button: s
         return err
     button = button.lower()
     (ax, ay), (bx, by) = _screen_point(x1, y1, scale), _screen_point(x2, y2, scale)
+    if err := _outside_point(ax, ay) or _outside_point(bx, by):
+        return err
     _pointer_to(ax, ay)
     _press(button, True)
     try:
@@ -4302,8 +4461,9 @@ def apps_update(action: str = "list", name: str = "") -> str:
 # ---------------- assistant: reminders, music and volume, web search ----------------
 # One file per reminder: adding, cancelling and firing never rewrite a shared file, so this server and the Full PC MCP
 # engine (separate processes when Claude is the brain) can't lose each other's changes.
-REMINDER_DIR = Path(os.environ.get("JARVIS_REMINDER_DIR") or Path.home() / ".pc_control" / "reminders")
-ENGINE_FIRES = bool(os.environ.get("JARVIS_REMINDER_DIR"))  # Full PC MCP speaks due reminders; standalone, a thread here does
+_engine_reminders = os.environ.pop("JARVIS_REMINDER_DIR", "")
+REMINDER_DIR = Path(_engine_reminders or Path.home() / ".pc_control" / "reminders")
+ENGINE_FIRES = bool(_engine_reminders)  # Full PC MCP speaks due reminders; standalone, a thread here does
 
 
 def reminder_due(minutes: float, at: str, now: float):

@@ -39,6 +39,11 @@ h1 { font-size: 22px; margin: 6px 0 4px; font-weight: 600; }
 h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 a { color: var(--cyan); }
 
+.focus { flex: none; align-self: center; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.focus[hidden] { display: none; }
+.focus select { padding: 3px 8px; font-size: 12px; max-width: 260px; }
+.focus.on select { border-color: var(--cyan); color: var(--cyan); }
+
 /* ---------- orb ---------- */
 .stage { flex: none; display: flex; flex-direction: column; align-items: center; padding: 4px 0 12px; }
 .orb-wrap { position: relative; width: 168px; height: 168px; display: grid; place-items: center; cursor: pointer; border-radius: 50%; }

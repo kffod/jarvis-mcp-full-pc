@@ -4,6 +4,12 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+### Added
+- **Focus on one app**: say or write "only focus on VS Code" (or pick it under **Work in** in Jarvis's window) and Jarvis works only there. It can still look up how that app works; clicks, typing, shortcuts and opening things elsewhere are refused, and it turns down requests that have nothing to do with it. "Stop focusing" ends it. Once a day, at start, Jarvis asks whether to work in one app or help with everything; turn that off in Settings > Voice & phone.
+
+### Fixed
+- Programs opened by Jarvis no longer inherit two of its internal settings, which made another copy of its tools started from them wait for answers that never came.
+
 ## [1.9.1] - 2026-12-31
 
 Mac is back: fixes for macOS. Windows and Linux work as in 1.9.0.
