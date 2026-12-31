@@ -4,6 +4,9 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+### Added
+- **Servers for one app**: "make a server for Excel that ..." has a small MCP server written and tested in the background, for any app that can be controlled from outside. It stays off until you say yes to what it can do, and every change it makes is asked first. Only models that pass an exam may write servers or use the parts that change something; the others can use the reading parts.
+
 ## [1.10.0] - 2026-12-31
 
 Jarvis keeps to one app when you ask, remembers earlier work, and hands long tasks to helpers.

@@ -53,6 +53,7 @@
       { "from": "../pc-mcp-engine/pdf.py", "to": "engine/pdf.py" },
       { "from": "../pc-mcp-engine/office.py", "to": "engine/office.py" },
       { "from": "../pc-mcp-engine/agenda.py", "to": "engine/agenda.py" },
+      { "from": "../pc-mcp-engine/appserver.py", "to": "engine/appserver.py" },
       { "from": "../pc-mcp-engine/link.py", "to": "engine/link.py" },
       { "from": "../pc-mcp-engine/standby.py", "to": "engine/standby.py" },
       { "from": "../pc-mcp-engine/mac_ax.py", "to": "engine/mac_ax.py" },
