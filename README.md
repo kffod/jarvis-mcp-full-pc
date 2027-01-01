@@ -2,26 +2,70 @@
 
 <img src="full-pc-mcp-app/icon.png" width="96" alt="Full PC MCP icon">
 
-# Full PC MCP: hands-free AI for your whole computer
+# Full PC MCP: your own open-source JARVIS
 
-**Say "Jarvis" (or the name you give it) and talk. It runs commands, opens apps, manages files, uses the mouse and keyboard and answers out loud,<br>with Claude, any OpenAI-compatible API, or a local model on your own GPU or DGX Spark.**
+### Talk to your computer. It does the work.
 
+**Say "Jarvis" (or any name you give it) and ask. It runs commands, opens apps, manages files, uses the mouse and keyboard, and answers out loud.<br>It checks its own work, asks before anything risky, and runs on the brain you choose: Claude, any OpenAI-compatible API, or a model on your own GPU.**
+
+[![GitHub stars](https://img.shields.io/github/stars/kffod/jarvis-mcp-full-pc?style=social)](https://github.com/kffod/jarvis-mcp-full-pc/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/kffod/jarvis-mcp-full-pc?color=5ee0ff)](https://github.com/kffod/jarvis-mcp-full-pc/releases/latest)
 [![CI](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/ci.yml/badge.svg)](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/ci.yml)
 [![Installers](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/installers.yml/badge.svg)](https://github.com/kffod/jarvis-mcp-full-pc/actions/workflows/installers.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4)
 ![MCP](https://img.shields.io/badge/MCP-server-8a2be2)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa)](https://github.com/sponsors/kffod)
 
-<img src="docs/screenshots/main.png" width="320" alt="Full PC MCP main window: glowing orb, conversation with tool chips"> &nbsp;
-<img src="docs/screenshots/setup-brain.png" width="320" alt="Setup: pick Claude, a local model, or any API / your own server">
+[![Watch the 8-minute live demo](docs/demo-thumb.jpg)](https://youtu.be/LvD0o_LCkp4)
 
-▶ **[Watch the 8-minute live demo on YouTube](https://youtu.be/LvD0o_LCkp4)**: one take, real time, all by voice · [the 20-second version](https://sophisticated.co.in/reel.mp4)
+**[▶ Watch the live demo](https://youtu.be/LvD0o_LCkp4)** (8 min, one take, all by voice) · **[20-second version](https://sophisticated.co.in/reel.mp4)** · **[Website](https://sophisticated.co.in)** · **[Download](https://github.com/kffod/jarvis-mcp-full-pc/releases/latest)**
+
+<sub>⭐ **If you want a JARVIS of your own, star the repo.** It helps others find it and tells us what to build next.</sub>
 
 </div>
 
-> **About the name:** the project is Full PC MCP. JARVIS, Tony Stark's AI assistant from the Iron Man films, is our inspiration for building it: an assistant you just talk to while it runs your whole computer. That's also why the app it installs is still called **Jarvis** in menus, installers, system settings and folders, and "Jarvis" is its default wake word. Give the assistant your own name in Settings.
+## At a glance
+
+| | |
+|---|---|
+| 🗣️ **Truly hands-free** | Wake word, follow-ups without repeating it, talk over it to interrupt. Replies start speaking while the model is still writing. |
+| 🧠 **Bring any brain** | Claude, OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, your own vLLM / NIM / llama.cpp / LM Studio server, or Ollama. Backups take over in order. **You are not locked into any one vendor.** |
+| 🔒 **Local only, one switch** | Whisper, the voice and the model on your own hardware. No cloud model, not even as a backup. |
+| ✅ **Checks its own work** | After it opens, types, moves, writes or deletes, the tools look whether it really happened. No fake "done". |
+| 🛑 **Asks before anything risky** | Delete, kill, overwrite, uninstall, shut down: all wait for your yes, inside the tool, so no model or agent can skip it. |
+| 🧰 **50+ tools** | Shell, files, apps, windows, mouse and keyboard, screenshots, webcam, clipboard, network checks, PDFs and Office files, reminders, routines, calendar, email, media, the web. |
+| 📱 **Your phone and your other PCs** | Text or voice-note your PC through your own Telegram bot. Link your computers and ask one to work for another. |
+| 📈 **Learns, then fine-tunes** | "That's wrong", 👍/👎 and "remember that" become lessons. One click exports SFT + preference data to train your own local model. |
+| 🔌 **Also a plain MCP server** | Plug the same tools into **AWS Quick**, **Claude Desktop**, **Claude Code** or any MCP client. See [Use it as an MCP server only](#use-it-as-an-mcp-server-only). |
+
+**Built fast, tested hard:** 390+ automated tests in CI, installers for Windows, macOS and Linux (x64 and arm64), and 16 releases in its first 14 days ([changelog](CHANGELOG.md)).
+
+## Who it's for
+
+- **Power users** who'd rather say it than click it.
+- **Privacy-first and local-LLM fans** running Ollama, LM Studio or a DGX Spark.
+- **AI agent and MCP builders** who want 50+ tested PC tools with voice confirmation built in.
+- **Anyone who wants hands-free**: from across the room, or from your phone when you're away.
+
+## Get started in 3 steps
+
+1. **Download** the installer for your computer from the [latest release](https://github.com/kffod/jarvis-mcp-full-pc/releases/latest) (details below).
+2. **Open it** and follow the 5-step setup wizard. It detects your GPU and picks a preset.
+3. **Say "Jarvis"** and ask for something: *"what's eating my RAM?"*
+
+> **About the name:** the project is Full PC MCP. JARVIS, Tony Stark's AI assistant from the Iron Man films, is our inspiration: an assistant you just talk to while it runs your whole computer. That's why the app it installs is still called **Jarvis** in menus, installers, system settings and folders, and "Jarvis" is its default wake word. Give the assistant your own name in Settings.
+
+<details>
+<summary><b>Contents</b></summary>
+
+- [Download](#download) · [Platform support](#platform-support) · [Why Full PC MCP](#why-full-pc-mcp) · [Screenshots](#screenshots)
+- [Talking to Full PC MCP](#talking-to-full-pc-mcp) · [From your phone](#from-your-phone) · [Your computers together](#your-computers-together)
+- [Brains](#brains) · [Hardware presets](#hardware-presets) · [What it can do](#what-it-can-do) · [How it learns](#how-it-learns)
+- [Use it as an MCP server only](#use-it-as-an-mcp-server-only) (AWS Quick, Claude, any MCP client) · [How it works](#how-it-works)
+- [Troubleshooting](#troubleshooting) · [Security](#security) · [Roadmap](#roadmap-help-wanted) · [Support the project](#support-the-project)
+
+</details>
 
 ## Download
 
@@ -264,6 +308,12 @@ Jarvis remembers what you worked on, without dragging whole conversations along:
 
 The notes are one small file on this computer (`notes.json`). The full history and the training data are never deleted or shortened. The model that answered writes the note, in one short extra call. A cloud model only gets notes on conversations it had itself; what a local model did stays with local models. Passwords, keys and codes are taken out, as far as they can be recognized, and requests that read your mail or calendar are left out.
 
+### Token usage
+
+"How many tokens did you use today?" is answered at once, without a model, by voice, in the window and from Telegram. The **Learning** panel lists today, the last 7 and the last 30 days for each model: what was new, what was reused from the cache (cloud models charge much less for that) and what was written.
+
+The counts are the ones the models report, with helpers, work notes and web searches included, and they stay on this computer (`tokens.json`). They are tokens, not money: prices differ per provider, and a Claude subscription has limits instead. An API server that reports no counts isn't in the list, and of an answer you interrupt, the last part may be missing.
+
 ### From your phone
 
 Text your PC or send it voice notes from anywhere, through your own Telegram bot:
@@ -276,13 +326,17 @@ It answers in the chat, not out loud, with short messages: the answer first, lis
 
 **Quick buttons** stay under the chat: Screenshot, Downloads, PC status, Tasks, My day, Lock PC, Stop and Restart yourself. They need no model, so they answer at once. **Downloads** is one message that updates itself: how many are left, the speed and the free space, until all are done (browsers and Internet Download Manager). **Tasks** lists what Jarvis is doing, what waits its turn, and your reminders, alerts and routines, each with a button to stop, cancel or run it.
 
+**Commands, replies and progress.** Tap `/` for the command menu (`/screen`, `/status`, `/tasks`, `/downloads`, `/day`, `/lock`, `/stop`, `/brain`). `/brain` shows which model answers ("Local · qwen2.5:7b") and switches it with one tap. **Reply** to any message, an answer, a screenshot or a file, and Jarvis works on exactly that: "close the second one", "send me that file". While it works, one message shows each tool as it runs and ends with the model that answered and how long it took. If other requests are waiting, it says where yours is in line. Play, pause, next, mute, the volume, "what's eating my RAM?" and "find my tax report pdf" need no model, so they are instant with every brain.
+
+**With a local model**, phone requests get the tools that matter from afar first, the model stays loaded for 30 minutes after you last wrote (a cold start adds 10 to 30 seconds), long answers are kept short, and "what's on my screen?" works with a model that can't see pictures: the computer reads the words on the screen first.
+
 **When Jarvis is off** but the PC is on, a small helper answers instead: it tells you that Jarvis is off (once by itself, a minute after it closed or crashed, and whenever you write), shows the PC's status, and starts Jarvis when you tap **Start** or send "start". You get a message when Jarvis is ready; then send your request again. The helper uses about 40 MB of memory and starts when you log in. Turn it off with **Answer me when Jarvis is off** in Settings > Voice & phone; on macOS and Linux, do that before you remove the app, which also removes its login entry.
 
 **Files, both ways.** Send the bot a file or photo (up to 20 MB) and it is saved in **Downloads > From phone**, never opened by itself and never over another file; a caption ("what does this error mean?", "turn this bill into an Excel sheet") is the request, and so is a question you send in the next minutes. "Send the report from my desktop to my phone" sends one the other way (up to 50 MB). "Tell me when my downloads finish", "stay awake until my downloads finish" and "lock the PC" work from the phone too; a locked PC can only be unlocked at the PC.
 
 Rate an answer with the 👍 / 👎 under it (an emoji reaction counts too, if Telegram passes it on to the bot). That counts like the thumbs in the app: good answers are marked as verified in the exported training data, bad ones are left out, and after a 👎 your reply to "What should I have done?" becomes a lesson.
 
-The computer must be on, awake, online and logged in; if it isn't, nothing on it can answer you. A message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes, files and screenshots pass through Telegram's servers and are not end-to-end encrypted. It is off while **Local only** is on.
+The computer must be on, awake, online and logged in; if it isn't, nothing on it can answer you. A message it gets more than two minutes late is not done, only reported. Behind the lock screen, screenshots, clicking and typing don't work. Messages, voice notes, files and screenshots pass through Telegram's servers and are not end-to-end encrypted. With **Local only** on, the phone is off unless you tick **Use the phone with Local only** in Settings > Voice & phone: the model, speech recognition and tools stay on your hardware, and only the chat goes through Telegram.
 
 ### Your computers together
 
@@ -416,6 +470,7 @@ Everything stays on your computer, in the `data` folder next to the settings (se
 
 - `interactions.jsonl`: every request with the brain used, tool calls, results, reply, outcome and flags.
 - `notes.json`: the [work notes](#work-notes), the newest 50 in full and 100 older ones as one line.
+- `tokens.json`: the [token usage](#token-usage), one line per model for each day.
 - `lessons.json`: things you taught it ("remember that ...", 👎 corrections, or added in the Learning panel). The relevant ones are added to each prompt, for every brain.
 - **Export training data** (Learning panel) writes `training/`:
   - `sft.jsonl`: good answers as chat transcripts **with tool calls**, in the `messages` format used by Ollama, TRL and Unsloth.
@@ -445,7 +500,7 @@ The generated tasks (`training/tasks.py`) cover apps, files, windows, sound, tim
 
 ## Use it as an MCP server only
 
-`server.py` works on its own with any MCP client (it needs the MCP Python SDK 2.x: `mcp>=2.3`). Your agent gets the tools above, including `speak` and `ask_user`, so it can talk to you and ask you questions by voice. Risky actions are still confirmed by voice.
+`server.py` works on its own with any MCP client that runs local (stdio) servers, such as **AWS Quick**, **Claude Desktop** and **Claude Code**. It needs the MCP Python SDK 2.x: `mcp>=2.3`. Your agent gets the tools above, including `speak` and `ask_user`, so it can talk to you and ask you questions by voice. Risky actions are still confirmed by voice.
 
 **Automatic:** the setup wizard adds a `pc-control` server to **Claude Desktop** and **Claude Code** (for all your projects) when you leave those boxes checked. Restart Claude Desktop afterwards. Your other Claude Desktop settings are kept, and a copy of the old file is saved next to it as `claude_desktop_config.json.before-jarvis`.
 
@@ -478,6 +533,14 @@ Claude Code (replace the two paths with yours from the table):
 ```bash
 claude mcp add -s user pc-control -- <python> <server.py>
 ```
+
+**AWS Quick** (desktop app): AWS Quick can use local MCP servers through its desktop app, so Full PC MCP's tools work there as an alternative to Claude.
+
+1. Open **Customize → Connectors** and add a local MCP server.
+2. Use Full PC MCP's Python as the command and `server.py` as its argument (paths from the table above). Add the same `env` values as in the Claude Desktop example if you need them.
+3. Confirm the local command when your system asks. The tools are available while the desktop app is running and connected.
+
+**Any other MCP client**: use the same three things: the Python path, `server.py` as the argument, and optional `env` variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
