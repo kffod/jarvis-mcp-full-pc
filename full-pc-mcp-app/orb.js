@@ -1,6 +1,6 @@
 // The orb as a 3D neural network: shells of nodes like network layers, each inner node wired only to its nearest
 // nodes on the next shell out (local receptive fields, as in a CNN), signals running along those links, and a glowing
-// core. One file for the app (window.Orb, drawn live on a canvas), the website video (tools/orb-video imports it)
+// core. One file for the app (window.Orb, drawn live on a canvas), the website video (docs/orb.mp4)
 // and the tests (require). Colours follow the app's states (app.css).
 (function (root, factory) {
   const api = factory();
