@@ -14,6 +14,7 @@
       <button type="button" data-brain="local" role="radio">Local</button>
       <button type="button" data-brain="api" role="radio">API</button>
     </div>
+    <span class="model" id="modelName" hidden><i aria-hidden="true"></i><span id="modelText"></span></span>
     <span style="flex:1"></span>
     <button type="button" class="icon-btn ghost" id="micBtn" title="Microphone on/off" aria-label="Microphone on/off" aria-pressed="true">
       <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="micSlash" d="M4 4l16 16" style="display:none"/></svg>
@@ -43,6 +44,12 @@
     <div class="empty" id="empty">
       Say <b>“<span id="wakeName">Jarvis</span>”</b> and ask anything, or type below.<br>
       <span class="small"><span id="hotkey">Ctrl+Alt+V</span> talks or interrupts · say “remember that …” to teach me · 👎 a reply to correct it</span>
+      <div class="suggest" id="suggest" aria-label="Try one of these">
+        <button type="button">What's eating my RAM?</button>
+        <button type="button">Is my internet okay?</button>
+        <button type="button">My day</button>
+        <button type="button">Remind me in 10 minutes to stretch</button>
+      </div>
     </div>
   </main>
 
@@ -65,6 +72,11 @@
         <h3>Earlier work</h3>
         <p class="small muted" style="margin:0 0 8px">Short notes Jarvis writes when a piece of work is over, so it can pick up where you left off. Removing one here doesn't touch the history.</p>
         <div class="list" id="notes"></div>
+      </section>
+      <section>
+        <h3>Token usage</h3>
+        <p class="small muted" style="margin:0 0 8px">What the models read and wrote for Jarvis, including helpers and work notes. “Reused” was read again from the cache, which cloud models charge much less for.</p>
+        <div class="list" id="tokens"></div>
       </section>
       <section>
         <h3>How you sound</h3>

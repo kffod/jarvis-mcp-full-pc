@@ -7,7 +7,8 @@ const THUMB_DOWN = '<svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 8a2
 const FLAG_TEXT = { tool_error: 'a tool failed', refusal: 'it said it could not', failed: 'no answer', fallback: 'the other brain had to step in', interrupted: 'interrupted', rephrased: 'you asked again' };
 
 let current = null;            // the Full PC MCP bubble being written: { id, el, text, chips }
-let state = 'loading', brain = null, avail = {}, muted = false, dataDir = null;
+let state = 'loading', brain = null, avail = {}, models = {}, muted = false, dataDir = null;
+const calls = {};              // "<reply id>:<n>" -> { chip, bubble, name, args, result, ok }: what the tool chips show
 
 if (window.jarvis.platform === 'darwin') { // the same keys, as a Mac names them
   $('hotkey').textContent = 'Control+Option+V';
@@ -23,11 +24,18 @@ function setStatus(s, text) {
   $('stateText').textContent = text || '';
   const busy = s === 'thinking' || s === 'speaking';
   $('sendBtn').textContent = busy && !$('input').value.trim() ? 'Stop' : 'Send';
+  $('modelName').classList.toggle('busy', s === 'thinking');
   orb.setState(s);
 }
-function setBrain(b, available) {
+function setBrain(b, available, names) {
   if (b) brain = b;
   if (available) avail = available;
+  if (names) models = names;
+  const model = models[brain];
+  $('modelName').hidden = !model;
+  $('modelText').textContent = model || '';
+  $('modelName').classList.toggle('off', avail[brain] === false);
+  $('modelName').title = model ? `${{ claude: 'Claude', local: 'Local model', api: 'API model' }[brain] || brain}: ${model}${avail[brain] === false ? ' (not reachable)' : ''}` : '';
   for (const btn of $('brainSeg').querySelectorAll('button')) {
     const name = btn.dataset.brain, on = name === brain;
     btn.classList.toggle('on', on);
@@ -37,7 +45,7 @@ function setBrain(b, available) {
       claude: 'Claude Code not found, no API key, or Local only is on (Settings)',
       local: 'Local model not installed, turned off, or its server is unreachable (Settings)',
       api: 'No API provider set up, or Local only is on and the server is not on your network (Settings)',
-    }[name] : '';
+    }[name] : (models[name] ? `Model: ${models[name]}` : '');
   }
 }
 function setMuted(m) {
@@ -55,16 +63,21 @@ function banner(html) {
 // ---------- chat ----------
 function scrollDown() { $('chat').scrollTop = $('chat').scrollHeight; }
 function add(node) { $('empty')?.remove(); $('chat').append(node); scrollDown(); return node; }
-function addUser(text) { add(el('div', 'msg user', text)); }
+// the orb moves aside once there is a conversation (notes alone, like "Brain: local model", don't count)
+function talking() { document.body.classList.add('compact'); }
+function addUser(text) { talking(); add(el('div', 'msg user', text)); }
 function bubble(id) {
   // tool chips can arrive before the reply's first sentence: that bubble (no id yet) belongs to this reply
   if (current && (current.id === id || current.id == null)) { current.id ??= id; return current; }
   const node = el('div', 'msg jarvis');
   const text = el('div', null, '');
   const chips = el('div', 'chips');
-  node.append(text, chips);
+  const foot = el('div', 'foot');
+  foot.append(chips);
+  node.append(text, foot);
+  talking();
   add(node);
-  current = { id, el: node, text, chips };
+  current = { id, el: node, text, chips, foot, detail: null };
   return current;
 }
 function addReply(id, sentence) {
@@ -72,9 +85,47 @@ function addReply(id, sentence) {
   b.text.textContent += (b.text.textContent ? ' ' : '') + sentence;
   scrollDown();
 }
-function addTool(name) {
-  if (!current) bubble(null);
-  current.chips.append(el('span', 'chip', name.replace(/_/g, ' ')));
+function addTool(ev) {
+  const b = bubble(ev.id ?? null);
+  const chip = el('button', 'chip', ev.name.replace(/_/g, ' '));
+  chip.type = 'button';
+  chip.title = 'What this tool did';
+  chip.setAttribute('aria-expanded', 'false');
+  const call = { chip, bubble: b, name: ev.name, args: ev.args, result: null, ok: true };
+  if (ev.id != null && ev.n != null) calls[`${ev.id}:${ev.n}`] = call;
+  chip.onclick = () => toggleDetail(call);
+  b.chips.append(chip);
+}
+function toolResult(ev) {
+  const call = calls[`${ev.id}:${ev.n}`];
+  if (!call) return;
+  Object.assign(call, { result: ev.text, ok: ev.ok });
+  call.chip.classList.toggle('fail', !ev.ok);
+  if (!ev.ok) call.chip.title = 'This tool reported a problem: click to see it';
+  if (call.chip.classList.contains('open')) showDetail(call);
+}
+// one panel per reply: a chip opens it, the same chip closes it, another chip switches it
+function toggleDetail(call) {
+  const b = call.bubble;
+  if (call.chip.classList.contains('open')) {
+    call.chip.classList.remove('open'); call.chip.setAttribute('aria-expanded', 'false');
+    b.detail?.remove(); b.detail = null;
+    return;
+  }
+  for (const c of b.chips.querySelectorAll('.chip.open')) { c.classList.remove('open'); c.setAttribute('aria-expanded', 'false'); }
+  call.chip.classList.add('open'); call.chip.setAttribute('aria-expanded', 'true');
+  showDetail(call);
+}
+function showDetail(call) {
+  const b = call.bubble;
+  const box = el('div', 'tooldetail');
+  box.append(el('b', null, call.name.replace(/_/g, ' ')));
+  let args = call.args;
+  try { args = JSON.stringify(JSON.parse(args || '{}'), null, 2); } catch { /* shown as it came */ }
+  if (args && args !== '{}') box.append(el('div', 'lbl', 'Asked'), el('pre', null, args));
+  box.append(el('div', 'lbl', 'Result'), el('pre', call.ok ? null : 'err', call.result ?? 'Still running…'));
+  if (b.detail) b.detail.replaceWith(box); else b.foot.before(box);
+  b.detail = box;
 }
 function endReply(id, outcome, flags = []) {
   if (!current || (id && current.id && current.id !== id)) return;
@@ -82,8 +133,8 @@ function endReply(id, outcome, flags = []) {
   current = null;
   if (!b.id || !b.text.textContent) return;
   const problems = [...flags, ...(outcome && outcome !== 'ok' ? [outcome] : [])];
-  if (problems.length) b.el.append(el('div', 'flag', `Logged for learning: ${problems.map(p => FLAG_TEXT[p] || p).join(', ')}`));
-  b.el.append(rateBar(b.id));
+  if (problems.length) b.foot.before(el('div', 'flag', `Logged for learning: ${problems.map(p => FLAG_TEXT[p] || p).join(', ')}`));
+  b.foot.append(rateBar(b.id));
   scrollDown();
 }
 function rateBar(id) {
@@ -99,7 +150,8 @@ function rateBar(id) {
   down.onclick = () => {
     window.jarvis.send({ cmd: 'feedback', id, rating: -1 });
     down.classList.add('on'); up.classList.remove('on'); bar.classList.add('set');
-    if (bar.nextSibling) return;
+    if (bar.dataset.fix) return;
+    bar.dataset.fix = '1';
     const form = el('form', 'fix');
     const input = el('input');
     input.placeholder = 'What should I have done?';
@@ -111,7 +163,7 @@ function rateBar(id) {
       window.jarvis.send({ cmd: 'feedback', id, rating: -1, correction: input.value.trim() });
       form.replaceWith(el('div', 'flag', `Lesson saved: ${input.value.trim()}`));
     };
-    bar.after(form);
+    bar.closest('.msg').append(form);
     input.focus();
   };
   bar.append(up, down);
@@ -142,6 +194,7 @@ function addQuestion(id, action, several) {
   card.append(row);
   current = null;              // the rest of the reply continues below the question
   questions[id] = card;
+  talking();
   add(card);
   no.focus({ preventScroll: true }); // an Enter meant for the message box must not approve it
 }
@@ -180,6 +233,16 @@ function renderLearning(ev) {
     item.append(row);
     return item;
   }) : [el('p', 'small dim', 'Nothing yet. A note comes ten minutes after your last request, or when you say “we\'re done with this”.')]));
+  $('tokens').replaceChildren(...(ev.tokens || []).map(([period, models]) => {
+    const n = x => x.toLocaleString('en-US');
+    const sum = list => list.reduce((a, b) => a + b, 0);
+    const item = el('div', 'item');
+    const row = el('div', 'row');
+    row.append(el('span', null, period), el('b', null, n(sum(Object.values(models).flat()))));
+    item.append(row, ...Object.entries(models).sort((a, b) => sum(b[1]) - sum(a[1]))
+      .map(([model, [fresh, reused, written]]) => el('span', 'small dim', `${model}: ${n(fresh)} new · ${n(reused)} reused · ${n(written)} written`)));
+    return item;
+  }));
   const p = ev.profile || { heard: 0, moods: {} };
   const moods = Object.entries(p.moods).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} ${n}`).join(' · ');
   const info = el('div', 'item');
@@ -251,8 +314,8 @@ window.jarvis.on(ev => {
   switch (ev.type) {
     case 'status': setStatus(ev.state, ev.text); if (ev.state !== 'error') banner(''); break;
     case 'level': if (state === 'awake' || state === 'idle') orb.setLevel(ev.v); break;
-    case 'ready': setBrain(ev.brain, ev.available); banner(''); showName(ev.name); break;
-    case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}`)); setBrain(ev.brain, ev.available); break;
+    case 'ready': setBrain(ev.brain, ev.available, ev.models); banner(''); showName(ev.name); break;
+    case 'brain': if (ev.brain !== brain) add(el('div', 'msg note', `Brain: ${{ claude: 'Claude', local: 'local model', api: 'API model' }[ev.brain]}${ev.models?.[ev.brain] ? ` (${ev.models[ev.brain]})` : ''}`)); setBrain(ev.brain, ev.available, ev.models); break;
     case 'muted': setMuted(ev.value); break;
     case 'focus': showFocus(ev); break;
     case 'update': showUpdate(ev.version, true); break;
@@ -260,7 +323,8 @@ window.jarvis.on(ev => {
     case 'note': add(el('div', 'msg note', ev.text)); break;
     case 'transcript': if (current) endReply(current.id); addUser(ev.text); break;
     case 'reply': addReply(ev.id, ev.text); break;
-    case 'tool': addTool(ev.name); break;
+    case 'tool': addTool(ev); break;
+    case 'tool_result': toolResult(ev); break;
     case 'reply_end': endReply(ev.id, ev.outcome, ev.flags); break;
     case 'confirm': addQuestion(ev.id, ev.action, ev.all); break;
     case 'confirm_end': endQuestion(ev.id, ev.value); break;
@@ -282,7 +346,13 @@ function showName(name) {
   if (!name) return;
   document.getElementById('wakeName').textContent = name;
   document.getElementById('brandName').textContent = name.toUpperCase();
+  document.title = name;
 }
+// first-run ideas in the empty chat: one click sends them like typed text
+$('suggest').onclick = e => {
+  const b = e.target.closest('button');
+  if (b) window.jarvis.send({ cmd: 'text', text: b.textContent });
+};
 // the one app Jarvis works in, or everything
 function showFocus({ name, apps }) {
   const option = (value, text) => Object.assign(el('option', null, text), { value });
@@ -301,7 +371,7 @@ function showUpdate(version, tell) {
 }
 window.jarvis.invoke('state').then(s => {
   if (s.update) showUpdate(s.update);
-  if (s.ready) { setBrain(s.brain, s.ready.available); showName(s.ready.name); }
+  if (s.ready) { setBrain(s.brain, s.ready.available, s.ready.models); showName(s.ready.name); }
   if (s.focus) showFocus(s.focus);
   if (s.status) setStatus(s.status.state, s.status.text);
   setMuted(!!s.muted);
