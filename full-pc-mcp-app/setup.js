@@ -65,6 +65,13 @@ const BRAIN_BLURBS = {
   api: 'Any OpenAI-compatible endpoint: cloud providers, or models you host yourself (LM Studio, llama.cpp, vLLM, NVIDIA NIM, SGLang).',
 };
 const tests = {}; // the Test buttons' last verdicts, kept across re-renders
+const openCards = new Set(); // backup brains whose settings are unfolded, kept across re-renders
+// the one line a folded backup shows: which model it would use
+const brainSummary = b => b === 'claude' ? `Claude · ${cfg.claude_model || 'default model'}`
+  : b === 'local' ? `Ollama · ${cfg.local_model || 'no model set'}`
+  : cfg.api_model ? `${cfg.api_model}${cfg.api_base_url ? ` · ${(() => { try { return new URL(cfg.api_base_url).host; } catch { return cfg.api_base_url; } })()}` : ''}` : 'Not set up yet';
+// backups start folded; one that still needs settings (an API without address or model) stays open
+const unfolded = b => b === cfg.brain || openCards.has(b) || (b === 'api' && !(cfg.api_base_url && cfg.api_model));
 let apiModels = []; // models the API server listed (Load, or a server found running on this computer)
 const inChain = b => cfg.brain === b || cfg.backups.includes(b);
 // the local model is used when it is the default or a backup: Ollama's install, the download and the GPU estimate follow
@@ -393,7 +400,8 @@ const pages = [
           : `<label class="check" style="margin:0"><input type="checkbox" data-backup="${b}"${cfg.backups.includes(b) ? ' checked' : ''}${brainBlocked(b) ? ' disabled' : ''}> Backup</label>`}</div>
       <p class="small muted" style="margin:4px 0 0">${BRAIN_BLURBS[b]}</p>
       ${b === 'api' ? found : ''}
-      ${inChain(b) ? body[b]() : ''}</div>`;
+      ${!inChain(b) ? '' : b === cfg.brain ? body[b]() : `<details class="fold" data-fold="${b}"${unfolded(b) ? ' open' : ''}>
+        <summary>Settings · ${esc(brainSummary(b))}</summary>${body[b]()}</details>`}</div>`;
     const shown = [cfg.brain, ...BRAIN_ORDER.filter(b => b !== cfg.brain)].filter(b => !(cfg.local_only && b === 'claude'));
     return `<h1>Brain</h1>
       <p class="lead">Who answers your requests. If the default can't, Jarvis asks the backups you tick, in the order shown.</p>
@@ -437,7 +445,8 @@ const pages = [
       </div>
       <div class="card"><b>Phone (Telegram)</b> <span class="small muted">optional</span>
         <p class="small muted" style="margin:4px 0 10px">Text or send voice notes to Jarvis from anywhere. In Telegram, message @BotFather, send /newbot, and put the key it gives you here. Jarvis then shows a code; send it to your new bot. Only your account is obeyed. Messages and screenshots pass through Telegram's servers.</p>
-        ${cfg.local_only ? '<p class="small muted" style="margin:0 0 10px">Off while Local only is on: Telegram is on the internet.</p>' : ''}
+        ${cfg.local_only ? `<label class="radio${cfg.phone_with_local_only ? ' on' : ''}" style="margin-bottom:10px"><input type="checkbox" id="phoneLocal"${cfg.phone_with_local_only ? ' checked' : ''}>
+          <span><b>Use the phone with Local only</b><small>The model, speech recognition and tools stay on your hardware. Only the chat goes through Telegram: your messages, voice notes, files and screenshots, which are not end-to-end encrypted. Off: no phone while Local only is on.</small></span></label>` : ''}
         ${keyBox('telegram', 'Bot key from @BotFather', 'Blank: no phone')}
         <p class="small err" id="phoneKeyMsg" role="status" style="margin:8px 0 0"></p>
         <p class="small muted" style="margin:8px 0 10px">Remove the key to disconnect your phone.</p>
@@ -505,7 +514,11 @@ const binders = [
       syncLocal();
       render();
     };
-    for (const c of document.querySelectorAll('[data-backup]')) c.onchange = () => { setBackup(c.dataset.backup, c.checked); render(); };
+    for (const c of document.querySelectorAll('[data-backup]')) c.onchange = () => {
+      if (c.checked) openCards.add(c.dataset.backup); // just ticked: show its settings
+      setBackup(c.dataset.backup, c.checked); render();
+    };
+    for (const d of document.querySelectorAll('[data-fold]')) d.ontoggle = () => { if (d.open) openCards.add(d.dataset.fold); else openCards.delete(d.dataset.fold); };
     if ($('screenCloud')) $('screenCloud').onchange = e => { cfg.screen_context_cloud = e.target.checked; e.target.closest('label').classList.toggle('on', e.target.checked); };
     $('localOnly').onchange = e => {
       cfg.local_only = e.target.checked;
@@ -575,6 +588,7 @@ const binders = [
   },
   () => {
     bindKeys(['telegram', 'calendar', 'mail']);
+    if ($('phoneLocal')) $('phoneLocal').onchange = e => { cfg.phone_with_local_only = e.target.checked; e.target.closest('label').classList.toggle('on', e.target.checked); };
     $('mailAddress').onchange = e => { cfg.mail_address = e.target.value.trim(); };
     const checkKey = () => { // same rule as setSecret in main.js; spaces are taken out there
       const k = (newKeys.telegram || '').replace(/[\s\u200b]/g, '');
@@ -663,7 +677,8 @@ window.jarvis.on(ev => { if (ev.type === 'updating') showUpdating(ev); });
 function render() {
   const last = step === STEPS.length - 1;
   const busy = PRE.running || (seq && seq.running);
-  $('steps').innerHTML = STEPS.map((_, i) => `<span class="${i <= step ? 'on' : ''}"></span>`).join('');
+  // named steps; finished ones can be clicked to go back (like Back, several steps at once)
+  $('steps').innerHTML = STEPS.map((name, i) => `<button type="button" class="stp${i < step ? ' done' : i === step ? ' on' : ''}" data-go="${i}"${i < step && !busy ? '' : ' disabled'}${i === step ? ' aria-current="step"' : ''}><span></span>${esc(name)}</button>`).join('');
   $('stepName').textContent = `${step + 1} of ${STEPS.length} · ${STEPS[step]}`;
   $('back').style.visibility = step ? 'visible' : 'hidden';
   $('back').disabled = busy;
@@ -675,6 +690,13 @@ function render() {
   if (shownStep !== step) $('setup').scrollTop = 0; // a re-render of the same page keeps its scroll position
   shownStep = step;
 }
+$('steps').onclick = e => {
+  const b = e.target.closest('[data-go]');
+  if (!b || b.disabled || +b.dataset.go >= step) return;
+  if (step === STEPS.length - 1 && seq && !seq.running) seq = null; // choices may change: plan the install again
+  step = +b.dataset.go;
+  render();
+};
 $('back').onclick = () => {
   if (!step) return;
   if (step === STEPS.length - 1 && seq && !seq.running) seq = null; // choices may change: plan the install again
