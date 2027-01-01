@@ -66,6 +66,8 @@ DEFAULTS = {
     "standby": True,  # the app's: a small helper answers the phone while Jarvis is off, and can start it
     "local_only": False,  # never Claude; local and API brains only on this computer or the user's own network
     "phone_with_local_only": False,  # with Local only: the phone still works through Telegram; the brains stay local, only the chat goes through it
+    "tool_rules": {},  # tool -> "ask" (a yes before every use) or "never"; the rest keep their own checks (rules.py)
+    "shell_ask": [],  # words that make run_command ask first, such as "git push"
     "backups": ["claude", "local", "api"],  # asked in this order when the default brain can't answer
     "ollama_host": "http://localhost:11434",  # or another machine, e.g. a DGX Spark: http://spark.local:11434
     "api_provider": "", "api_base_url": "", "api_model": "",  # any OpenAI-compatible endpoint; key in JARVIS_API_KEY
@@ -962,8 +964,16 @@ PHONE_CORE_TOOLS = ("run_command", "list_dir", "read_file", "find_files", "write
                     "list_processes", "kill_process", "system_info", "send_to_phone", "media", "reminder", "web_fetch")
 
 
+# "undo that" is Jarvis's last file change; plain "undo" (and "undo this") stays the app's own Ctrl+Z (server.spoken_shortcut)
+UNDO = re.compile(_QUICK + r"(?:(?:undo|revert|take back)\W+(?:that|the last (?:thing|change|action|step) (?:you did|you made)|"
+                  r"what you (?:just )?did|your last (?:change|action)|the change you (?:just )?made)|(?:put|change) (?:it|that) back)"
+                  r"(?:\W+please)?\W*$", re.I)
+
+
 def quick_command(text: str):
-    """(tool, arguments) for play, pause, next, previous, mute and the volume, on every system, else None."""
+    """(tool, arguments) for undo, play, pause, next, previous, mute and the volume, on every system, else None."""
+    if UNDO.match(text):
+        return "undo", {"action": "last"}
     if MEDIA_PLAY.match(text):
         return "media", {"action": "play_pause"}
     if m := MEDIA_SKIP.match(text):
@@ -1176,6 +1186,11 @@ LOCAL_TOOLS = {n: t for n, t in _TOOLS.items() if n not in EYES}
 server.MAIL_ADDRESS = str(CFG.get("mail_address") or "").strip()
 server.REMINDER_DIR, server.ENGINE_FIRES = DATA_DIR / "reminders", True  # Full PC MCP says them (_watch), in every brain
 CONFIRM_DIR = DATA_DIR / "confirm"  # risky-action questions from Claude's tool server: <id>.ask in, <id>.answer out
+# The user's permissions, in memory for every brain (Claude's server gets them in its environment, write_mcp_config), and
+# Jarvis's own settings, which the file tools never change: a command can't switch the rules off while Jarvis runs.
+server.RULES.set(CFG["tool_rules"], CFG["shell_ask"])
+server.PROTECTED = [str(CONFIG_PATH), str(CONFIG_PATH.parent / "*.key"), str(DATA_DIR / "mcp.json"), str(DATA_DIR / "mcp-helper.json"),
+                    str(CONFIRM_DIR), str(DATA_DIR / "undo")]
 CONFIRM_SECONDS = 10  # how long to wait for a yes or no after asking
 PHONE_CONFIRM_SECONDS = 120  # the same on the phone; server._ask_engine must wait longer than this
 PHONE_SECONDS = 300  # on the phone, how long the next message still counts as the answer to "What should I have done?"
@@ -1255,7 +1270,9 @@ def write_mcp_config(helper: bool = False) -> Path:
     path = DATA_DIR / ("mcp-helper.json" if helper else "mcp.json")
     path.write_text(json.dumps({"mcpServers": {"pc-control": {
         "command": sys.executable, "args": [str(HERE / "server.py")],
-        "env": {"JARVIS_CONFIRM_DIR": str(CONFIRM_DIR), "JARVIS_REMINDER_DIR": str(server.REMINDER_DIR), **({"JARVIS_HELPER": "1"} if helper else {})}}}}),
+        "env": {"JARVIS_CONFIRM_DIR": str(CONFIRM_DIR), "JARVIS_REMINDER_DIR": str(server.REMINDER_DIR),
+                "JARVIS_RULES": server.RULES.to_env(), "JARVIS_PROTECTED": os.pathsep.join(server.PROTECTED),
+                **({"JARVIS_HELPER": "1"} if helper else {})}}}}),
         encoding="utf-8")
     return path
 
@@ -2570,6 +2587,7 @@ def shortcut_words(system: str) -> re.Pattern:
 
 # With a small context, a request that sounds like one of the other tools gets it in place of core tools
 TOOL_WORDS = {n: re.compile(rf"\b(?:{words})", re.I) for names, words in (
+    ("undo", r"undo|revert|put (?:it|that|them) back|take (?:it|that) back|changed? (?:it|that) back"),
     ("alert", r"alert|notify|(?:tell|let|text|ping|message|inform) me\b.*\b(?:when|once|if|as soon)|warn"),
     ("power", r"awake|sleep|lock\b|locked"),
     ("send_to_phone", r"send|share|(?:my|to|the) (?:phone|mobile|telegram)"),
@@ -4218,8 +4236,9 @@ class Engine:
         chat = chat or self.phone
         try:
             shot = server.screenshot(1.0)
-            if server.IS_MAC and isinstance(shot, str):  # says which permission is missing
-                return chat.send(shot.removeprefix("Error: "))
+            if isinstance(shot, str):  # turned off in Settings, or (macOS) which permission is missing
+                return chat.send("Screenshots are turned off in Jarvis's Settings (Permissions) on the PC." if shot.startswith(server.TURNED_OFF)
+                                 else shot.removeprefix("Error: "))
             picture = shot.data
         except Exception:
             log.exception("phone: screenshot failed")
@@ -4641,7 +4660,7 @@ class Engine:
             for line in [result] if turn.phone else result.splitlines():  # out loud: a sentence at a time, without the little pictures
                 turn.say(line if turn.phone else re.sub(r"[^\w\s.,:;%()'\"!?/&+-]", "", line.replace("°C", " degrees")).strip(" -"))
         else:
-            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up", "media", "list_processes", "find_files") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
+            turn.say(f"Okay, I'll remind you at {result.split('for ', 1)[1].split(' (id')[0]}." if name == "reminder" else result if name in ("power", "alert", "routine", "check_up", "media", "list_processes", "find_files", "undo") else "Okay." if args.get("hide") or name == "change_panel" else "Say click and a number." if name == "show_labels"
                      else "Done." if name == "shortcut" else "Here you go." if name == "show_panel" else "Minimized it." if name == "window" else f"Opened {Path(args['target']).stem}." if name == "open_item" else "Clicked.", last=True)
         self.finish(turn, turn.record("direct", "ok"))
         self.speaker.wait_idle()

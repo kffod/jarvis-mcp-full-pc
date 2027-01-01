@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "productName": "Jarvis",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Hands-free voice assistant that controls your PC with Claude, any OpenAI-compatible API or a local model",
   "author": "kffod",
   "license": "MIT",
@@ -57,6 +57,8 @@
       { "from": "../pc-mcp-engine/link.py", "to": "engine/link.py" },
       { "from": "../pc-mcp-engine/standby.py", "to": "engine/standby.py" },
       { "from": "../pc-mcp-engine/mac_ax.py", "to": "engine/mac_ax.py" },
+      { "from": "../pc-mcp-engine/rules.py", "to": "engine/rules.py" },
+      { "from": "../pc-mcp-engine/undo.py", "to": "engine/undo.py" },
       { "from": "../pc-mcp-engine/pypdf-7.4.2-py3-none-any.whl", "to": "engine/pypdf-7.4.2-py3-none-any.whl" },
       { "from": "../pc-mcp-engine/requirements.txt", "to": "engine/requirements.txt" },
       { "from": "../python-dist/${os}-${arch}", "to": "python" }

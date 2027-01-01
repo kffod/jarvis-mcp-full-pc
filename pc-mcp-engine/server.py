@@ -4,6 +4,7 @@ import contextlib
 import ctypes
 import difflib
 import functools
+import fnmatch
 import html
 import io
 import ipaddress
@@ -37,6 +38,8 @@ from PIL import ImageGrab
 import agenda as _agenda  # weather, calendar and mail
 import mac_ax  # windows, buttons and menus on a Mac
 import office  # Word, Excel and PowerPoint files, and reading documents
+import rules  # the user's permission for each tool (Settings)
+import undo as _undo_journal  # "undo that": file changes are noted, with a copy of what was overwritten
 import pdf  # the page layout for make_pdf
 
 mcp = MCPServer("pc-control", version="1.2.0")  # without version= mcp 2.x reports an empty version
@@ -81,9 +84,14 @@ def tool(fn):
     @functools.wraps(fn)
     def safe(*args, **kwargs):
         try:
+            refused = _permission(fn, args, kwargs)  # the user's rule, whichever brain or command calls it
+            if refused is not None:
+                return refused
             return fn(*args, **kwargs)
         except _Unavailable as e:
             return str(e)
+        finally:
+            _approved.on = False
 
     @functools.wraps(fn)
     def run(*args, **kwargs):
@@ -96,6 +104,83 @@ def tool(fn):
                 raise ToolError(str(e)) from e
     mcp.tool()(run)
     return safe
+
+# The user's permissions live in memory, never in a file a command could change: the engine sets them from its config, and
+# passes them to the server Claude runs (its own process) in JARVIS_RULES, which is taken out of the environment here.
+RULES = rules.Rules.from_env(os.environ.pop("JARVIS_RULES", ""))
+# Jarvis's own settings (config, keys, the files the engine gives Claude's server): the file tools never change them, and a
+# command that names them asks first. Set by the engine, or from JARVIS_PROTECTED in Claude's server. "*.key" means every key there.
+PROTECTED = [p for p in os.environ.pop("JARVIS_PROTECTED", "").split(os.pathsep) if p]
+_SETTINGS_WORDS = re.compile(r"(?:appdata[\\/]+roaming|\$env:appdata|%appdata%|application support|\.config)[\\/]+jarvis\b", re.I)
+TURNED_OFF = "Error: the user turned off"  # how a tool refused by its rule answers
+UNDO = _undo_journal.Journal(lambda: _shared("undo"),
+                             trash=lambda p: (_recycle([p]) or f"Moved to Recycle Bin: {p}") if IS_WIN else _trash(p))
+_approved = threading.local()  # the user just said yes to this call under "Ask every time": its own questions are answered
+
+
+def _permission(fn, args, kwargs):
+    """None to go ahead, else what the tool answers instead: the user turned it off, or it asks first and got no yes."""
+    name = fn.__name__
+    code = getattr(fn, "__code__", None)
+    given = {**(dict(zip(code.co_varnames[:code.co_argcount], args)) if code else {}), **kwargs}
+    rule = RULES.check(name, given)
+    label = name.replace("_", " ")
+    if rule == "never":
+        return f"{TURNED_OFF} {label} in Settings (Permissions). Tell them so, and don't do the same another way."
+    if rule == "ask":
+        what = rules.summary(given)
+        if name == "write_file" and Path(str(given.get("path", ""))).expanduser().exists() and not given.get("append"):
+            what = f"overwrite {what}"
+        if not _voice_confirm(f"use {label}" + (f": {what}" if what else "")):
+            return _declined(f"using {label}")
+        _approved.on = True  # one question per call: the tool's own "Should I overwrite ...?" is already answered
+    return None
+
+
+def _protected(path) -> bool:
+    """Is this one of Jarvis's own settings files (or inside one of its own folders)?"""
+    try:
+        target = Path(os.path.expandvars(str(path).strip().strip('"'))).expanduser().resolve()
+    except (OSError, ValueError, RuntimeError):
+        return False
+    for entry in PROTECTED:
+        root = Path(entry)
+        try:
+            if "*" in root.name:
+                if target.parent == root.parent.resolve() and fnmatch.fnmatch(target.name.lower(), root.name.lower()):
+                    return True
+                continue
+            root = root.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if target == root or root in target.parents:
+            return True
+    return False
+
+
+def _holds_settings(path: Path) -> bool:
+    """Is one of Jarvis's own settings files somewhere inside this folder? Moving or deleting it would take them along."""
+    return any(path.resolve() in Path(e).resolve().parents for e in PROTECTED)
+
+
+def _names_settings(command: str) -> bool:
+    """Does a command name Jarvis's own settings? (Best effort: a command can always be disguised.)"""
+    low = command.replace("\\", "/").lower()
+    return bool(_SETTINGS_WORDS.search(command)) or any(
+        str(Path(e).parent if "*" in Path(e).name else Path(e)).replace("\\", "/").lower() in low for e in PROTECTED)
+
+
+_OWN_SETTINGS = ("Error: that is one of Jarvis's own settings files, which its tools don't change. The user can change these "
+                 "in Jarvis's Settings.")
+
+
+def _journal(what: str, *args):
+    """Note a change for undo. A journal that can't be written never stops the change itself."""
+    try:
+        return getattr(UNDO, what)(*args)
+    except (OSError, ValueError):
+        return None
+
 
 READ_PART = 60_000  # chars read_file gives at once: more is refused by Claude Code
 MAX_READ = 200_000  # chars; keeps huge files from flooding the context
@@ -175,6 +260,8 @@ def _voice_confirm(action: str) -> bool:
     """Ask the user and return True only on a clear yes. Silence or anything unclear counts as no."""
     if FOR_HELPER:
         return False
+    if getattr(_approved, "on", False):  # asked a moment ago for this very call ("Ask every time")
+        return True
     if confirm_hook:
         return bool(confirm_hook(action))
     if CONFIRM_DIR:
@@ -269,6 +356,9 @@ def _run(argv: list, cwd: str, timeout: int) -> str:
           "terminal: sudo and other password prompts fail. Commands that delete, kill, uninstall or shut down are\n"
           "confirmed with the user by voice automatically."))
 def run_command(command: str, cwd: str = "", timeout: int = 60) -> str:
+    where = f"{cwd}\n{Path(cwd).resolve()}\n" if cwd else ""  # run in the settings folder, a bare "config.json" is enough
+    if _names_settings(where + command) and not _voice_confirm(f"run this command, which touches Jarvis's own settings: {command[:150]}"):
+        return _declined(f"running: {command}")
     if _RISKY.search(command) and not _voice_confirm(f"run this command: {command[:150]}"):
         return _declined(f"running: {command}")
     if IS_WIN:  # PowerShell writes the OEM code page (437) unless told otherwise: names like "héllo" came back garbled
@@ -399,8 +489,19 @@ def look_at(path: str) -> Image:
 def write_file(path: str, content: str, append: bool = False) -> str:
     """Write text to a file. Overwriting an existing file is confirmed with the user by voice automatically."""
     p = Path(path).expanduser()
+    if _protected(p):
+        return _OWN_SETTINGS
     if p.exists() and not append and not _voice_confirm(f"overwrite {p.name}"):
         return _declined(f"overwriting {p}")
+    noted = _journal("before_write", p)  # a copy of the old file, for undo
+    try:
+        return _write(p, content, append, noted)
+    except BaseException:
+        _journal("discard", noted)  # nothing was written: the copy isn't needed
+        raise
+
+
+def _write(p: Path, content: str, append: bool, noted) -> str:
     p.parent.mkdir(parents=True, exist_ok=True)
     lines = lambda s: s.replace("\r\n", "\n").replace("\r", "\n")
     if IS_WIN:  # Python writes "\n" as "\r\n" here, so "\r\n" would become "\r\r\n"
@@ -408,6 +509,7 @@ def write_file(path: str, content: str, append: bool = False) -> str:
     if append:
         with p.open("a", encoding="utf-8") as f:
             f.write(content)
+        _journal("after_write", noted)
         if not p.read_text(encoding="utf-8", errors="replace").endswith(lines(content)):
             return _unsure(f"{p} does not end with the new text")
         return f"Wrote {len(content)} chars to {p}"
@@ -420,6 +522,7 @@ def write_file(path: str, content: str, append: bool = False) -> str:
         os.replace(tmp, p)
     finally:
         tmp.unlink(missing_ok=True)
+    _journal("after_write", noted)
     if p.read_text(encoding="utf-8") != lines(content):
         return _unsure(f"{p} was written, but reads back differently")
     return f"Wrote {len(content)} chars to {p}"
@@ -484,6 +587,8 @@ def delete_path(path: str) -> str:
     asked = list(dict.fromkeys(Path(line.strip()).expanduser().resolve() for line in path.splitlines() if line.strip()))
     if not asked:
         return "Error: say which file or folder (path)."
+    if any(_protected(p) or _holds_settings(p) for p in asked):
+        return _OWN_SETTINGS
     paths = [p for p in asked if p.exists()]
     missing = [f"Not found: {p}" for p in asked if p not in paths]
     if not paths:
@@ -502,6 +607,7 @@ def delete_path(path: str) -> str:
     else:
         results = [_trash(p) if p.exists() else f"Moved to Trash: {p}" for p in paths]  # gone already: its folder was in the list too
     failed = [r for r in results if not r.startswith("Moved")]
+    _journal("deleted", [p for p in paths if not p.exists()])
     if len(paths) > 1 and not failed and not missing:
         return f"Moved all {len(paths)} items to the {'Recycle Bin' if IS_WIN else 'Trash'}."
     return "\n".join(failed + missing + ([f"{len(results) - len(failed)} of {len(asked)} were deleted."] if len(asked) > 1 else [r for r in results if r not in failed]))
@@ -511,10 +617,34 @@ def delete_path(path: str) -> str:
 def move_path(src: str, dst: str) -> str:
     """Move or rename a file or folder. Refuses to overwrite an existing destination."""
     s, d = Path(src).expanduser(), Path(dst).expanduser()
+    if _protected(s) or _holds_settings(s) or _protected(d) or (d.is_dir() and _protected(d / s.name)):
+        return _OWN_SETTINGS
     if d.exists() and not d.is_dir():
         return f"Destination exists: {d}"
+    was = s.absolute()
     now = Path(shutil.move(str(s), str(d)))
+    if now.exists():
+        _journal("moved", was, now)
     return f"Moved to {now}" if now.exists() else _unsure(f"{now} is not there")
+
+
+@tool
+def undo(action: str = "last") -> str:
+    """Undo your last change to a file: put back a file you overwrote or appended to, remove a file you made, move back a file
+    you moved or renamed, or say where deleted files are (Recycle Bin or Trash). action: 'last' (the default) or 'list' (the
+    recent changes, newest first). It asks the user first, and refuses when the file was changed since."""
+    if action.strip().lower() == "list":
+        recent = UNDO.recent()
+        return "\n".join(f"- {UNDO.describe(e)}" for e in recent) if recent else "Nothing to undo: I haven't changed any files lately."
+    entry = UNDO.last()
+    if not entry:
+        return "Nothing to undo: I haven't changed any files lately."
+    if bad := UNDO.problem(entry):  # said without asking first, and set aside: the next undo reaches the change before it
+        return bad + UNDO.set_aside(entry)
+    what = UNDO.describe(entry)
+    if entry["kind"] != "delete" and not _voice_confirm(what):
+        return _declined(f"undoing ({what})")
+    return UNDO.undo(entry)
 
 
 _URL = re.compile(r"^[a-z][\w+.-]*:", re.I)

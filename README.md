@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="full-pc-mcp-app/icon.png" width="96" alt="Full PC MCP icon">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+  <img src="docs/logo-light.png" width="420" alt="Full PC MCP">
+</picture>
 
 # Full PC MCP: your own open-source JARVIS
 
@@ -423,6 +426,7 @@ Every value can be changed later in **Settings**. The VRAM meter warns before yo
 | `write_file` | Create or append to files | Yes, before overwriting |
 | `delete_path` | Delete one or several files or folders (to the Recycle Bin or Trash) | Yes, one question for all of them |
 | `move_path` | Move or rename (never overwrites) | |
+| `undo` | "Undo that": put back a file Jarvis overwrote, remove one it made, move back one it moved or renamed, or say where deleted ones are. The last 20 changes are kept, with copies up to 20 MB. A change to a file you edited since is left alone and skipped, so the next "undo that" reaches the one before. Plain "undo" is still the app's own Ctrl+Z. Needs no model | Yes |
 | `open_item` | Open apps, files, folders, URLs | |
 | `web_inspect` | Inspect a website like a browser's developer tools: console errors, network requests, load times, tags, structure, accessibility gaps, security headers, robots.txt and sitemap. Uses your Chrome or Edge, hidden, with an empty profile (not signed in). On Windows, without an address: the page open in your browser | Yes, for addresses on this computer or your own network |
 | `web_fetch` | Fetch a web page and return its readable text, tables and links (no browser window); long pages come in parts | Yes, for addresses on this computer or your own network |
@@ -605,6 +609,7 @@ It holds `config.json`, `engine.log` and `data/`. API keys are **encrypted with 
 
 Full PC MCP gives an AI control of your computer. Treat it like giving someone your keyboard.
 
+- **Permissions** (Settings > Voice & phone): set any tool to **Ask every time** or **Never**, and list words that make a command ask first (`git push`, `npm publish`). The rule is checked inside the tool, for every brain, the phone and the MCP server, and it lives in memory, so a command can't switch it off while Jarvis runs; the file tools also leave Jarvis's own settings alone. The command words are matched word by word (`git  push`, `git -C . push` and `git.exe push` all ask), but a command can still be disguised (a script, an alias), so for full control set **Run commands** itself to **Ask every time**.
 - Destructive actions need a "yes" (spoken, typed or clicked, or tapped on your phone). **Yes to all** also covers the same kind of step (deleting, closing, overwriting, updating) for the rest of that request; shell commands, emails, purchases and the camera are asked about every time. The `delete_path` tool sends files to the Recycle Bin or Trash; shell commands you approve run as written, so a deletion through `run_command` is permanent. The check is keyword-based: a cleverly disguised command can slip past it. Don't point Full PC MCP at content you don't trust (web pages, emails) and then ask it to act on that content.
 - Conversation logs and the lessons file stay on your computer. Each prompt, with the lessons that apply to it, goes to the brain that answers it. If your chosen brain fails, Full PC MCP asks the next brain that is set up, which may be a cloud service (Claude or your API). For prompts that must stay local, turn on **Local only** (see [Brains](#brains)): Full PC MCP then never sends a request to Claude or an internet API.
 - The installers are not code-signed yet. Download them only from this repository's releases, and check them against `SHA256SUMS.txt`.

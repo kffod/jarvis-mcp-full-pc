@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Full PC MCP: the open-source JARVIS that runs your whole computer by voice</title>
-<meta name="description" content="Say &quot;Jarvis&quot; and talk. Full PC MCP is a free, open-source voice assistant and MCP server with 50+ tools: it runs commands, opens apps, manages files, uses the mouse and keyboard and answers out loud. Claude, any OpenAI-compatible API, or 100% local with Ollama. Windows, macOS and Linux.">
+<meta name="description" content="Say &quot;Jarvis&quot; and talk. Full PC MCP is a free, open-source voice assistant and MCP server with 50+ tools: it runs commands, opens apps, manages files, uses the mouse and keyboard and answers out loud, at the PC or from your phone anywhere. Claude, any OpenAI-compatible API, or 100% local with Ollama. Windows, macOS and Linux.">
 <meta name="keywords" content="JARVIS, open source voice assistant, MCP server, Model Context Protocol, AI desktop automation, local LLM, Ollama, Claude, Whisper, voice control PC, AI agent">
 <link rel="canonical" href="https://sophisticated.co.in/">
 <meta property="og:type" content="website">
@@ -20,7 +20,9 @@
 <meta name="twitter:description" content="Say &quot;Jarvis&quot;, ask, done. 50+ tools, local-first, MIT licensed. Windows, macOS, Linux.">
 <meta name="twitter:image" content="https://sophisticated.co.in/social-preview.png">
 <meta name="theme-color" content="#070b12">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%235ee0ff'/%3E%3C/svg%3E">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -35,6 +37,7 @@
   "downloadUrl": "https://github.com/kffod/jarvis-mcp-full-pc/releases/latest",
   "codeRepository": "https://github.com/kffod/jarvis-mcp-full-pc",
   "image": "https://sophisticated.co.in/social-preview.png",
+  "logo": "https://sophisticated.co.in/logo.svg",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
@@ -67,7 +70,8 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .top{position:sticky;top:0;z-index:5;background:rgba(7,11,18,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;gap:20px;min-height:64px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--ink);text-decoration:none;margin-right:auto}
-.brand i{width:12px;height:12px;border-radius:50%;background:var(--cyan)}
+.brand img{width:30px;height:30px;flex:none}
+.brand span{color:var(--cyan)}
 .top nav{display:flex;gap:18px;flex-wrap:wrap}
 .top nav a{color:var(--soft);text-decoration:none;font-size:15px;padding:8px 0}
 .top nav a:hover{color:var(--ink)}
@@ -158,6 +162,22 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .cmd button:hover{border-color:#4f7a99;background:#16283b}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
 
+/* phone */
+.ticks{list-style:none;padding:0;margin:18px 0 0;display:grid;gap:10px}
+.ticks li{position:relative;padding-left:26px;color:var(--soft)}
+.ticks li::before{content:"";position:absolute;left:4px;top:.55em;width:9px;height:9px;border-radius:50%;background:var(--cyan)}
+.ticks b{color:var(--ink);font-weight:600}
+.tg{max-width:380px;margin-inline:auto;background:#0b1622;border:1px solid var(--line);border-radius:22px;padding:14px;display:flex;flex-direction:column;gap:8px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+.tg-head{display:flex;align-items:center;gap:8px;font-weight:600;padding:2px 4px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.tg-head i{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle,var(--cyan),#1a6f8a)}
+.tg-head span{color:var(--mute);font-weight:400;font-size:13px}
+.tg-msg{align-self:flex-start;max-width:85%;background:#182533;border-radius:14px 14px 14px 4px;padding:8px 12px;font-size:15px;line-height:1.45}
+.tg-msg.me{align-self:flex-end;background:#2b5278;border-radius:14px 14px 4px 14px}
+.tg-msg .dim{color:var(--mute);font-size:13px}
+.tg-quote{align-self:flex-end;max-width:80%;border-left:3px solid var(--cyan);padding:2px 8px;font-size:13px;color:var(--mute);margin-bottom:-4px}
+.tg-btns{display:flex;gap:6px;margin-top:8px}
+.tg-btns span{flex:1;text-align:center;background:#22364a;border-radius:8px;padding:5px;font-size:14px;color:var(--cyan)}
+
 /* faq */
 .faq{margin-top:28px;border-top:1px solid var(--line)}
 .faq details{border-bottom:1px solid var(--line)}
@@ -189,8 +209,8 @@ footer a{color:var(--soft)}
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#"><i></i>Full PC MCP</a>
-    <nav aria-label="Sections"><a href="#demo">Demo</a><a href="#features">Features</a><a href="#who">Who it's for</a><a href="#download">Download</a><a href="#mcp">MCP server</a><a href="#faq">FAQ</a></nav>
+    <a class="brand" href="#"><img src="logo-mark.svg" width="30" height="30" alt="">Full PC <span>MCP</span></a>
+    <nav aria-label="Sections"><a href="#demo">Demo</a><a href="#phone">Phone</a><a href="#features">Features</a><a href="#who">Who it's for</a><a href="#download">Download</a><a href="#mcp">MCP server</a><a href="#faq">FAQ</a></nav>
     <a class="btn ghost sm" href="https://github.com/kffod/jarvis-mcp-full-pc" data-star><svg><use href="#i-star"/></svg>Star<span class="count" data-stars></span></a>
   </div>
 </header>
@@ -207,7 +227,7 @@ footer a{color:var(--soft)}
         <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc" data-star><svg><use href="#i-gh"/></svg>Star on GitHub<span class="count" data-stars></span></a>
       </div>
       <ul class="meta" aria-label="At a glance">
-        <li>MIT license</li><li>Windows · macOS · Linux</li><li>Claude · OpenAI-compatible · Ollama</li><li>100% local mode</li>
+        <li>MIT license</li><li>Windows · macOS · Linux</li><li>Your PC from your phone</li><li>Claude · OpenAI-compatible · Ollama</li><li>100% local mode</li>
       </ul>
     </div>
     <video class="orb-video" id="orb-video" src="orb.mp4" poster="orb-poster.jpg" width="720" height="720" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>
@@ -219,8 +239,8 @@ footer a{color:var(--soft)}
     <div class="stats">
       <div class="stat"><b>50+</b><span>tools for your PC</span></div>
       <div class="stat"><b>3</b><span>operating systems, one installer each</span></div>
-      <div class="stat"><b>390+</b><span>automated tests in CI</span></div>
-      <div class="stat"><b>16</b><span>releases in its first 14 days</span></div>
+      <div class="stat"><b>400+</b><span>automated tests in CI</span></div>
+      <div class="stat"><b>17</b><span>releases in its first 15 days</span></div>
       <div class="stat"><b>$0</b><span>free and open source, forever</span></div>
     </div>
   </div>
@@ -241,7 +261,34 @@ footer a{color:var(--soft)}
   </div>
 </section>
 
-<section class="band alt">
+<section class="band alt" id="phone">
+  <div class="wrap two">
+    <div>
+      <span class="eyebrow">Away from your desk</span>
+      <h2>Your PC, from anywhere</h2>
+      <p class="lead">Text or voice-note your computer through your own Telegram bot. Nothing on the PC is opened to the internet, and it obeys only your account.</p>
+      <ul class="ticks">
+        <li><b>Reply to keep the context.</b> Reply to any answer, screenshot or file, and it works on exactly that: "close the second one".</li>
+        <li><b>See it work.</b> One message shows each step as it runs, and ends with the model that answered.</li>
+        <li><b>Switch the brain</b> with <code>/brain</code>, and find everything else behind <code>/</code>.</li>
+        <li><b>Files both ways</b>, screenshots, downloads, reminders, and Yes / No buttons before anything risky.</li>
+        <li><b>Works fully local</b>: the model, speech and tools stay on your hardware; only the chat goes through Telegram.</li>
+        <li><b>Jarvis closed?</b> A small helper answers and starts it for you.</li>
+      </ul>
+    </div>
+    <div class="tg" aria-label="Example Telegram chat with Jarvis">
+      <div class="tg-head"><i></i>Jarvis <span>bot</span></div>
+      <div class="tg-msg me">what's eating my RAM?</div>
+      <div class="tg-msg">✅ list processes<br><span class="dim">🧠 no model needed · 1 s</span></div>
+      <div class="tg-msg">Using the most memory: chrome 2.1 GB, Code 1.3 GB, Teams 850 MB.</div>
+      <div class="tg-quote">Using the most memory: chrome 2.1 GB…</div>
+      <div class="tg-msg me">close the second one</div>
+      <div class="tg-msg">Should I close Code?<div class="tg-btns"><span>Yes</span><span>No</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
   <div class="wrap">
     <h2>Say it. It happens.</h2>
     <p class="lead">Ask the way you'd ask a person. It picks the fastest way: a command where one works, the app's window where it has to.</p>
@@ -268,7 +315,7 @@ footer a{color:var(--soft)}
   </div>
 </section>
 
-<section class="band">
+<section class="band alt">
   <div class="wrap">
     <h2>See it at work</h2>
     <div class="gallery">
@@ -286,7 +333,8 @@ footer a{color:var(--soft)}
     <h2>Up and running in minutes</h2>
     <p class="lead">Download, open, follow the 5-step wizard. Python comes inside the installer; the wizard detects your GPU and downloads the rest. The app installs as <b>Jarvis</b>, its default name and wake word.</p>
     <div class="plats" id="plats"></div>
-    <p class="note"><b>Little tested on Mac and Linux.</b> Full PC MCP is developed and tested by hand on Windows. The macOS and Linux versions pass automated checks on GitHub's machines; by hand, the engine was tried on one MacBook, and on Linux only under WSL on Windows. Expect rough edges, and please <a href="https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose">report what you find</a>.</p>
+    <p class="note">Developed and tested mainly on Windows; expect rough edges on Mac and Linux.</p>
+    <p class="mute" style="margin-top:18px">Found a problem? <a href="https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose">Report it on GitHub</a>.</p>
     <div class="two" style="margin-top:34px">
       <div>
         <h3>Or install with one command: macOS and Linux</h3>
@@ -360,18 +408,19 @@ footer a{color:var(--soft)}
     ["Use a helper to compare these reports, and open my mail", "A second assistant does the long task while you keep talking."],
     ["Ask Office how much disk space is left", "Your linked desktop answers, from your laptop, over your own network."],
     ["Send me a screenshot", "From your phone, through your own Telegram bot."],
+    ["Undo that", "Puts back the file it just overwrote, or moves back the one it moved. It asks first."],
     ["Remind me to take the tea out in 5 minutes", "Sets the reminder and says it out loud when it's time."],
   ];
   const features = [
     ["Checks its own work", "After it opens, types, moves, writes or deletes, the tools look whether it really happened. No fake \"done\"."],
-    ["Asks before anything risky", "Deleting, killing, overwriting, uninstalling and shutting down wait for your yes, inside the tool. Deletes go to the Recycle Bin or Trash."],
+    ["Your rules, enforced", "Set any tool to ask every time or never, and name commands that always ask first. The rule is checked inside the tool, and a command can't switch it off while Jarvis runs."],
+    ["\"Undo that\"", "Puts back a file it overwrote, removes one it made, moves back one it moved. It never overwrites a file you changed since."],
+    ["See every step", "Each reply shows the tools it used. Click one to see what it was asked and what came back, and the window shows which model is answering."],
     ["Bring any brain", "Claude with your subscription or an API key, any OpenAI-compatible API, your own model server, or Ollama, with ordered backups if one can't answer."],
-    ["Local only, one switch", "Keeps every request on your computer or your own network. No cloud model, not even as a backup."],
+    ["Local only, one switch", "Keeps every request on your computer or your own network. No cloud model, not even as a backup, and the phone can still work."],
     ["Learns, then fine-tunes", "\"That's wrong\", thumbs and \"remember that\" become lessons. One click exports SFT and preference data to train your own local model."],
     ["Voice first, truly hands-free", "Wake word, follow-ups without repeating it, talk over it to interrupt, a hotkey, and replies that start speaking while the model still writes."],
-    ["Your phone, your other PCs", "Text or voice-note your PC through your own Telegram bot. Link your computers and ask one to work for the other."],
     ["Writes its own app servers", "\"Make a server for Excel\": it writes and tests a small MCP server for that app. Only models that pass an exam may do it, and it stays off until you say yes."],
-    ["Fits your hardware", "The wizard detects GPUs, VRAM and mics and picks a preset, from CPU-only laptops to a DGX Spark."],
   ];
   const who = [
     ["Power users", "Skip the clicking. Commands, files, windows and updates by voice, with a confirm step for anything that matters."],
@@ -384,13 +433,15 @@ footer a{color:var(--soft)}
     ["Does my data leave my computer?", "Logs, lessons and training data stay on your computer. Each request goes to the brain you chose. Turn on Local only and nothing goes to Claude or any internet API: only servers on this computer or your own network are used."],
     ["Which models work?", "Claude (subscription or API key), any OpenAI-compatible API such as OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI or Together, your own vLLM, NIM, SGLang, llama.cpp or LM Studio server, and Ollama. The setup wizard's Test button tells you whether a model can use tools."],
     ["Is it safe to let an AI control my PC?", "Treat it like giving someone your keyboard. Destructive actions wait for your yes, deletes go to the Recycle Bin or Trash, and the check lives inside each tool so no model or agent can skip it. The shell check is keyword-based, so don't ask it to act on content you don't trust."],
-    ["Does it work on Mac and Linux?", "Yes, with installers for macOS 14+ on Apple Silicon, and .deb and AppImage for Linux x64 and arm64. It is developed and tested by hand on Windows, so expect rough edges elsewhere, and please report them."],
+    ["Does it work on Mac and Linux?", "Yes, with installers for macOS 14+ on Apple Silicon, and .deb and AppImage for Linux x64 and arm64."],
+    ["Can I use it when I'm away from my PC?", "Yes. Connect your own Telegram bot in setup, send it the code Jarvis shows, and text or voice-note your PC from anywhere. The PC has to be on and online; if Jarvis is closed, a small helper can start it."],
+    ["What if it does something I didn't want?", "Say \"undo that\": it puts back the last file it overwrote, moved or made, and deleted files are in the Recycle Bin or Trash. In Settings you can make any tool ask every time, or turn it off. For the most control, set Run commands to ask every time too: a command can do almost anything."],
     ["Can I call it something other than Jarvis?", "Yes. Give it any name in Settings and that becomes the wake word. JARVIS from the Iron Man films is the inspiration, not a requirement."],
   ];
   const plats = [
-    ["Windows 10 or 11", "Tested", "", "main", ["Full-PC-MCP-Setup-<version>.exe", "64-bit, no administrator needed"]],
-    ["Mac with Apple Silicon", "Little tested", "untested", "ghost", ["Full-PC-MCP-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
-    ["Linux x64 and arm64", "Not tested yet", "untested", "ghost", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
+    ["Windows 10 or 11", "main", ["Full-PC-MCP-Setup-<version>.exe", "64-bit, no administrator needed"]],
+    ["Mac with Apple Silicon", "ghost", ["Full-PC-MCP-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
+    ["Linux x64 and arm64", "ghost", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
   ];
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const $ = id => document.getElementById(id);
@@ -398,8 +449,8 @@ footer a{color:var(--soft)}
   $("features-grid").innerHTML = features.map(([a, b]) => `<div class="feat"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
   $("who-grid").innerHTML = who.map(([a, b]) => `<div class="card"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
   $("faq-list").innerHTML = faqs.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join("");
-  $("plats").innerHTML = plats.map(([n, t, cls, btn, items]) =>
-    `<div class="plat"><span class="tag ${cls}">${esc(t)}</span><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
+  $("plats").innerHTML = plats.map(([n, btn, items]) =>
+    `<div class="plat"><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
     `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/${REPO}/releases/latest">Get it from the latest release</a></div>`).join("");
 
   // Star count on the buttons: shown only once it's social proof (25+), and silently skipped if GitHub's API is unreachable.
