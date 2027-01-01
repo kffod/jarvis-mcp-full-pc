@@ -586,11 +586,38 @@ class ThroughTheEngine(Case):
         self.assertTrue(until(lambda: self.brain.asked and len(self.eng.phone_queue) == 2))
         self.assertFalse(self.eng.cuts_in("no, wait", False))  # talk in the room
         self.assertTrue(self.eng.cuts_in("Jarvis, stop", False))
+        self.assertTrue(until(lambda: len(self.tg.texts()) == 2))  # each one that waits is told its place
         self.tg.add(text="stop")
-        self.assertTrue(until(self.tg.texts))
+        self.assertTrue(until(lambda: "Stopped." in self.tg.texts()))
         self.brain.hold.set()
         time.sleep(.4)
-        self.assertEqual(([a[0] for a in self.brain.asked], self.tg.texts()), (["first"], ["Stopped."]))
+        self.assertEqual([a[0] for a in self.brain.asked], ["first"])
+        said = self.tg.texts()
+        self.assertEqual((len(said), said[-1]), (3, "Stopped."))
+        self.assertTrue(all("ahead of this one" in t for t in said[:2]), said)
+
+    def test_typing_lasts_until_each_answer(self):
+        typing = lambda: self.eng.phone._typing_until > 0
+        self.tg.add(text="remember that my projects are in D:\\Work")  # answered without a turn
+        self.assertTrue(until(lambda: self.tg.texts() and not typing()))
+        self.brain.hold = threading.Event()
+        self.tg.add(text="first")
+        self.tg.add(text="second")
+        self.assertTrue(until(lambda: self.brain.asked and self.eng.phone_queue))
+        first, self.brain.hold = self.brain.hold, threading.Event()
+        first.set()
+        self.assertTrue(until(lambda: len(self.brain.asked) == 2))
+        self.assertTrue(typing())  # the first answer didn't end it for the second
+        self.brain.hold.set()
+        self.assertTrue(until(lambda: not self.eng.busy and not typing()))
+
+    def test_typing_goes_on_after_a_yes(self):
+        self.tg.add(text="something risky")
+        button = self.question()[0]["callback_data"]
+        self.assertTrue(until(lambda: self.eng.phone._typing_until == 0))
+        with mock.patch.object(self.eng.phone, "working") as working:
+            self.tg.press(button)
+            self.assertTrue(until(lambda: working.called))
 
     def test_the_phone_hears_when_the_pc_stops_its_task(self):
         self.brain.hold = threading.Event()

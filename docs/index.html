@@ -3,21 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Full PC MCP: talk to your computer</title>
-<meta name="description" content="Full PC MCP is a free, open-source voice assistant that runs commands, opens apps, manages files and answers out loud, with Claude, any OpenAI-compatible API or a local model. Windows, macOS and Linux.">
+<title>Full PC MCP: the open-source JARVIS that runs your whole computer by voice</title>
+<meta name="description" content="Say &quot;Jarvis&quot; and talk. Full PC MCP is a free, open-source voice assistant and MCP server with 50+ tools: it runs commands, opens apps, manages files, uses the mouse and keyboard and answers out loud. Claude, any OpenAI-compatible API, or 100% local with Ollama. Windows, macOS and Linux.">
+<meta name="keywords" content="JARVIS, open source voice assistant, MCP server, Model Context Protocol, AI desktop automation, local LLM, Ollama, Claude, Whisper, voice control PC, AI agent">
 <link rel="canonical" href="https://sophisticated.co.in/">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Full PC MCP">
 <meta property="og:url" content="https://sophisticated.co.in/">
-<meta property="og:title" content="Full PC MCP: talk to your computer. It does the work.">
-<meta property="og:description" content="A free, open-source voice assistant that controls your whole computer, with Claude, any OpenAI-compatible API or a local model.">
+<meta property="og:title" content="Full PC MCP: your own JARVIS. Talk to your computer, it does the work.">
+<meta property="og:description" content="Free, open-source voice AI that controls your whole computer: 50+ tools, asks before anything risky, runs on Claude, any API or fully local.">
 <meta property="og:image" content="https://sophisticated.co.in/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Full PC MCP: the open-source JARVIS for your PC">
+<meta name="twitter:description" content="Say &quot;Jarvis&quot;, ask, done. 50+ tools, local-first, MIT licensed. Windows, macOS, Linux.">
+<meta name="twitter:image" content="https://sophisticated.co.in/social-preview.png">
 <meta name="theme-color" content="#070b12">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%235ee0ff'/%3E%3C/svg%3E">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Full PC MCP",
+  "alternateName": "Jarvis",
+  "description": "Free, open-source voice assistant and MCP server that controls your whole computer with Claude, any OpenAI-compatible API or a local model.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11, macOS 14+, Linux",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://sophisticated.co.in/",
+  "downloadUrl": "https://github.com/kffod/jarvis-mcp-full-pc/releases/latest",
+  "codeRepository": "https://github.com/kffod/jarvis-mcp-full-pc",
+  "image": "https://sophisticated.co.in/social-preview.png",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
 <style>
-:root{--bg:#070b12;--panel:#0e1623;--line:#1d2a3a;--ink:#e8eef6;--soft:#c3d0de;--mute:#8fa3b8;--cyan:#5ee0ff;--warn:#ffcf6b;color-scheme:dark}
+:root{--bg:#070b12;--panel:#0e1623;--line:#1d2a3a;--ink:#e8eef6;--soft:#c3d0de;--mute:#8fa3b8;--cyan:#5ee0ff;--warn:#ffcf6b;--ok:#7ee2a8;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:72px}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
@@ -25,8 +47,8 @@ html{scrollbar-color:#2b4257 var(--bg)}
 ::selection{background:var(--cyan);color:#04121a}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,Ubuntu,Cantarell,sans-serif;overflow-x:clip}
 h1,h2,h3{font-weight:700;line-height:1.1;letter-spacing:-.015em;margin:0;text-wrap:balance}
-h1{font-size:clamp(40px,6vw,68px);letter-spacing:-.01em}
-h2{font-size:clamp(28px,3.6vw,40px);margin-bottom:12px}
+h1{font-size:clamp(40px,6vw,70px);letter-spacing:-.01em}
+h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:12px}
 h3{font-size:20px;margin-bottom:6px}
 p{margin:0 0 12px;text-wrap:pretty}
 a{color:var(--cyan);text-underline-offset:3px;text-decoration-thickness:1px}
@@ -36,8 +58,10 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .wrap{max-width:1180px;margin:0 auto;padding-inline:max(5vw,16px)}
 .band{padding-block:clamp(48px,7vw,96px)}
 .alt{background:var(--panel)}
-.lead{font-size:19px;color:var(--soft);max-width:60ch}
+.lead{font-size:19px;color:var(--soft);max-width:62ch}
 .mute{color:var(--mute)}
+.eyebrow{display:inline-block;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);margin-bottom:14px}
+.center{text-align:center}.center .lead{margin-inline:auto}
 
 /* top bar */
 .top{position:sticky;top:0;z-index:5;background:rgba(7,11,18,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
@@ -49,16 +73,21 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .top nav a:hover{color:var(--ink)}
 
 /* buttons */
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 22px;border-radius:12px;font-weight:600;text-decoration:none;border:1px solid transparent}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:12px;font-weight:600;text-decoration:none;border:1px solid transparent}
 .btn{transition:background-color .2s cubic-bezier(.16,1,.3,1),border-color .2s cubic-bezier(.16,1,.3,1),transform .2s cubic-bezier(.16,1,.3,1)}
 .btn.main{background:var(--cyan);color:#04121a}
 .btn.main:hover{background:#8be9ff}
 .btn.ghost{border-color:#2b4257;color:var(--ink)}
 .btn.ghost:hover{border-color:#4f7a99;background:#0f1c2a}
+.btn.sm{min-height:40px;padding:0 14px;font-size:15px}
 .btn:active{transform:translateY(1px)}
-.btn:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
+.btn svg{width:18px;height:18px;flex:none;fill:currentColor}
+.btn .count{font-variant-numeric:tabular-nums;padding-left:8px;margin-left:2px;border-left:1px solid currentColor;opacity:.85}
+.btn .count:empty{display:none}
+.btn:focus-visible,a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
 .ctas{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
-.meta{color:var(--mute);font-size:15px;margin-top:18px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;padding:0;list-style:none}
+.meta li{font-size:14px;color:var(--soft);border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:rgba(14,22,35,.6)}
 
 /* hero */
 .hero{position:relative;overflow:hidden}
@@ -67,15 +96,21 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 @media(prefers-reduced-motion:reduce){.hero::before{animation:none}}
 .hero .wrap{position:relative;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:clamp(28px,5vw,64px);align-items:center}
 .hero h1 span{color:var(--cyan);display:block}
-/* the orb video is rendered on black; screen blending drops the black so only its light shows over the page */
 .orb-video{display:block;width:min(100%,560px);height:auto;aspect-ratio:1;margin-inline:auto;mix-blend-mode:screen}
+
+/* proof numbers */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:0;border-block:1px solid var(--line)}
+.stat{padding:26px 20px;border-right:1px solid var(--line)}
+.stat:last-child{border-right:0}
+.stat b{display:block;font-size:clamp(28px,3.4vw,40px);line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.stat span{display:block;color:var(--mute);font-size:15px;margin-top:8px}
 
 /* say it */
 .says{display:grid;gap:10px;margin-top:22px}
 .say{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:16px 0;border-top:1px solid var(--line)}
 .say b{font-weight:600}
-.say b::before{content:"“";color:var(--cyan)}
-.say b::after{content:"”";color:var(--cyan)}
+.say b::before{content:"\201C";color:var(--cyan)}
+.say b::after{content:"\201D";color:var(--cyan)}
 .say span{color:var(--soft)}
 
 /* features */
@@ -84,13 +119,18 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .feat h3{margin-bottom:10px}
 .feat p{color:var(--soft);margin:0;font-size:16px}
 
+/* who it's for */
+.who{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:18px;margin-top:32px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:22px}
+.card h3{font-size:18px}
+.card p{color:var(--soft);font-size:16px;margin:0}
+
 /* gallery */
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:22px;margin-top:28px;align-items:start}
 .gallery figure{margin:0}
 .gallery img,.gallery video{border-radius:16px;border:1px solid var(--line)}
 .gallery video{display:block;width:100%;height:auto;background:#000}
 .gallery figcaption{color:var(--mute);font-size:15px;margin-top:10px}
-/* the long demo: a thumbnail that becomes the YouTube player on click */
 .demo{margin:28px 0 0}
 .demo .yt{position:relative;display:block;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#000}
 .demo .yt img,.demo .yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
@@ -100,6 +140,10 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .demo .yt:hover img{transform:scale(1.02)}
 .demo .yt:hover .play,.demo .yt:focus-visible .play{transform:scale(1.05)}
 .demo figcaption{color:var(--mute);font-size:15px;margin-top:10px}
+
+/* works with */
+.works{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px;padding:0;list-style:none}
+.works li{font-size:15px;color:var(--soft);border:1px solid var(--line);border-radius:10px;padding:8px 14px;background:var(--bg)}
 
 /* download */
 .plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:26px}
@@ -114,20 +158,40 @@ code,pre{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:1
 .cmd button:hover{border-color:#4f7a99;background:#16283b}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
 
+/* faq */
+.faq{margin-top:28px;border-top:1px solid var(--line)}
+.faq details{border-bottom:1px solid var(--line)}
+.faq summary{cursor:pointer;list-style:none;padding:18px 36px 18px 0;font-weight:600;font-size:18px;position:relative}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";position:absolute;right:4px;top:14px;font-size:24px;color:var(--cyan);font-weight:400}
+.faq details[open] summary::after{content:"\2212"}
+.faq details p{color:var(--soft);max-width:72ch;padding-bottom:12px}
+
+/* star call to action */
+.starband{border-top:1px solid var(--line)}
+.starband .box{border:1px solid #2b4257;border-radius:20px;padding:clamp(28px,5vw,56px);background:linear-gradient(180deg,#0e1a28,#0a111b)}
+.starband .ctas{justify-content:center}
+.starband img{margin:28px auto 0;border-radius:12px;border:1px solid var(--line);background:#fff;max-width:720px;width:100%}
+
 /* footer */
 footer{border-top:1px solid var(--line);padding-block:36px;color:var(--mute);font-size:15px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
 footer a{color:var(--soft)}
 
-@media(max-width:860px){.hero .wrap,.two{grid-template-columns:minmax(0,1fr)}.orb-video{width:min(100%,420px)}.say{grid-template-columns:minmax(0,1fr);gap:4px}.top nav{display:none}}
+@media(max-width:860px){.hero .wrap,.two{grid-template-columns:minmax(0,1fr)}.orb-video{width:min(100%,420px)}.say{grid-template-columns:minmax(0,1fr);gap:4px}.top nav{display:none}.stat{border-right:0;border-bottom:1px solid var(--line)}.stat:last-child{border-bottom:0}}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></symbol>
+</svg>
+
 <header class="top">
   <div class="wrap">
     <a class="brand" href="#"><i></i>Full PC MCP</a>
-    <nav aria-label="Sections"><a href="#features">Features</a><a href="#download">Download</a><a href="#mcp">MCP server</a><a href="#support">Support</a></nav>
-    <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc">GitHub</a>
+    <nav aria-label="Sections"><a href="#demo">Demo</a><a href="#features">Features</a><a href="#who">Who it's for</a><a href="#download">Download</a><a href="#mcp">MCP server</a><a href="#faq">FAQ</a></nav>
+    <a class="btn ghost sm" href="https://github.com/kffod/jarvis-mcp-full-pc" data-star><svg><use href="#i-star"/></svg>Star<span class="count" data-stars></span></a>
   </div>
 </header>
 
@@ -135,46 +199,80 @@ footer a{color:var(--soft)}
 <section class="band hero">
   <div class="wrap">
     <div>
-      <h1>Talk to your computer. <span>It does the work.</span></h1>
-      <p class="lead" style="margin-top:22px">Full PC MCP is a voice assistant that runs commands, opens apps, manages files and answers out loud. You choose the brain: Claude, any OpenAI-compatible API, or a local model on your own GPU.</p>
+      <span class="eyebrow">Open source · Local-first · MCP</span>
+      <h1>Your own JARVIS. <span>Talk to your PC. It does the work.</span></h1>
+      <p class="lead" style="margin-top:22px">Say "Jarvis" and ask. Full PC MCP runs commands, opens apps, manages files, uses the mouse and keyboard and answers out loud. It checks its own work, asks before anything risky, and runs on Claude, any OpenAI-compatible API, or a model on your own GPU with nothing leaving your network.</p>
       <div class="ctas">
-        <a class="btn main" href="#download">Download</a>
-        <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc">View on GitHub</a>
+        <a class="btn main" href="#download">Download free</a>
+        <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc" data-star><svg><use href="#i-gh"/></svg>Star on GitHub<span class="count" data-stars></span></a>
       </div>
-      <p class="meta">Free and open source · MIT license · Windows, macOS and Linux</p>
+      <ul class="meta" aria-label="At a glance">
+        <li>MIT license</li><li>Windows · macOS · Linux</li><li>Claude · OpenAI-compatible · Ollama</li><li>100% local mode</li>
+      </ul>
     </div>
     <video class="orb-video" id="orb-video" src="orb.mp4" poster="orb-poster.jpg" width="720" height="720" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>
+  </div>
+</section>
+
+<section aria-label="The project in numbers">
+  <div class="wrap">
+    <div class="stats">
+      <div class="stat"><b>50+</b><span>tools for your PC</span></div>
+      <div class="stat"><b>3</b><span>operating systems, one installer each</span></div>
+      <div class="stat"><b>390+</b><span>automated tests in CI</span></div>
+      <div class="stat"><b>16</b><span>releases in its first 14 days</span></div>
+      <div class="stat"><b>$0</b><span>free and open source, forever</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="demo">
+  <div class="wrap">
+    <span class="eyebrow">No mouse. No keyboard. One take.</span>
+    <h2>Watch it run a whole PC by voice</h2>
+    <p class="lead">Notepad, files and folders, Chrome, a reminder, a website summary and GitHub, all in real time. Nothing is sped up, and it asks before it deletes anything.</p>
+    <figure class="demo">
+      <a class="yt" id="demo-yt" href="https://youtu.be/LvD0o_LCkp4" aria-label="Play the 8-minute live demo on YouTube">
+        <img src="demo-thumb.jpg" width="1280" height="720" loading="lazy" alt="No mouse. No keyboard. Just voice: the live demo, with the presenter's face inside the network orb">
+        <span class="play" aria-hidden="true">Watch the live demo · 8:10</span>
+      </a>
+      <figcaption>Short on time? The 20-second version is below: one question, one yes, done.</figcaption>
+    </figure>
   </div>
 </section>
 
 <section class="band alt">
   <div class="wrap">
     <h2>Say it. It happens.</h2>
-    <p class="lead">Say its name, then ask the way you'd ask a person. It picks the fastest way: a command where one works, the app's window where it has to.</p>
+    <p class="lead">Ask the way you'd ask a person. It picks the fastest way: a command where one works, the app's window where it has to.</p>
     <div class="says" id="says"></div>
   </div>
 </section>
 
 <section class="band" id="features">
   <div class="wrap">
+    <span class="eyebrow">Why it's different</span>
     <h2>Built to be trusted with your computer</h2>
-    <p class="lead">55 tools: shell, files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, webcam, reminders, routines, documents, calendar, email, music and the web.</p>
+    <p class="lead">Shell, files, apps, windows, keyboard and mouse, clipboard, processes, screenshots, webcam, reminders, routines, documents, calendar, email, music and the web. With guardrails built into the tools, not just the prompt.</p>
     <div class="grid" id="features-grid"></div>
   </div>
 </section>
 
-<section class="band alt">
+<section class="band alt" id="who">
+  <div class="wrap">
+    <h2>Made for people who want more from their PC</h2>
+    <div class="who" id="who-grid"></div>
+    <ul class="works" aria-label="Works with">
+      <li>AWS Quick</li><li>Claude Code &amp; Desktop</li><li>OpenAI</li><li>Gemini</li><li>OpenRouter</li><li>Groq</li><li>Mistral</li><li>DeepSeek</li><li>xAI</li><li>Ollama</li><li>LM Studio</li><li>llama.cpp</li><li>vLLM</li><li>NVIDIA NIM</li><li>DGX Spark</li><li>Telegram</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band">
   <div class="wrap">
     <h2>See it at work</h2>
-    <figure class="demo">
-      <a class="yt" id="demo-yt" href="https://youtu.be/LvD0o_LCkp4" aria-label="Play the 8-minute live demo on YouTube">
-        <img src="demo-thumb.jpg" width="1280" height="720" loading="lazy" alt="No mouse. No keyboard. Just voice: the live demo, with the presenter's face inside the network orb">
-        <span class="play" aria-hidden="true">Watch the live demo · 8:10</span>
-      </a>
-      <figcaption>The 8-minute live demo, one take, in real time: Notepad, files and folders, Chrome, a reminder, a website summary and GitHub, all by voice.</figcaption>
-    </figure>
     <div class="gallery">
-      <figure><video src="reel.mp4" poster="reel-poster.jpg" width="720" height="1280" controls playsinline preload="none" aria-label="20-second demo with sound: asked what is using the most memory, it names Chrome, asks before closing it, then closes it"></video><figcaption>Watch it, with sound: one question, one yes, done.</figcaption></figure>
+      <figure><video src="reel.mp4" poster="reel-poster.jpg" width="720" height="1280" controls playsinline preload="none" aria-label="20-second demo with sound: asked what is using the most memory, it names Chrome, asks before closing it, then closes it"></video><figcaption>20 seconds, with sound: one question, one yes, done.</figcaption></figure>
       <figure><img src="screenshots/main.png" width="630" height="1020" loading="lazy" alt="The app's main window: the network orb listening, and a conversation where a reminder is set, the internet is checked and the volume is turned down"><figcaption>Ask out loud. Answers come back spoken and written.</figcaption></figure>
       <figure><img src="screenshots/confirm.png" width="630" height="1020" loading="lazy" alt="A card asking whether to update all apps, with Yes and No buttons"><figcaption>Risky actions wait for your yes, by voice or a click.</figcaption></figure>
       <figure><img src="screenshots/learning.png" width="630" height="1020" loading="lazy" alt="The learning panel with statistics, saved lessons and recent failures"><figcaption>It learns from "that's wrong", thumbs and your lessons.</figcaption></figure>
@@ -183,10 +281,10 @@ footer a{color:var(--soft)}
   </div>
 </section>
 
-<section class="band" id="download">
+<section class="band alt" id="download">
   <div class="wrap">
-    <h2>Download</h2>
-    <p class="lead">Python comes inside the installer, and the setup wizard downloads the rest. The app installs as <b>Jarvis</b>, its default name and wake word.</p>
+    <h2>Up and running in minutes</h2>
+    <p class="lead">Download, open, follow the 5-step wizard. Python comes inside the installer; the wizard detects your GPU and downloads the rest. The app installs as <b>Jarvis</b>, its default name and wake word.</p>
     <div class="plats" id="plats"></div>
     <p class="note"><b>Little tested on Mac and Linux.</b> Full PC MCP is developed and tested by hand on Windows. The macOS and Linux versions pass automated checks on GitHub's machines; by hand, the engine was tried on one MacBook, and on Linux only under WSL on Windows. Expect rough edges, and please <a href="https://github.com/kffod/jarvis-mcp-full-pc/issues/new/choose">report what you find</a>.</p>
     <div class="two" style="margin-top:34px">
@@ -202,35 +300,43 @@ footer a{color:var(--soft)}
   </div>
 </section>
 
-<section class="band alt" id="mcp">
+<section class="band" id="mcp">
   <div class="wrap two">
     <div>
+      <span class="eyebrow">For agent builders</span>
       <h2>Also a plain MCP server</h2>
-      <p class="lead">Give Claude Desktop, Claude Code or any MCP client the same 55 tools, plus a voice to talk to you and ask you questions. The setup wizard can add it for you.</p>
+      <p class="lead">Give AWS Quick, Claude Desktop, Claude Code or any MCP client the same 50+ tools, plus a voice to talk to you and ask you questions. Not tied to one vendor: use the agent you already have.</p>
       <p class="mute">Destructive tools ask for a yes or no inside the tool itself, so no agent can skip the question.</p>
     </div>
     <div>
       <h3>Claude Code</h3>
       <div class="cmd"><pre id="cmd-mcp">claude mcp add -s user pc-control -- &lt;python&gt; &lt;path to server.py&gt;</pre><button type="button" data-copy="cmd-mcp">Copy</button></div>
+      <h3 style="margin-top:22px">AWS Quick</h3>
+      <p class="mute">In the desktop app, open <b>Customize → Connectors</b>, add a local MCP server, and use Full PC MCP's Python with <code>server.py</code> as its argument.</p>
       <p class="mute" style="margin-top:12px">The <a href="https://github.com/kffod/jarvis-mcp-full-pc#use-it-as-an-mcp-server-only">README</a> lists the Python and server.py paths for each kind of install.</p>
     </div>
   </div>
 </section>
 
-<section class="band" id="support">
-  <div class="wrap two">
-    <div>
-      <h2>Inspired by JARVIS</h2>
-      <p class="lead">JARVIS, Tony Stark's AI assistant from the Iron Man films, is our inspiration: an assistant you just talk to while it runs your whole computer. Full PC MCP is the open-source version you can run today, and you can give yours any name you like.</p>
-    </div>
-    <div>
-      <h2>Help it grow</h2>
-      <p class="lead">If you like the work, sponsor it, or contribute to make it better.</p>
-      <div class="ctas" style="margin-top:8px">
-        <a class="btn main" href="https://github.com/sponsors/kffod">Sponsor on GitHub</a>
-        <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc">Star the repo</a>
+<section class="band alt" id="faq">
+  <div class="wrap">
+    <h2>Questions, answered</h2>
+    <div class="faq" id="faq-list"></div>
+  </div>
+</section>
+
+<section class="band starband" id="support">
+  <div class="wrap center">
+    <div class="box">
+      <span class="eyebrow">Inspired by JARVIS · built in the open</span>
+      <h2>If you want a JARVIS of your own, star it</h2>
+      <p class="lead">A star costs one click. It helps others find the project, tells the maintainer what to build next, and keeps you in the loop for new releases (a new one has shipped almost every day).</p>
+      <div class="ctas">
+        <a class="btn main" href="https://github.com/kffod/jarvis-mcp-full-pc" data-star><svg><use href="#i-star"/></svg>Star on GitHub<span class="count" data-stars></span></a>
+        <a class="btn ghost" href="https://github.com/sponsors/kffod">Sponsor</a>
         <a class="btn ghost" href="https://github.com/kffod/jarvis-mcp-full-pc/blob/main/CONTRIBUTING.md">Contribute</a>
       </div>
+      <img src="https://api.star-history.com/svg?repos=kffod/jarvis-mcp-full-pc&amp;type=Date" width="720" height="480" loading="lazy" alt="Star history of the Full PC MCP repository">
     </div>
   </div>
 </section>
@@ -238,45 +344,75 @@ footer a{color:var(--soft)}
 
 <footer>
   <div class="wrap">
-    <span>Full PC MCP · MIT license · <a href="https://github.com/kffod/jarvis-mcp-full-pc">GitHub</a> · <a href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Releases</a></span>
+    <span>Full PC MCP · MIT license · <a href="https://github.com/kffod/jarvis-mcp-full-pc">GitHub</a> · <a href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Releases</a> · <a href="https://youtu.be/LvD0o_LCkp4">Demo</a></span>
     <span>An independent project, not affiliated with Marvel, Anthropic, OpenAI, Google, Apple or NVIDIA.</span>
   </div>
 </footer>
 
 <script>
 {
+  const REPO = "kffod/jarvis-mcp-full-pc";
   const says = [
     ["Jarvis, what's eating my RAM?", "Names the apps using the most memory, and asks before closing any."],
     ["Clean up my Downloads folder", "Sorts files into folders with one command instead of a hundred clicks."],
     ["Is GitHub down or is it my internet?", "Checks your connection and the site, then tells you which it is."],
+    ["Make an Excel sheet of this month's bills", "Builds a designed sheet with real totals. No Office needed."],
+    ["Use a helper to compare these reports, and open my mail", "A second assistant does the long task while you keep talking."],
+    ["Ask Office how much disk space is left", "Your linked desktop answers, from your laptop, over your own network."],
+    ["Send me a screenshot", "From your phone, through your own Telegram bot."],
     ["Remind me to take the tea out in 5 minutes", "Sets the reminder and says it out loud when it's time."],
-    ["Can you see this?", "Asks to use the webcam, takes one photo, and tells you what it sees."],
-    ["Listen longer", "Waits a full minute for your next words, so you can think."],
   ];
   const features = [
-    ["Voice first, no clicking", "An always-on wake word, follow-ups without repeating it, \"stop\" to interrupt, and a hotkey. Replies start speaking while the model is still writing."],
-    ["Bring any brain", "Claude with your subscription or an API key, any OpenAI-compatible API, your own model server, or a local model through Ollama, with backups if one can't answer."],
-    ["Asks before anything risky", "Deleting, killing, overwriting, uninstalling and shutting down always wait for your yes. Deletes go to the Recycle Bin or Trash."],
-    ["Local only, if you want", "One switch keeps every request on your own computer or network. Nothing goes to the internet."],
-    ["Learns from you", "\"That's wrong\", thumbs up or down and \"remember that\" become lessons it uses in later answers. Everything stays on your computer."],
-    ["Make it yours", "Give it any name and it becomes the wake word. Pick a voice, including Indian English. It notices when you sound rushed or tense and answers to suit."],
+    ["Checks its own work", "After it opens, types, moves, writes or deletes, the tools look whether it really happened. No fake \"done\"."],
+    ["Asks before anything risky", "Deleting, killing, overwriting, uninstalling and shutting down wait for your yes, inside the tool. Deletes go to the Recycle Bin or Trash."],
+    ["Bring any brain", "Claude with your subscription or an API key, any OpenAI-compatible API, your own model server, or Ollama, with ordered backups if one can't answer."],
+    ["Local only, one switch", "Keeps every request on your computer or your own network. No cloud model, not even as a backup."],
+    ["Learns, then fine-tunes", "\"That's wrong\", thumbs and \"remember that\" become lessons. One click exports SFT and preference data to train your own local model."],
+    ["Voice first, truly hands-free", "Wake word, follow-ups without repeating it, talk over it to interrupt, a hotkey, and replies that start speaking while the model still writes."],
+    ["Your phone, your other PCs", "Text or voice-note your PC through your own Telegram bot. Link your computers and ask one to work for the other."],
+    ["Writes its own app servers", "\"Make a server for Excel\": it writes and tests a small MCP server for that app. Only models that pass an exam may do it, and it stays off until you say yes."],
+    ["Fits your hardware", "The wizard detects GPUs, VRAM and mics and picks a preset, from CPU-only laptops to a DGX Spark."],
+  ];
+  const who = [
+    ["Power users", "Skip the clicking. Commands, files, windows and updates by voice, with a confirm step for anything that matters."],
+    ["Privacy-first and local-LLM fans", "Run Whisper, the voice and the model on your own GPU. Local only mode keeps everything on your network."],
+    ["AI agent and MCP builders", "Drop 50+ tested tools into AWS Quick, Claude Desktop, Claude Code or any MCP client, with voice confirmation included."],
+    ["Anyone who wants hands-free", "Talk to your computer from across the room, or from your phone when you're not there."],
+  ];
+  const faqs = [
+    ["Is it really free?", "Yes. Full PC MCP is MIT licensed and free to use. If you use a cloud brain, you pay that provider as usual; a local model costs nothing. The optional XTTS-v2 neural voice has its own non-commercial license; the system voice has no such limit."],
+    ["Does my data leave my computer?", "Logs, lessons and training data stay on your computer. Each request goes to the brain you chose. Turn on Local only and nothing goes to Claude or any internet API: only servers on this computer or your own network are used."],
+    ["Which models work?", "Claude (subscription or API key), any OpenAI-compatible API such as OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI or Together, your own vLLM, NIM, SGLang, llama.cpp or LM Studio server, and Ollama. The setup wizard's Test button tells you whether a model can use tools."],
+    ["Is it safe to let an AI control my PC?", "Treat it like giving someone your keyboard. Destructive actions wait for your yes, deletes go to the Recycle Bin or Trash, and the check lives inside each tool so no model or agent can skip it. The shell check is keyword-based, so don't ask it to act on content you don't trust."],
+    ["Does it work on Mac and Linux?", "Yes, with installers for macOS 14+ on Apple Silicon, and .deb and AppImage for Linux x64 and arm64. It is developed and tested by hand on Windows, so expect rough edges elsewhere, and please report them."],
+    ["Can I call it something other than Jarvis?", "Yes. Give it any name in Settings and that becomes the wake word. JARVIS from the Iron Man films is the inspiration, not a requirement."],
   ];
   const plats = [
-    ["Windows 10 or 11", "Tested", "", "main", ["Full-PC-MCP-Setup-<version>.exe", "64-bit"]],
+    ["Windows 10 or 11", "Tested", "", "main", ["Full-PC-MCP-Setup-<version>.exe", "64-bit, no administrator needed"]],
     ["Mac with Apple Silicon", "Little tested", "untested", "ghost", ["Full-PC-MCP-<version>-mac-arm64.dmg", "M1 or newer, macOS 14 or later"]],
     ["Linux x64 and arm64", "Not tested yet", "untested", "ghost", [".deb for Ubuntu, Debian and others with apt", "AppImage for any distribution"]],
   ];
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  document.getElementById("says").innerHTML = says.map(([a, b]) => `<div class="say"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
-  document.getElementById("features-grid").innerHTML = features.map(([a, b]) => `<div class="feat"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
-  document.getElementById("plats").innerHTML = plats.map(([n, t, cls, btn, items]) =>
+  const $ = id => document.getElementById(id);
+  $("says").innerHTML = says.map(([a, b]) => `<div class="say"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
+  $("features-grid").innerHTML = features.map(([a, b]) => `<div class="feat"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
+  $("who-grid").innerHTML = who.map(([a, b]) => `<div class="card"><h3>${esc(a)}</h3><p>${esc(b)}</p></div>`).join("");
+  $("faq-list").innerHTML = faqs.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join("");
+  $("plats").innerHTML = plats.map(([n, t, cls, btn, items]) =>
     `<div class="plat"><span class="tag ${cls}">${esc(t)}</span><h3>${esc(n)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
-    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/kffod/jarvis-mcp-full-pc/releases/latest">Get it from the latest release</a></div>`).join("");
-  // Respect reduced motion: show the still poster instead of the moving orb.
-  const orbVideo = document.getElementById("orb-video");
+    `<a class="btn ${btn}" style="margin-top:auto" href="https://github.com/${REPO}/releases/latest">Get it from the latest release</a></div>`).join("");
+
+  // Star count on the buttons: shown only once it's social proof (25+), and silently skipped if GitHub's API is unreachable.
+  fetch(`https://api.github.com/repos/${REPO}`).then(r => r.ok ? r.json() : null).then(d => {
+    const n = d && d.stargazers_count;
+    if (!(n >= 25)) return;
+    const text = n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n);
+    document.querySelectorAll("[data-stars]").forEach(e => { e.textContent = text; });
+  }).catch(() => {});
+
+  const orbVideo = $("orb-video");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { orbVideo.removeAttribute("autoplay"); orbVideo.pause(); }
-  // The demo: load YouTube's player only when someone presses play.
-  document.getElementById("demo-yt").addEventListener("click", e => {
+  $("demo-yt").addEventListener("click", e => {
     e.preventDefault();
     const f = document.createElement("iframe");
     f.src = "https://www.youtube-nocookie.com/embed/LvD0o_LCkp4?autoplay=1&rel=0";
@@ -288,7 +424,7 @@ footer a{color:var(--soft)}
   document.addEventListener("click", async e => {
     const b = e.target.closest("button[data-copy]");
     if (!b) return;
-    const pre = document.getElementById(b.dataset.copy);
+    const pre = $(b.dataset.copy);
     try { await navigator.clipboard.writeText(pre.textContent); b.textContent = "Copied"; }
     catch { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "Press Ctrl+C"; }
     setTimeout(() => { b.textContent = "Copy"; }, 2500);

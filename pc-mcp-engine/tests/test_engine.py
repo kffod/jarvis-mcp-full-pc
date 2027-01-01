@@ -361,13 +361,14 @@ class Labels(unittest.TestCase):
             for text, level in (("Lower the volume by 20 percent.", 60), ("turn down the volume 15%", 65), ("volume up 10", 90), ("raise the volume by 50", 100),
                                 ("lower the volume to 30%", 30), ("set the volume to forty", 40), ("can you turn the volume down by ten please", 70)):
                 self.assertEqual(command(text), ("media", {"action": "volume", "level": level}), text)
-            for text in ("turn the volume down", "set volume by 20", "set the volume to 400", "lower the volume of the video by 20", "turn the brightness down 20"):
+            self.assertEqual(command("turn the volume down"), ("media", {"action": "volume_down"}))
+            for text in ("set volume by 20", "set the volume to 400", "lower the volume of the video by 20", "turn the brightness down 20"):
                 self.assertIsNone(command(text), text)
             now[0] = "Error: could not read the volume."
             self.assertIsNone(command("lower the volume by 20 percent"))
-            for system in ("win32", "linux"):  # as before there
+            for system in ("win32", "linux"):  # the same there
                 with mock.patch.object(engine.sys, "platform", system):
-                    self.assertIsNone(command("set the volume to 40"))
+                    self.assertEqual(command("set the volume to 40"), ("media", {"action": "volume", "level": 40}))
         eng = engine.Engine()
         eng.speaker, eng.wake = types.SimpleNamespace(busy=False, say=lambda s: None, wait_idle=lambda: None), mock.Mock()
         turn = engine.Turn(eng, "volume 60")
@@ -930,8 +931,8 @@ class EveryBrainCanDoEverything(unittest.TestCase):
                 {"tool_calls": [{"index": 0, "id": "1", "function": {"name": "screenshot", "arguments": "{}"}}]}
             return 200, f"data: {json.dumps({'choices': [{'delta': delta}]}, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
         bodies, turn = self.ask(engine.ApiBrain, reply)
-        self.assertEqual(len(bodies), 3)
-        self.assertNotIn("screenshot", self.names(bodies[2]["tools"]))
+        self.assertEqual(len(bodies), 4)  # the picture was refused twice: with and without asking for token counts
+        self.assertNotIn("screenshot", self.names(bodies[3]["tools"]))
         self.assertIn("désolé", " ".join(turn.replies))  # the server names no encoding
 
 

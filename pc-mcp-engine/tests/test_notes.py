@@ -192,7 +192,7 @@ class Commands(Case):
 
     def test_what_the_model_gets(self):
         group = [self.turn("the password is hunter2!, log in", "Signed in.")]
-        with mock.patch.object(engine.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stdout="Signed in\n")) as run:
+        with mock.patch.object(engine.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stdout='{"result": "Signed in\\n"}')) as run:
             self.assertEqual(self.eng._note("claude", group), "Signed in")
         cmd, told = run.call_args[0][0], run.call_args[1]["input"]
         self.assertIn("--no-session-persistence", cmd)

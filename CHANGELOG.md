@@ -4,6 +4,20 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.12.0] - 2027-01-01
+
+The phone keeps up with what Jarvis is doing, and the window shows which model answers and what each tool did.
+
+### Added
+- **Telegram, from anywhere**: a `/` command menu; `/brain` to see which model answers and switch it (saved as the default); one live message that shows each tool as it runs and ends with the model that answered; your place in line when other requests wait; "typing…" that stays on until the answer comes.
+- **Replies keep their context**: reply to an answer, a screenshot or a file on Telegram, and Jarvis works on exactly that message, with the request it answered.
+- **Use the phone with Local only** (Settings > Voice & phone): the model, speech recognition and tools stay on your hardware; only the chat goes through Telegram.
+- **No model needed** for play, pause, next, previous, mute and volume up / down on every system, and from the phone for "what's eating my RAM?" (each app added up) and "find my … pdf".
+- **Local models on the phone**: the tools useful from afar come first, the model stays loaded for 30 minutes after a phone message, answers are tidied and kept under 1,500 characters, and "what's on my screen?" works with a model that can't see pictures.
+- **Main window**: the active model next to the brain switcher, tool chips you can click to see what a tool was asked and what it returned, a compact orb once you talk, first-run suggestions, dark scrollbars.
+- **Setup**: named steps you can click to go back, and backup brains folded to one line.
+- **Token usage**: ask "how many tokens did you use today?" by voice, in the window or from Telegram, or open the Learning panel for today, the last 7 and the last 30 days, for each model. It covers Claude, local models and API servers, including helpers, work notes and web searches. Counting starts with this version.
+
 ## [1.11.0] - 2026-12-31
 
 Jarvis makes its own servers for the apps you use.
@@ -316,6 +330,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.12.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.12.0
 [1.11.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.11.0
 [1.10.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.10.0
 [1.9.1]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.9.1

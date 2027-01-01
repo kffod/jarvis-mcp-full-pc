@@ -135,6 +135,13 @@ class Off(Case):
         h.seen -= standby.GONE_SECONDS + 1
         self.assertRaises(SystemExit, h.step)
 
+    def test_status_from_the_command_menu(self):
+        h = self.helper()
+        h._load()
+        h.status = lambda: "CPU 5%"
+        h.handle({"message": {"from": {"id": OWNER}, "chat": {"id": OWNER, "type": "private"}, "date": h.now, "text": "/status"}})
+        self.assertEqual((self.tg.texts(), h.left), (["CPU 5%"], False))
+
     def test_nobody_is_answered_before_a_phone_is_paired(self):
         h = self.helper(paired=False)
         self.tg.add(text="start")

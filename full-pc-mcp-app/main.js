@@ -191,7 +191,10 @@ function startEngine() {
   engineReady = false;
   const child = runPython(process.argv.includes('--from-phone') ? ['--from-phone'] : [], ev => {
     if (ev.type === 'ready') { lastReady = ev; brain = ev.brain; engineReady = true; }
-    if (ev.type === 'brain') brain = ev.brain;
+    if (ev.type === 'brain') {
+      brain = ev.brain;
+      if (ev.saved) { const c = config(); if (c && c.brain !== ev.brain) { c.brain = ev.brain; saveConfig(c); } } // switched from the phone
+    }
     if (ev.type === 'muted') muted = ev.value;
     if (ev.type === 'focus') lastFocus = ev;
     if (ev.type === 'status') lastStatus = ev;
@@ -221,7 +224,7 @@ function startEngine() {
 // The helper that answers the phone while Jarvis is off (standby.py). It outlives this app; a newer one ends the one before.
 const stopStandby = () => fs.rmSync(STANDBY_ID, { force: true });
 function startStandby(starting) {
-  const c = config() || {}, wanted = !c.local_only && c.standby !== false && fs.existsSync(SECRETS.telegram);
+  const c = config() || {}, wanted = (!c.local_only || c.phone_with_local_only) && c.standby !== false && fs.existsSync(SECRETS.telegram);
   try { setStandbyLogin(wanted && !startsAtLogin()); } catch (err) { fs.appendFileSync(LOG, `phone helper at login: ${err.message}\n`); }
   if (!wanted) return stopStandby();
   const key = secret('telegram');
@@ -687,7 +690,7 @@ ipcMain.handle('get-setup', () => ({ version: app.getVersion(), update: newVersi
 ipcMain.handle('save-setup', (_, { config: c, keys = {} }) => {
   saveConfig(c);
   try { for (const [name, value] of Object.entries(keys)) setSecret(name, value); } catch (err) { return { error: err.message }; }
-  if (!secret('telegram') || c.local_only || c.standby === false) startStandby(); // ends it now, not only at Finish
+  if (!secret('telegram') || (c.local_only && !c.phone_with_local_only) || c.standby === false) startStandby(); // ends it now, not only at Finish
   return true;
 });
 // "Load" in setup: ask an OpenAI-compatible endpoint which models it serves (works for cloud APIs and vLLM/NIM/LM Studio)

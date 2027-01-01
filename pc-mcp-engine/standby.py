@@ -154,6 +154,8 @@ class Standby(phone.Phone):
                     want = ""
         elif phone.FRESH_SECONDS >= self.now - message["date"] and not message.get("forward_origin"):
             text = message.get("text", "")
+            if m := phone.SLASH.match(text):  # from the "/" menu: the words of its quick button
+                text = next((w for c, _, w in phone.COMMANDS if c == m[1].lower() and w), text)
             want = "start" if self.start_words.match(text) else "status" if phone.PC_STATUS.match(text) else ""
         if want == "start":
             self.start_jarvis()
