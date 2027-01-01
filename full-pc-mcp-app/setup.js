@@ -66,6 +66,27 @@ const BRAIN_BLURBS = {
 };
 const tests = {}; // the Test buttons' last verdicts, kept across re-renders
 const openCards = new Set(); // backup brains whose settings are unfolded, kept across re-renders
+// Settings > Permissions: the tools people most often want to limit. "auto" keeps the tool's own checks (rules.py in the engine).
+const PERMISSIONS = [
+  ['run_command', 'Run commands'], ['write_file', 'Write files'], ['delete_path', 'Delete files'], ['move_path', 'Move and rename files'],
+  ['kill_process', 'Close programs'], ['apps_update', 'Update apps'], ['startup_apps', 'Change startup apps'], ['mail', 'Email'],
+  ['camera', 'Webcam'], ['screenshot', 'Screenshots'], ['send_to_phone', 'Send files to the phone'], ['other_pc', 'Other linked PCs'],
+  ['type_text', 'Type into apps'], ['mouse_click', 'Click with the mouse'], ['web_fetch', 'Read web pages'], ['lan_scan', 'Scan the network'],
+];
+const RULE_NAMES = { auto: 'As usual', ask: 'Ask every time', never: 'Never' };
+const permissionsCard = () => {
+  const rules = cfg.tool_rules || {};
+  const changed = PERMISSIONS.filter(([t]) => rules[t] === 'ask' || rules[t] === 'never').length;
+  return `<div class="card"><b>Permissions</b> <span class="small muted">${changed ? `${changed} changed` : 'optional'}</span>
+    <p class="small muted" style="margin:4px 0 10px">What Jarvis may do, for every brain and from the phone. “As usual” keeps the normal checks: anything risky already asks first. “Never” is refused by the tool itself. A command can do almost anything, so for the most control set Run commands to “Ask every time”.</p>
+    <details class="fold"${changed ? ' open' : ''}><summary>Choose per tool</summary>
+      <div class="grid2">${PERMISSIONS.map(([t, label]) => `<label class="field">${esc(label)}<select data-rule="${t}">${
+        Object.entries(RULE_NAMES).map(([v, l]) => opt(v, l, (rules[t] || 'auto') === v)).join('')}</select></label>`).join('')}</div>
+      <label class="field" style="margin-top:10px">Always ask before commands that contain
+        <input id="shellAsk" maxlength="600" value="${esc((cfg.shell_ask || []).join(', '))}" placeholder="e.g. git push, npm publish, docker"></label>
+      <p class="small muted" style="margin:6px 0 0">Separate with commas. Say “undo that” to put back the last file Jarvis changed.</p>
+    </details></div>`;
+};
 // the one line a folded backup shows: which model it would use
 const brainSummary = b => b === 'claude' ? `Claude · ${cfg.claude_model || 'default model'}`
   : b === 'local' ? `Ollama · ${cfg.local_model || 'no model set'}`
@@ -443,6 +464,7 @@ const pages = [
         <label class="radio${cfg.ask_focus !== false ? ' on' : ''}"><input type="checkbox" id="askFocus"${cfg.ask_focus !== false ? ' checked' : ''}>
           <span><b>Ask where to work when Jarvis starts</b><small>One app or everything, once a day. You can always say “only focus on VS Code” and “stop focusing”, or pick the app in Jarvis's window.</small></span></label>
       </div>
+      ${permissionsCard()}
       <div class="card"><b>Phone (Telegram)</b> <span class="small muted">optional</span>
         <p class="small muted" style="margin:4px 0 10px">Text or send voice notes to Jarvis from anywhere. In Telegram, message @BotFather, send /newbot, and put the key it gives you here. Jarvis then shows a code; send it to your new bot. Only your account is obeyed. Messages and screenshots pass through Telegram's servers.</p>
         ${cfg.local_only ? `<label class="radio${cfg.phone_with_local_only ? ' on' : ''}" style="margin-bottom:10px"><input type="checkbox" id="phoneLocal"${cfg.phone_with_local_only ? ' checked' : ''}>
@@ -588,6 +610,12 @@ const binders = [
   },
   () => {
     bindKeys(['telegram', 'calendar', 'mail']);
+    for (const sel of document.querySelectorAll('[data-rule]')) sel.onchange = () => {
+      const rules = { ...(cfg.tool_rules || {}) };
+      if (sel.value === 'auto') delete rules[sel.dataset.rule]; else rules[sel.dataset.rule] = sel.value;
+      cfg.tool_rules = rules;
+    };
+    if ($('shellAsk')) $('shellAsk').onchange = e => { cfg.shell_ask = e.target.value.split(',').map(w => w.trim()).filter(Boolean).slice(0, 50); };
     if ($('phoneLocal')) $('phoneLocal').onchange = e => { cfg.phone_with_local_only = e.target.checked; e.target.closest('label').classList.toggle('on', e.target.checked); };
     $('mailAddress').onchange = e => { cfg.mail_address = e.target.value.trim(); };
     const checkKey = () => { // same rule as setSecret in main.js; spaces are taken out there

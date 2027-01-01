@@ -4,6 +4,18 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [1.13.0] - 2027-01-01
+
+Jarvis does only what you allow, undoes its last change, and has a new look.
+
+### Added
+- **Permissions**: set any tool to "Ask every time" or "Never" in Settings, and list words that make a command ask first ("git push" also catches "git -C . push" and "git.exe push"). Checked inside the tool, for every brain, the phone and Claude. The rules are kept in memory, so a command can't switch them off while Jarvis runs, and the file tools leave Jarvis's own settings alone. A disguised command can still get past the words, so set "Run commands" to "Ask every time" for full control.
+- **Undo**: "undo that" puts back a file Jarvis overwrote, removes one it made, or moves back one it moved or renamed (the last 20 changes). It asks first, needs no model, and never overwrites a file that changed since: that change is skipped, and the next "undo that" goes one step further back. Plain "undo" is still the app's own Ctrl+Z.
+
+### Changed
+- **A new logo and app icon**: the orb as a 3D network of nodes around a glowing core, in the installers, the taskbar, the tray and the menu bar, with a simpler version for the smallest sizes.
+- **The website** has a section on using Jarvis from your phone, the new features, a new favicon and a new preview image for shared links.
+
 ## [1.12.0] - 2027-01-01
 
 The phone keeps up with what Jarvis is doing, and the window shows which model answers and what each tool did.
@@ -330,6 +342,7 @@ First public release.
 ### Tooling
 - `install.ps1` one-step installer, quick self-test, CI on Windows (Python 3.10 and 3.12).
 
+[1.13.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.13.0
 [1.12.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.12.0
 [1.11.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.11.0
 [1.10.0]: https://github.com/kffod/jarvis-mcp-full-pc/releases/tag/v1.10.0
